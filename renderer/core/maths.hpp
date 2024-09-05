@@ -173,7 +173,7 @@ Vec<T, size> operator/(const Vec<T, size>& lhs, const T rhs) {
 	}
 	return res;
 }
-// 变量逐元素：加减乘（点乘），赋值
+// 变量逐元素：加减乘（点乘）/叉乘，赋值
 template <typename T, size_t size>
 Vec<T, size> operator+(const Vec<T, size>& lhs, const Vec<T, size> rhs) {
 	Vec<T, size> res = lhs;
@@ -198,6 +198,26 @@ Vec<T, size> operator*(const Vec<T, size>& lhs, const Vec<T, size> rhs) {
 	}
 	return res;
 }
+template <typename T, size_t size>
+T dot(const Vec<T, size>& lhs, const Vec<T, size> rhs) {
+	T res = 0;
+	for (size_t i = 0; i < size; i++) {
+		res += lhs[i] * rhs[i];
+	}
+	return res;
+}
+template <typename T, size_t size>
+Vec<T, size> cross(const Vec<T, size>& lhs, const Vec<T, size>& rhs) {
+	Vec<T, size> res{
+		lhs[1] * rhs[2] - lhs[2] * rhs[1],
+		lhs[2] * rhs[0] - lhs[0] * rhs[2],
+		lhs[0] * rhs[1] - lhs[1] * rhs[0]
+	};
+
+	return res;
+}
+
+
 // 输出流输出重载
 template <typename T, size_t size>
 std::ostream& operator<<(std::ostream & out, const Vec<T, size> v) {
@@ -214,8 +234,8 @@ typedef Vec<int, 4> vec4i;
 typedef Vec<float, 4> vec4f;
 
 namespace Color {
-	const Vec<float, 4> Black{ 1.f, 1.f, 1.f, 1.f };
-	const Vec<float, 4> White{ 0.f, 0.f, 0.f, 1.f };
+	const Vec<float, 4> White{ 1.f, 1.f, 1.f, 1.f };
+	const Vec<float, 4> Black{ 0.f, 0.f, 0.f, 1.f };
 	const Vec<float, 4> Red{ 1.f, 0.f, 0.f, 1.f };
 	const Vec<float, 4> Blue{ 0.f, 0.f, 1.f, 1.f };
 	const Vec<float, 4> Green{ 0.f, 1.f, 0.f, 1.f };

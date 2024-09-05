@@ -283,23 +283,24 @@ static void create_surface(HWND handle, int width, int height,
     *out_memory_dc = memory_dc;
 }
 
+// 暂时去除窗口的文字部分
 window_t* window_create(const char* title, int width, int height, int text_width, int text_height) {
     window_t* window;
     HWND handle;
     image_t* surface;
     HDC memory_dc;
-    HWND text_handle;
+    // HWND text_handle;
 
     assert(g_initialized && width > 0 && height > 0);
 
     handle = create_window(title, width, height);
 
-    text_handle = CreateWindow(TEXT("static"), TEXT("static"), WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-        0, 0, text_width, text_height,
-        handle, HMENU(21), GetModuleHandle(NULL), NULL);
+    //text_handle = CreateWindow(TEXT("static"), TEXT("static"), WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+    //    0, 0, text_width, text_height,
+    //    handle, HMENU(21), GetModuleHandle(NULL), NULL);
 
-    SetBkColor(GetDC(text_handle), RGB(0, 0, 0));
-    SetTextColor(GetDC(text_handle), RGB(255, 0, 0));
+    //SetBkColor(GetDC(text_handle), RGB(0, 0, 0));
+    //SetTextColor(GetDC(text_handle), RGB(255, 0, 0));
 
     create_surface(handle, width, height, &surface, &memory_dc);
 
@@ -308,9 +309,9 @@ window_t* window_create(const char* title, int width, int height, int text_width
     window->handle = handle;
     window->memory_dc = memory_dc;
     window->surface = surface;
-    window->text_width = text_width;
-    window->text_height = text_height;
-    window->text_handle = text_handle;
+    // window->text_width = text_width;
+    // window->text_height = text_height;
+    // window->text_handle = text_handle;
 
     SetProp(handle, WINDOW_ENTRY_NAME, window);
     ShowWindow(handle, SW_SHOW);
@@ -348,8 +349,9 @@ static void present_surface(window_t* window) {
     int width = surface->width;
     int height = surface->height;
 
-    BitBlt(window_dc, window->text_width, 0, width, height, memory_dc, window->text_width, 0, SRCCOPY);
-    BitBlt(window_dc, 0, window->text_height, width, height, memory_dc, 0, window->text_height, SRCCOPY);
+    BitBlt(window_dc, 0, 0, width, height, memory_dc, 0, 0, SRCCOPY);
+    //BitBlt(window_dc, window->text_width, 0, width, height, memory_dc, window->text_width, 0, SRCCOPY);
+    //BitBlt(window_dc, 0, window->text_height, width, height, memory_dc, 0, window->text_height, SRCCOPY);
     ReleaseDC(window->handle, window_dc);
 }
 
