@@ -40,9 +40,9 @@ float FrameBuffer::get_depth(int x, int y)
 void FrameBuffer::set_color(int x, int y, vec4f color)
 {
 	int index = (y * width + x) * 4;
-	if (index >= width * height * 4) {
-		std::cerr << "fail x: " << x << " y: " << y << std::endl;
-	}
+	//if (index >= width * height * 4) {
+	//	std::cerr << "fail x: " << x << " y: " << y << std::endl;
+	//}
 	color_buffer[index + 0] = color.r * 255;
 	color_buffer[index + 1] = color.g * 255;
 	color_buffer[index + 2] = color.b * 255;
