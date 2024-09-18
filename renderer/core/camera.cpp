@@ -27,7 +27,7 @@ mat4f Camera::get_view_matrix() const {
 mat4f Camera::get_perspective_matrix() const {
 	// TODO：这里需要修改正交情况下的right和top为buffer->width和buffer->height
 	if (type == Projection::Orthographics) {
-		return ortho(1, 1, near_plane, far_plane);
+		return ortho(2, 2, near_plane, far_plane);
 	}
 	else if (type == Projection::Persperctive) {
 		return perspective(fov, aspect, near_plane, far_plane);

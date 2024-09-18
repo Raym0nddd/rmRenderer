@@ -59,7 +59,7 @@ private:
 
 public:
 	Camera(const vec3f _position = DEFAULT_POS, const vec3f _target = DEFAULT_TARGET, const vec3f& _up_direction = DEFAULT_UP, 
-		float _near_plane = 0.1f, float _far_plane = 2000.f, float _fov = to_radians(90.f), float _aspect = 1, Projection _type = Projection::Orthographics)
+		float _near_plane = 0.1f, float _far_plane = 2000.f, float _fov = to_radians(90.f), float _aspect = 1, Projection _type = Projection::Persperctive)
 		: position(_position), target(_target), up_direction(_up_direction), 
 		near_plane(_near_plane), far_plane(_far_plane), fov(_fov), aspect(_aspect), type(_type) {
 		assert((_position - _target).norm() > 2e-2);

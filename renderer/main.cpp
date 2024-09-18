@@ -26,7 +26,7 @@ int main()
 	platform_initialize();
 	window_t* window;
 	Record record;
-	Camera camera;
+	Camera camera(vec3f(0.6f, 0.5f, 1.3f), vec3f(0.f, 0.f, 0.f), vec3f(0.f, 1.f, 0.f), 0.1, 2000.f);
 	callbacks_t callbacks = callbacks_t();
 	float prev_time = platform_get_time();
 
@@ -48,6 +48,18 @@ int main()
 
 	// 测试模型
 	auto model = std::make_unique<Model>((std::string(ASSETS_PATH) + std::string("/obj/african_head.obj")).c_str());
+	// 测试着色器
+	Material* material = new Material();
+	ShaderData* shader_data = new ShaderData();
+	shader_data->light_color = vec4f(1.f, 1.f, 1.f, 1.f);
+	shader_data->light_dir = camera.get_toward();
+	shader_data->model_matrix = mat4f::identity();
+	shader_data->model_matrix_invers = mat4f::identity();
+	shader_data->projective_matrix = camera.get_perspective_matrix();
+	shader_data->view_matrix = camera.get_view_matrix();
+	shader_data->camera_vp_matrix = camera.get_perspective_matrix() * camera.get_view_matrix();
+	GouraudShader shader;
+	shader.shader_data = shader_data;
 
 	while (!window_should_close(window)) {
 		float curr_time = platform_get_time();
@@ -58,7 +70,10 @@ int main()
 
 		// 测试函数
 		// test_model_triangle(*model, frame_buffer.get());
-		test_model_triangle_with_camera(*model, camera, frame_buffer.get());
+		// test_barycentic_with_triangle(frame_buffer.get());
+		// test_model_triangle_with_camera(*model, camera, frame_buffer.get());
+		test_myShadingPipeLine(*model, camera, shader, frame_buffer.get());
+
 		std::cout << "One frame is Done!" << std::endl;
 
 		// 计算帧率和耗时
@@ -85,7 +100,7 @@ int main()
 		record.double_click = 0;
 
 		// 清除颜色缓存和深度缓存
-		frame_buffer->framebuffer_clear_color(Color::Blue);
+		frame_buffer->framebuffer_clear_color(Color::Black);
 		frame_buffer->framebuffer_clear_depth(1);
 
 		input_poll_events();

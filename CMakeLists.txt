@@ -12,7 +12,7 @@ endif()
 project ("rmRenderer")
 
 # 将源代码添加到此项目的可执行文件。
-add_executable (rmRenderer   "renderer/win32/win32.hpp" "renderer/win32/win32.cpp" "renderer/core/maths.cpp" "renderer/main.cpp" "renderer/core/framebuffer.cpp" "renderer/core/graphics.cpp" "renderer/core/model.cpp" "renderer/core/camera.cpp")
+add_executable (rmRenderer   "renderer/win32/win32.hpp" "renderer/win32/win32.cpp" "renderer/core/maths.cpp" "renderer/main.cpp" "renderer/core/framebuffer.cpp" "renderer/core/graphics.cpp" "renderer/core/model.cpp" "renderer/core/camera.cpp" "renderer/core/tgaimage.cpp" "renderer/core/IShader.cpp")
 
 if (CMAKE_VERSION VERSION_GREATER 3.12)
   set_property(TARGET rmRenderer PROPERTY CXX_STANDARD 20)

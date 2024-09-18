@@ -45,7 +45,14 @@ template<typename T>
 class Vec<T, 2> {
 public:
 	static Vec<T, 2> Zero, One;
-	T x, y;
+	union {
+		T x;
+		T u;
+	};
+	union {
+		T y;
+		T v;
+	};
 	Vec() : x(0), y(0) {};
 	Vec(T _x, T _y) : x(_x), y(_y) {};
 
@@ -116,8 +123,22 @@ template<typename T>
 class Vec<T, 4> {
 public:
 	static Vec<T, 4> Zero, One;
-	T x, y, z, w;
-	T& r = x, g = y, b = z, a = w;
+	union {
+		T x;
+		T r;
+	};
+	union {
+		T y;
+		T g;
+	};
+	union {
+		T z;
+		T b;
+	};
+	union {
+		T w;
+		T a;
+	};
 	Vec() : x(0), y(0), z(0), w(0) {};
 	Vec(T _x, T _y, T _z, T _w = T()) : x(_x), y(_y), z(_z), w(_w) {};
 	Vec(Vec<T, 2> _xy, T _z, T _w) : x(_xy.x), y(_xy.y), z(_z), w(_w) {};
@@ -184,6 +205,14 @@ Vec<T, size> operator-(const Vec<T, size>& lhs, const T rhs) {
 	Vec<T, size> res;
 	for (size_t i = 0; i < size; i++) {
 		res[i] = lhs[i] - rhs;
+	}
+	return res;
+}
+template <typename T, size_t size>
+Vec<T, size> operator-(const Vec<T, size>& lhs) {
+	Vec<T, size> res;
+	for (size_t i = 0; i < size; i++) {
+		res[i] = -lhs[i];
 	}
 	return res;
 }

@@ -140,44 +140,210 @@ vec3f barycentric(vec3f P, std::vector<vec3f> triangle_points) {
 	U = U / U.x;
 
 	// 三角形非法
-	if (std::abs(U[0]) < 1e-2) {
+	if (std::abs(U[0]) < 2e-3) {
 		return vec3f(-1, 1, 1);
 	}
 	return vec3f(1.f - U.y - U.z, U.y, U.z);
 }
 
 // 使用bbox遍历三角形（同games101）
-// 此处的points应在 屏幕空间坐标系 下
+// 此处的points应在 ViewSpace 下
 // TODO: 这里是vertex输出与fragment之间的桥梁，得到的某像素的插值数据应该传入FS中得到color
 // 得到color后再测试，但这里可以提前
-void draw_triangle_bbox(std::vector<vec3f> points, FrameBuffer* buffer, vec4f color) {
-	float max_x, min_x, max_y, min_y;
-	max_x = std::max(points[0].x, std::max(points[1].x, points[2].x));
-	min_x = std::min(points[0].x, std::min(points[1].x, points[2].x));
-	max_y = std::max(points[0].y, std::max(points[1].y, points[2].y));
-	min_y = std::min(points[0].y, std::min(points[1].y, points[2].y));
-	min_x = std::max(0.f, min_x);
-	max_x = std::min(max_x, buffer->width - 1.f);
-	min_y = std::max(0.f, min_y);
-	max_y = std::min(max_y, buffer->height - 1.f);
-	vec2i bbox_lb, bbox_rt;
-	bbox_lb = vec2i(std::floor(min_x), std::floor(min_y));
-	bbox_rt = vec2i(std::floor(max_x), std::floor(max_y));
+void draw_triangle_bbox(std::vector<vec4f> points, FrameBuffer* buffer, vec4f color) {
+	vec2f bbox_rt(std::numeric_limits<float>::min(), std::numeric_limits<float>::min());
+	vec2f bbox_lb(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+	vec2f clamp(buffer->width - 1, buffer->height - 1);
+
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 2; j++) {
+			bbox_rt[j] = std::min(clamp[j], (std::max(bbox_rt[j], points[i][j])));
+			bbox_lb[j] = std::max(0.f, (std::min(bbox_lb[j], points[i][j])));
+		}
+	}
 
 	float inter_z;
 	vec3f baricentric_coords;
+	std::vector<vec3f>triangle_points;
+	for (auto point : points) {
+		triangle_points.push_back(proj<3>(point));
+	}
+
 	for (int i = bbox_lb.y; i <= bbox_rt.y; i++) {
 		for (int j = bbox_lb.x; j <= bbox_rt.x; j++) {
-			baricentric_coords = barycentric(vec3f(j + 0.5f, i + 0.5f, 1.f), points);
+			baricentric_coords = barycentric(vec3f(j + 0.5f, i + 0.5f, 1.f), triangle_points);
 			if (baricentric_coords.x < 0 || baricentric_coords.y < 0 || baricentric_coords.z < 0) {
 				continue;
 			}
 
-			inter_z = baricentric_coords[0] * points[0].z + baricentric_coords[1] * points[1].z + baricentric_coords[1] * points[1].z;
-			if (inter_z < buffer->get_depth(j, i)) {
-				buffer->set_depth(j, i, inter_z);
+			// 深度插值纠正
+			float recip_w[3], inter_z = 0, correct_depth;
+			for (int k = 0; k < 3; k++) {
+				recip_w[k] = baricentric_coords[k] / points[k].w;
+				inter_z += recip_w[k];
+			}
+			correct_depth = (1 / inter_z) * (recip_w[0] * points[0].z + recip_w[1] * points[1].z + recip_w[2] * points[2].z);
+			
+			if (correct_depth < buffer->get_depth(j, i)) {
+				buffer->set_depth(j, i, correct_depth);
 				buffer->set_color(j, i, color);
 			}
+		}
+	}
+}
+
+void draw_triangle_bbox_texture(Model& model, std::vector<vec4f> points, std::vector<vec2f> uvs, std::vector<vec3f> normals, vec3f light_dir, FrameBuffer* buffer) {
+	vec2f bbox_rt(std::numeric_limits<float>::min(), std::numeric_limits<float>::min());
+	vec2f bbox_lb(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+	vec2f clamp(buffer->width - 1, buffer->height - 1);
+
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 2; j++) {
+			bbox_rt[j] = std::min(clamp[j], (std::max(bbox_rt[j], points[i][j])));
+			bbox_lb[j] = std::max(0.f, (std::min(bbox_lb[j], points[i][j])));
+		}
+	}
+
+	float inter_z;
+	vec3f baricentric_coords, normal;
+	vec2f uv;
+	std::vector<vec3f> triangle_points;
+	for (auto point : points) {
+		triangle_points.push_back(proj<3>(point));
+	}
+
+	for (int i = bbox_lb.y; i <= bbox_rt.y; i++) {
+		for (int j = bbox_lb.x; j <= bbox_rt.x; j++) {
+			baricentric_coords = barycentric(vec3f(j + 0.5f, i + 0.5f, 1.f), triangle_points);
+			if (baricentric_coords.x < 0 || baricentric_coords.y < 0 || baricentric_coords.z < 0) {
+				continue;
+			}
+
+			// 深度插值纠正
+			float recip_w[3], inter_z = 0, correct_depth;
+			for (int k = 0; k < 3; k++) {
+				recip_w[k] = baricentric_coords[k] / points[k].w;
+				inter_z += recip_w[k];
+			}
+			correct_depth = (1 / inter_z) * (recip_w[0] * points[0].z + recip_w[1] * points[1].z + recip_w[2] * points[2].z);
+			// uv插值
+			for (int k = 0; k < 2; k++) {
+				uv[k] = (1 / inter_z) * (recip_w[0] * uvs[0][k] + recip_w[1] * uvs[1][k] + recip_w[2] * uvs[2][k]);
+			}
+			// 向量插值
+			normal = (1 / inter_z) * (recip_w[0] * normals[0] + recip_w[1] * normals[1] + recip_w[2] * normals[2]);
+			normal = normal.normalize();
+
+			if (correct_depth < buffer->get_depth(j, i)) {
+				buffer->set_depth(j, i, correct_depth);
+
+				// 简单Blinn-Phone
+				vec4f diffuse = ((vec4f)model.diffuse(uv)) / 255.f;
+				diffuse = diffuse * std::max(0.f, dot(light_dir, normal));
+
+				buffer->set_color(j, i, diffuse);
+			}
+		}
+	}
+}
+
+// 作为光栅化全流程的框架函数，输入处理过后的三角形数据，并通过调用传入的shader进行渲染，最终将颜色并写入buffer
+// TODO：包含接受v2fs的数据，背面剔除，进行重心插值，，深度测试，颜色写入
+void rasterize_triangle(const std::vector<shader_data_v2f>& v2fs, IShader& shader, FrameBuffer* buffer) {
+	vec2f bbox_rt(std::numeric_limits<float>::min(), std::numeric_limits<float>::min());
+	vec2f bbox_lb(std::numeric_limits<float>::max(), std::numeric_limits<float>::max());
+	vec2f clamp(buffer->width - 1, buffer->height - 1);
+
+	// 计算ndc和屏幕空间坐标（光栅化准备）
+	vec4f ndc_coords[3], screen_coords[3];
+	for (int i = 0; i < 3; i++) {
+		vec4f cur_clip_pos = v2fs[i].clip_pos;
+		ndc_coords[i] = cur_clip_pos / cur_clip_pos.w;
+		screen_coords[i] = vec4f(viewport(proj<3>(ndc_coords[i]), buffer->width, buffer->height), cur_clip_pos.z);
+	}
+
+	// TODO：根据NDC空间中坐标进行背面剔除
+
+	for (int i = 0; i < 3; i++) {
+		for (int j = 0; j < 2; j++) {
+			bbox_rt[j] = std::min(clamp[j], (std::max(bbox_rt[j], screen_coords[i][j])));
+			bbox_lb[j] = std::max(0.f, (std::min(bbox_lb[j], screen_coords[i][j])));
+		}
+	}
+
+	std::vector<vec3f> triangle_points;
+	vec3f baricentric_coords;
+	for (auto point : screen_coords) {
+		triangle_points.push_back(proj<3>(point));
+	}
+	// bbox遍历三角形（光栅化）
+	for (int i = bbox_lb.y; i <= bbox_rt.y; i++) {
+		for (int j = bbox_lb.x; j <= bbox_rt.x; j++) {
+			baricentric_coords = barycentric(vec3f(j + 0.5f, i + 0.5f, 1.f), triangle_points);
+			if (baricentric_coords.x < 0 || baricentric_coords.y < 0 || baricentric_coords.z < 0) {
+				continue;
+			}
+
+			shader_data_v2f inter_v2f;
+			//TODO：这里应该改为对于struct所有字段进行插值（并完成修正插值函数），而不是在这里插值
+			float recip_w[3], inter_z = 0, correct_depth;
+			for (int k = 0; k < 3; k++) {
+				recip_w[k] = baricentric_coords[k] / screen_coords[k].w;
+				inter_z += recip_w[k];
+			}
+			correct_depth = (1 / inter_z) * (recip_w[0] * screen_coords[0].z + recip_w[1] * screen_coords[1].z + recip_w[2] * screen_coords[2].z);
+			for (int k = 0; k < 2; k++) {
+				inter_v2f.uv[k] = (1 / inter_z) * (recip_w[0] * v2fs[0].uv[k] + recip_w[1] * v2fs[1].uv[k] + recip_w[2] * v2fs[2].uv[k]);
+			}
+			inter_v2f.world_normal = (1 / inter_z) * (recip_w[0] * v2fs[0].world_normal + recip_w[1] * v2fs[1].world_normal + recip_w[2] * v2fs[2].world_normal);
+			inter_v2f.world_normal = inter_v2f.world_normal.normalize();
+			inter_v2f.world_pos = (1 / inter_z) * (recip_w[0] * v2fs[0].world_pos + recip_w[1] * v2fs[1].world_pos + recip_w[2] * v2fs[2].world_pos);
+
+			// 深度测试
+			if (correct_depth < buffer->get_depth(j, i)) {
+				buffer->set_depth(j, i, correct_depth);
+
+				// 调用fragment着色器进行对应像素的颜色计算
+				vec4f color;
+				if (shader.fragment_shader(inter_v2f, color)) {
+					continue;
+				}
+
+				buffer->set_color(j, i, color);
+			}
+		}
+	}
+}
+
+// 该函数中调用vertex处理顶点数据得到对应的v2f数据，并三个为一组进行光栅化（相当于图元组装）
+// 注意：这里默认输入面只有三角形（不为三角形则按照顶点顺序拆分为三角形）
+void draw_model(Model& model, IShader& shader, FrameBuffer* buffer) {
+	int n_face = model.nfaces(), j_size;
+	std::vector<int> indeies;
+
+	// 对每个三角面调用vertext，并将数据传入进行光栅化
+	for (int i = 0; i < n_face; i++) {
+		indeies = model.face(i);
+		j_size = indeies.size();
+
+		for (int j = 0; j < j_size; j += 2) {
+			std::vector<shader_data_v2f> v2fs(3);
+			std::vector<shader_data_a2v> a2vs(3);
+			int _index[3]{
+				j, (j + 1) % j_size, (j + 2) % j_size
+			};
+
+			for (int k = 0; k < 3; k++) {
+				a2vs[k].uv = model.uv(i, _index[k]);
+				a2vs[k].world_normal = model.normal(i, _index[k]);
+				a2vs[k].world_pos = model.vert(indeies[_index[k]]);
+
+				// 得到vertex处理后的顶点数据
+				v2fs[k] = shader.vertex_shader(a2vs[k]);
+			}
+
+			// 绘制当前三角片面
+			rasterize_triangle(v2fs, shader, buffer);
 		}
 	}
 }

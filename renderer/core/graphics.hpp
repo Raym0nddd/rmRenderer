@@ -3,6 +3,8 @@
 
 #include "maths.hpp"
 #include "framebuffer.hpp"
+#include "model.hpp"
+#include "IShader.hpp"
 
 vec3f viewport(vec3f ndc_coord, int width, int height);
 
@@ -18,8 +20,16 @@ mat4f scale(float sx, float sy, float sz);
 
 mat4f rotate(vec3f n, float radians);
 
+vec3f barycentric(vec3f P, std::vector<vec3f> triangle_points);
+
 void draw_line(int x1, int y1, int x2, int y2, vec4f color, FrameBuffer* buffer);
 
 void draw_triangle_normal(std::vector<vec3f> points, FrameBuffer* buffer, vec4f color);
 
-void draw_triangle_bbox(std::vector<vec3f> points, FrameBuffer* buffer, vec4f color);
+void draw_triangle_bbox(std::vector<vec4f> points, FrameBuffer* buffer, vec4f color);
+
+void draw_triangle_bbox_texture(Model& model, std::vector<vec4f> points, std::vector<vec2f> uvs, std::vector<vec3f> normals, vec3f light_dir, FrameBuffer* buffer);
+
+void rasterize_triangle(const std::vector<shader_data_v2f>& v2fs, IShader& shader, FrameBuffer* buffer);
+
+void draw_model(Model& model, IShader& shader, FrameBuffer* buffer);
