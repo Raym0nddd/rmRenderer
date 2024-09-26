@@ -28,5 +28,9 @@ public:
     TGAColor diffuse(vec2f uv);
     float specular(vec2f uv);
     std::vector<int> face(int idx);
+
+    TGAImage* get_diffuse_map();
+    TGAImage* get_specular_map();
+    TGAImage* get_normal_map();
 };
 #endif //__MODEL_H__

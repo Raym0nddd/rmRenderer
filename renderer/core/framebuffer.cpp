@@ -4,7 +4,8 @@
 
 FrameBuffer::FrameBuffer(int width, int height) {
 	int color_buffer_size = width * height * 4;
-	int depth_buffer_size = sizeof(float) * width * height;
+	//int depth_buffer_size = sizeof(float) * width * height;
+	int depth_buffer_size = width * height;
 	vec4f default_color = { 0.f, 0.f, 0.f, 1.f };
 	float default_depth = 1;
 

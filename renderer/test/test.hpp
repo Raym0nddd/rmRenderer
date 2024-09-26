@@ -200,12 +200,25 @@ inline void test_barycentic_with_triangle(FrameBuffer* buffer) {
 
 // 测试IShader渲染管线是否成功
 // 本函数功能包括：每帧根据Camera更新Shader
-void test_myShadingPipeLine(Model& model, Camera& camera, IShader& shader, FrameBuffer* buffer) {
+void test_myShadingPipeLine(Model& model, Camera& camera, Camera& light, IShader& shader, ShadowShader& shadow_shader, FrameBuffer* buffer) {
+	// 更新光照和阴影属性
+	shadow_shader.shader_data->camera_vp_matrix = light.get_perspective_matrix() * light.get_view_matrix();
+	
 	// 更新着色器数据
-	shader.shader_data->light_dir = camera.get_toward();
+	shader.shader_data->light_pos = light.get_position();
+	shader.shader_data->light_dir = light.get_toward().normalize();
+	shader.shader_data->light_view_matrix = shadow_shader.shader_data->camera_vp_matrix;
+
 	shader.shader_data->projective_matrix = camera.get_perspective_matrix();
+	shader.shader_data->view_pos = camera.get_position();
 	shader.shader_data->view_matrix = camera.get_view_matrix();
 	shader.shader_data->camera_vp_matrix = camera.get_perspective_matrix() * camera.get_view_matrix();
+
+	// 渲染shadow map
+	if (shader.shader_data->shadow_enable) {
+		shadow_shader.shader_data->buffer->framebuffer_clear_depth(1);
+		draw_shadow_map(model, shadow_shader, shadow_shader.shader_data->buffer);
+	}
 
 	// 渲染模型
 	draw_model(model, shader, buffer);

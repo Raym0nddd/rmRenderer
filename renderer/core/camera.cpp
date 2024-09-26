@@ -27,9 +27,13 @@ mat4f Camera::get_view_matrix() const {
 mat4f Camera::get_perspective_matrix() const {
 	// TODO：这里需要修改正交情况下的right和top为buffer->width和buffer->height
 	if (type == Projection::Orthographics) {
-		return ortho(2, 2, near_plane, far_plane);
+		return ortho(fov, aspect, near_plane, far_plane);
 	}
 	else if (type == Projection::Persperctive) {
+		return perspective(fov, aspect, near_plane, far_plane);
+	}
+	else {
+		// 默认返回透视矩阵
 		return perspective(fov, aspect, near_plane, far_plane);
 	}
 }
@@ -43,13 +47,13 @@ void Camera::set_transform(vec3f new_position, vec3f new_target) {
 // 计算平面平移量
 vec3f Camera::calculate_pan(vec3f from_camera, Motion motion) {
 	vec3f forward = from_camera.normalize();
-	vec3f right = cross(forward, up_direction);
-	vec3f up = cross(right, forward);
+	vec3f left = -cross(forward, up_direction);
+	vec3f up = cross(-left, forward);
 
 	// TODO：这里的right和pan.x方向是否对应？
 	float distance = from_camera.norm();
 	float factor = distance * (float)tan(fov / 2) * 2;
-	vec3f delta_x = right * motion.pan.x * factor;
+	vec3f delta_x = left * motion.pan.x * factor;
 	vec3f delta_y = up * motion.pan.y * factor;
 	return delta_x + delta_y;
 }

@@ -293,6 +293,20 @@ std::ostream& operator<<(std::ostream& out, const Vec<T, size> v) {
 	return out;
 }
 
+template<typename T, size_t size>
+Vec<T, size> clamp(T left, T right ,const Vec<T, size>& src) {
+	if (left > right) {
+		std::swap(left, right);
+	}
+	Vec<T, size> ret = src;
+	for (size_t i = 0; i < size; i++) {
+		ret[i] = ret[i] < left ? left : (ret[i] > right ? right : ret[i]);
+	}
+
+	return ret;
+}
+
+
 typedef Vec<int, 2> vec2i;
 typedef Vec<float, 2> vec2f;
 typedef Vec<int, 3> vec3i;

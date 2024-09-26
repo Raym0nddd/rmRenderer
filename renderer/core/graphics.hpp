@@ -33,3 +33,7 @@ void draw_triangle_bbox_texture(Model& model, std::vector<vec4f> points, std::ve
 void rasterize_triangle(const std::vector<shader_data_v2f>& v2fs, IShader& shader, FrameBuffer* buffer);
 
 void draw_model(Model& model, IShader& shader, FrameBuffer* buffer);
+
+void rasterize_triangle_shadow(const std::vector<shader_data_v2f>& v2fs, IShader& shader, FrameBuffer* buffer);
+
+void draw_shadow_map(Model& model, ShadowShader& shader, FrameBuffer* shadow_buffer);

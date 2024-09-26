@@ -108,3 +108,13 @@ vec3f Model::normal(int iface, int nthvert) {
     int idx = faces_[iface][nthvert][2];
     return norms_[idx].normalize();
 }
+
+TGAImage* Model::get_diffuse_map() {
+    return &diffusemap_;
+}
+TGAImage* Model::get_specular_map() {
+    return &specularmap_;
+}
+TGAImage* Model::get_normal_map() {
+    return &normalmap_;
+}

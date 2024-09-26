@@ -41,10 +41,10 @@ struct Record {
 };
 
 class Camera {
+public:
+	enum class Projection { Orthographics, Persperctive };
 private:
 	static const vec3f DEFAULT_POS, DEFAULT_TARGET, DEFAULT_UP;
-	enum class Projection { Orthographics, Persperctive };
-
 	Projection type;
 	vec3f up_direction;
 	vec3f position;
