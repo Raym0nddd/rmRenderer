@@ -1,647 +1,708 @@
-#define VK_NO_PROTOTYPES
-#include <Volk/volk.h>
-#include <vma/vk_mem_alloc.h>
+#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+#define VMA_STATIC_VULKAN_FUNCTIONS 0
+#define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
+
+#include <vulkan/vulkan.hpp>
 #include <GLFW/glfw3.h>
+#include <vma/vk_mem_alloc.h>
 
 #include <algorithm>
-#include <cstdint>
+#include <array>
 #include <cstdlib>
-#include <cstring>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 #include <optional>
-#include <sstream>
+#include <set>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
-struct App
-{
-    static constexpr uint32_t kWidth = 800;
-    static constexpr uint32_t kHeight = 600;
+VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
-    GLFWwindow *window = nullptr;
-    VkInstance instance = VK_NULL_HANDLE;
-    VkSurfaceKHR surface = VK_NULL_HANDLE;
-    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device = VK_NULL_HANDLE;
-    VkQueue graphicsQueue = VK_NULL_HANDLE;
-    VkQueue presentQueue = VK_NULL_HANDLE;
-    VmaAllocator allocator = nullptr;
-    VkBuffer testBuffer = VK_NULL_HANDLE;
-    VmaAllocation testBufferAllocation = nullptr;
-    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
-    std::vector<VkImage> swapchainImages;
-    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
-    VkExtent2D swapchainExtent{};
-    std::vector<VkImageView> swapchainImageViews;
-    VkRenderPass renderPass = VK_NULL_HANDLE;
-    std::vector<VkFramebuffer> framebuffers;
-    VkCommandPool commandPool = VK_NULL_HANDLE;
-    std::vector<VkCommandBuffer> commandBuffers;
-    VkSemaphore imageAvailable = VK_NULL_HANDLE;
-    VkSemaphore renderFinished = VK_NULL_HANDLE;
-    VkFence inFlightFence = VK_NULL_HANDLE;
+namespace
+{
+    constexpr uint32_t kWindowWidth = 1280;
+    constexpr uint32_t kWindowHeight = 720;
+    constexpr uint32_t kMaxFramesInFlight = 2;
+
+    constexpr std::array<const char *, 1> kRequiredDeviceExtensions = {
+        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
+    };
 
     struct QueueFamilyIndices
     {
-        std::optional<uint32_t> graphics;
-        std::optional<uint32_t> present;
-        bool complete() const { return graphics.has_value() && present.has_value(); }
+        std::optional<uint32_t> graphicsFamily;
+        std::optional<uint32_t> presentFamily;
+
+        bool isComplete() const
+        {
+            return graphicsFamily.has_value() && presentFamily.has_value();
+        }
     };
 
-    void run()
+    struct SwapchainSupportDetails
     {
-        initWindow();
-        initVulkan();
-        mainLoop();
-        cleanup();
-    }
+        vk::SurfaceCapabilitiesKHR capabilities;
+        std::vector<vk::SurfaceFormatKHR> formats;
+        std::vector<vk::PresentModeKHR> presentModes;
+    };
 
-    void initWindow()
+    class ClearColorApp
     {
-        if (glfwInit() != GLFW_TRUE)
+    public:
+        void run()
         {
-            throw std::runtime_error("glfwInit failed");
-        }
-        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        glfwWindowHint(GLFW_RESIZABLE, GLFW_FALSE);
-        window = glfwCreateWindow(kWidth, kHeight, "Vulkan Clear Test", nullptr, nullptr);
-        if (!window)
-        {
-            throw std::runtime_error("glfwCreateWindow failed");
-        }
-    }
-
-    void initVulkan()
-    {
-        initVolk();
-        createInstance();
-        volkLoadInstance(instance);
-
-        if (glfwCreateWindowSurface(instance, window, nullptr, &surface) != VK_SUCCESS)
-        {
-            throw std::runtime_error("glfwCreateWindowSurface failed");
+            initWindow();
+            initVulkan();
+            mainLoop();
+            cleanup();
         }
 
-        pickPhysicalDevice();
-        createLogicalDevice();
-        volkLoadDevice(device);
-        createAllocatorAndTestBuffer();
-        createSwapchain();
-        createImageViews();
-        createRenderPass();
-        createFramebuffers();
-        createCommandPool();
-        createCommandBuffers();
-        createSyncObjects();
-    }
+    private:
+        GLFWwindow *window = nullptr;
 
-    void initVolk()
-    {
-        if (volkInitialize() != VK_SUCCESS)
+        PFN_vkGetInstanceProcAddr vkGetInstanceProcAddrFn = nullptr;
+        PFN_vkGetDeviceProcAddr vkGetDeviceProcAddrFn = nullptr;
+
+        vk::Instance instance;
+        vk::SurfaceKHR surface;
+        vk::PhysicalDevice physicalDevice;
+        vk::Device device;
+        vk::Queue graphicsQueue;
+        vk::Queue presentQueue;
+
+        vk::SwapchainKHR swapchain;
+        std::vector<vk::Image> swapchainImages;
+        vk::Format swapchainImageFormat = vk::Format::eUndefined;
+        vk::Extent2D swapchainExtent;
+
+        vk::CommandPool commandPool;
+        std::vector<vk::CommandBuffer> commandBuffers;
+
+        std::vector<vk::Semaphore> imageAvailableSemaphores;
+        std::vector<vk::Semaphore> renderFinishedSemaphores;
+        std::vector<vk::Fence> inFlightFences;
+        std::vector<vk::Fence> imagesInFlight;
+        uint32_t currentFrame = 0;
+        bool framebufferResized = false;
+
+        VmaAllocator allocator = VK_NULL_HANDLE;
+
+        static void framebufferResizeCallback(GLFWwindow *glfwWindow, int, int)
         {
-            throw std::runtime_error("volkInitialize failed");
+            auto *app = reinterpret_cast<ClearColorApp *>(glfwGetWindowUserPointer(glfwWindow));
+            app->framebufferResized = true;
         }
-    }
 
-    void createInstance()
-    {
-        VkApplicationInfo appInfo{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-        appInfo.pApplicationName = "VulkanClearTest";
-        appInfo.applicationVersion = VK_MAKE_VERSION(1, 0, 0);
-        appInfo.pEngineName = "None";
-        appInfo.engineVersion = VK_MAKE_VERSION(1, 0, 0);
-        appInfo.apiVersion = VK_API_VERSION_1_0;
-
-        uint32_t extCount = 0;
-        const char **exts = glfwGetRequiredInstanceExtensions(&extCount);
-        if (exts == nullptr || extCount == 0)
+        void initWindow()
         {
-            throw std::runtime_error("glfwGetRequiredInstanceExtensions returned no extensions");
-        }
-
-        VkInstanceCreateInfo createInfo{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
-        createInfo.pApplicationInfo = &appInfo;
-        createInfo.enabledExtensionCount = extCount;
-        createInfo.ppEnabledExtensionNames = exts;
-
-        if (vkCreateInstance(&createInfo, nullptr, &instance) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkCreateInstance failed");
-        }
-    }
-
-    QueueFamilyIndices findQueueFamilies(VkPhysicalDevice dev) const
-    {
-        QueueFamilyIndices indices;
-        uint32_t count = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(dev, &count, nullptr);
-        std::vector<VkQueueFamilyProperties> props(count);
-        vkGetPhysicalDeviceQueueFamilyProperties(dev, &count, props.data());
-        for (uint32_t i = 0; i < count; ++i)
-        {
-            if (props[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
+            if (glfwInit() != GLFW_TRUE)
             {
-                indices.graphics = i;
+                throw std::runtime_error("failed to initialize GLFW");
             }
-            VkBool32 presentSupport = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(dev, i, surface, &presentSupport);
-            if (presentSupport)
+
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+
+            window = glfwCreateWindow(
+                static_cast<int>(kWindowWidth),
+                static_cast<int>(kWindowHeight),
+                "Vulkan.hpp Clear Color",
+                nullptr,
+                nullptr);
+            if (window == nullptr)
             {
-                indices.present = i;
+                throw std::runtime_error("failed to create window");
             }
-            if (indices.complete())
+
+            glfwSetWindowUserPointer(window, this);
+            glfwSetFramebufferSizeCallback(window, framebufferResizeCallback);
+        }
+
+        void initVulkan()
+        {
+            initDispatchLoader();
+            createInstance();
+            createSurface();
+            pickPhysicalDevice();
+            createLogicalDevice();
+            createAllocator();
+            createSwapchain();
+            createCommandPool();
+            createCommandBuffers();
+            createSyncObjects();
+        }
+
+        void initDispatchLoader()
+        {
+            vk::detail::DynamicLoader dl;
+            vkGetInstanceProcAddrFn = dl.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
+            vkGetDeviceProcAddrFn = dl.getProcAddress<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
+
+            if (vkGetInstanceProcAddrFn == nullptr || vkGetDeviceProcAddrFn == nullptr)
             {
-                break;
+                throw std::runtime_error("failed to load Vulkan function pointers");
             }
-        }
-        return indices;
-    }
 
-    void pickPhysicalDevice()
-    {
-        uint32_t count = 0;
-        if (vkEnumeratePhysicalDevices(instance, &count, nullptr) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkEnumeratePhysicalDevices(count) failed");
+            VULKAN_HPP_DEFAULT_DISPATCHER.init(vkGetInstanceProcAddrFn);
         }
-        if (count == 0)
+
+        void createInstance()
         {
-            throw std::runtime_error("No Vulkan GPU found");
-        }
-        std::vector<VkPhysicalDevice> devices(count);
-        if (vkEnumeratePhysicalDevices(instance, &count, devices.data()) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkEnumeratePhysicalDevices(list) failed");
-        }
-        for (VkPhysicalDevice dev : devices)
-        {
-            QueueFamilyIndices q = findQueueFamilies(dev);
-            if (q.complete())
+            uint32_t extensionCount = 0;
+            const char **glfwExtensions = glfwGetRequiredInstanceExtensions(&extensionCount);
+            if (glfwExtensions == nullptr || extensionCount == 0)
             {
-                physicalDevice = dev;
-                break;
+                throw std::runtime_error("failed to query GLFW Vulkan extensions");
             }
-        }
-        if (physicalDevice == VK_NULL_HANDLE)
-        {
-            throw std::runtime_error("No suitable GPU queue families found");
-        }
-    }
 
-    void createLogicalDevice()
-    {
-        QueueFamilyIndices q = findQueueFamilies(physicalDevice);
-        std::vector<uint32_t> queueFamilies = {*q.graphics};
-        if (*q.present != *q.graphics)
-        {
-            queueFamilies.push_back(*q.present);
-        }
+            std::vector<const char *> enabledExtensions(glfwExtensions, glfwExtensions + extensionCount);
 
-        float priority = 1.0f;
-        std::vector<VkDeviceQueueCreateInfo> queueInfos;
-        for (uint32_t family : queueFamilies)
-        {
-            VkDeviceQueueCreateInfo info{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-            info.queueFamilyIndex = family;
-            info.queueCount = 1;
-            info.pQueuePriorities = &priority;
-            queueInfos.push_back(info);
+            vk::ApplicationInfo appInfo{};
+            appInfo.setPApplicationName("rmRenderer Clear Color")
+                .setApplicationVersion(VK_MAKE_API_VERSION(0, 1, 0, 0))
+                .setPEngineName("No Engine")
+                .setEngineVersion(VK_MAKE_API_VERSION(0, 1, 0, 0))
+                .setApiVersion(VK_API_VERSION_1_3);
+
+            vk::InstanceCreateInfo createInfo{};
+            createInfo.setPApplicationInfo(&appInfo).setPEnabledExtensionNames(enabledExtensions);
+
+            instance = vk::createInstance(createInfo);
+            VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
         }
 
-        const char *deviceExtensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-        VkDeviceCreateInfo createInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
-        createInfo.queueCreateInfoCount = static_cast<uint32_t>(queueInfos.size());
-        createInfo.pQueueCreateInfos = queueInfos.data();
-        createInfo.enabledExtensionCount = 1;
-        createInfo.ppEnabledExtensionNames = deviceExtensions;
-
-        if (vkCreateDevice(physicalDevice, &createInfo, nullptr, &device) != VK_SUCCESS)
+        void createSurface()
         {
-            throw std::runtime_error("vkCreateDevice failed");
-        }
-
-        vkGetDeviceQueue(device, *q.graphics, 0, &graphicsQueue);
-        vkGetDeviceQueue(device, *q.present, 0, &presentQueue);
-    }
-
-    void createAllocatorAndTestBuffer()
-    {
-        VmaVulkanFunctions funcs{};
-        funcs.vkGetInstanceProcAddr = vkGetInstanceProcAddr;
-        funcs.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
-
-        VmaAllocatorCreateInfo allocatorInfo{};
-        allocatorInfo.flags = 0;
-        allocatorInfo.physicalDevice = physicalDevice;
-        allocatorInfo.device = device;
-        allocatorInfo.instance = instance;
-        allocatorInfo.pVulkanFunctions = &funcs;
-        allocatorInfo.vulkanApiVersion = VK_API_VERSION_1_0;
-        if (vmaCreateAllocator(&allocatorInfo, &allocator) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vmaCreateAllocator failed");
-        }
-
-        VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-        bufferInfo.size = 256;
-        bufferInfo.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-        bufferInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-        VmaAllocationCreateInfo allocInfo{};
-        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_HOST;
-        allocInfo.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                          VMA_ALLOCATION_CREATE_MAPPED_BIT;
-
-        VmaAllocationInfo allocationInfo{};
-        if (vmaCreateBuffer(allocator,
-                            &bufferInfo,
-                            &allocInfo,
-                            &testBuffer,
-                            &testBufferAllocation,
-                            &allocationInfo) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vmaCreateBuffer failed");
-        }
-
-        std::memset(allocationInfo.pMappedData, 0, static_cast<size_t>(bufferInfo.size));
-    }
-
-    void createSwapchain()
-    {
-        VkSurfaceCapabilitiesKHR caps{};
-        if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &caps) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkGetPhysicalDeviceSurfaceCapabilitiesKHR failed");
-        }
-
-        uint32_t formatCount = 0;
-        if (vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, nullptr) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkGetPhysicalDeviceSurfaceFormatsKHR(count) failed");
-        }
-        if (formatCount == 0)
-        {
-            throw std::runtime_error("No surface formats available");
-        }
-        std::vector<VkSurfaceFormatKHR> formats(formatCount);
-        if (vkGetPhysicalDeviceSurfaceFormatsKHR(physicalDevice, surface, &formatCount, formats.data()) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkGetPhysicalDeviceSurfaceFormatsKHR(list) failed");
-        }
-        VkSurfaceFormatKHR surfaceFormat = formats[0];
-        for (const auto &f : formats)
-        {
-            if (f.format == VK_FORMAT_B8G8R8A8_UNORM && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
+            VkSurfaceKHR rawSurface = VK_NULL_HANDLE;
+            if (glfwCreateWindowSurface(
+                    static_cast<VkInstance>(instance), window, nullptr, &rawSurface) != VK_SUCCESS)
             {
-                surfaceFormat = f;
-                break;
+                throw std::runtime_error("failed to create window surface");
+            }
+
+            surface = rawSurface;
+        }
+
+        void pickPhysicalDevice()
+        {
+            const auto devices = instance.enumeratePhysicalDevices();
+            for (const auto &candidate : devices)
+            {
+                if (isDeviceSuitable(candidate))
+                {
+                    physicalDevice = candidate;
+                    break;
+                }
+            }
+
+            if (!physicalDevice)
+            {
+                throw std::runtime_error("failed to find a suitable GPU");
             }
         }
 
-        uint32_t presentModeCount = 0;
-        if (vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &presentModeCount, nullptr) != VK_SUCCESS)
+        void createLogicalDevice()
         {
-            throw std::runtime_error("vkGetPhysicalDeviceSurfacePresentModesKHR(count) failed");
-        }
-        std::vector<VkPresentModeKHR> presentModes(presentModeCount);
-        if (presentModeCount > 0 &&
-            vkGetPhysicalDeviceSurfacePresentModesKHR(physicalDevice, surface, &presentModeCount, presentModes.data()) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkGetPhysicalDeviceSurfacePresentModesKHR(list) failed");
-        }
-        VkPresentModeKHR presentMode = VK_PRESENT_MODE_FIFO_KHR;
-        for (VkPresentModeKHR mode : presentModes)
-        {
-            if (mode == VK_PRESENT_MODE_MAILBOX_KHR)
+            const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+            std::set<uint32_t> uniqueQueueFamilies = {
+                indices.graphicsFamily.value(),
+                indices.presentFamily.value(),
+            };
+
+            std::vector<vk::DeviceQueueCreateInfo> queueCreateInfos;
+            queueCreateInfos.reserve(uniqueQueueFamilies.size());
+
+            constexpr float queuePriority = 1.0f;
+            for (uint32_t familyIndex : uniqueQueueFamilies)
             {
-                presentMode = mode;
-                break;
+                queueCreateInfos.emplace_back(
+                    vk::DeviceQueueCreateFlags{},
+                    familyIndex,
+                    1,
+                    &queuePriority);
+            }
+
+            vk::PhysicalDeviceFeatures deviceFeatures{};
+
+            vk::DeviceCreateInfo createInfo{};
+            createInfo.setQueueCreateInfos(queueCreateInfos)
+                .setPEnabledFeatures(&deviceFeatures)
+                .setPEnabledExtensionNames(kRequiredDeviceExtensions);
+
+            device = physicalDevice.createDevice(createInfo);
+            VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
+
+            graphicsQueue = device.getQueue(indices.graphicsFamily.value(), 0);
+            presentQueue = device.getQueue(indices.presentFamily.value(), 0);
+        }
+
+        void createAllocator()
+        {
+            VmaVulkanFunctions vulkanFunctions{};
+            vulkanFunctions.vkGetInstanceProcAddr = vkGetInstanceProcAddrFn;
+            vulkanFunctions.vkGetDeviceProcAddr = vkGetDeviceProcAddrFn;
+
+            VmaAllocatorCreateInfo createInfo{};
+            createInfo.instance = static_cast<VkInstance>(instance);
+            createInfo.physicalDevice = static_cast<VkPhysicalDevice>(physicalDevice);
+            createInfo.device = static_cast<VkDevice>(device);
+            createInfo.vulkanApiVersion = VK_API_VERSION_1_3;
+            createInfo.pVulkanFunctions = &vulkanFunctions;
+
+            if (vmaCreateAllocator(&createInfo, &allocator) != VK_SUCCESS)
+            {
+                throw std::runtime_error("failed to create VMA allocator");
             }
         }
 
-        if (caps.currentExtent.width != std::numeric_limits<uint32_t>::max())
+        void createSwapchain()
         {
-            swapchainExtent = caps.currentExtent;
-        }
-        else
-        {
-            swapchainExtent = {kWidth, kHeight};
-            swapchainExtent.width = std::clamp(swapchainExtent.width, caps.minImageExtent.width, caps.maxImageExtent.width);
-            swapchainExtent.height = std::clamp(swapchainExtent.height, caps.minImageExtent.height, caps.maxImageExtent.height);
-        }
+            const SwapchainSupportDetails supportDetails = querySwapchainSupport(physicalDevice);
+            const vk::SurfaceFormatKHR surfaceFormat = chooseSwapSurfaceFormat(supportDetails.formats);
+            const vk::PresentModeKHR presentMode = choosePresentMode(supportDetails.presentModes);
+            const vk::Extent2D extent = chooseSwapExtent(supportDetails.capabilities);
 
-        uint32_t imageCount = caps.minImageCount + 1;
-        if (caps.maxImageCount > 0 && imageCount > caps.maxImageCount)
-        {
-            imageCount = caps.maxImageCount;
-        }
-
-        QueueFamilyIndices q = findQueueFamilies(physicalDevice);
-        uint32_t queueIndices[] = {*q.graphics, *q.present};
-
-        VkSwapchainCreateInfoKHR createInfo{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
-        createInfo.surface = surface;
-        createInfo.minImageCount = imageCount;
-        createInfo.imageFormat = surfaceFormat.format;
-        createInfo.imageColorSpace = surfaceFormat.colorSpace;
-        createInfo.imageExtent = swapchainExtent;
-        createInfo.imageArrayLayers = 1;
-        createInfo.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (*q.graphics != *q.present)
-        {
-            createInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT;
-            createInfo.queueFamilyIndexCount = 2;
-            createInfo.pQueueFamilyIndices = queueIndices;
-        }
-        else
-        {
-            createInfo.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        }
-        createInfo.preTransform = caps.currentTransform;
-        createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-        createInfo.presentMode = presentMode;
-        createInfo.clipped = VK_TRUE;
-
-        if (vkCreateSwapchainKHR(device, &createInfo, nullptr, &swapchain) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkCreateSwapchainKHR failed");
-        }
-
-        vkGetSwapchainImagesKHR(device, swapchain, &imageCount, nullptr);
-        swapchainImages.resize(imageCount);
-        vkGetSwapchainImagesKHR(device, swapchain, &imageCount, swapchainImages.data());
-        swapchainFormat = surfaceFormat.format;
-    }
-
-    void createImageViews()
-    {
-        swapchainImageViews.resize(swapchainImages.size());
-        for (size_t i = 0; i < swapchainImages.size(); ++i)
-        {
-            VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            info.image = swapchainImages[i];
-            info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            info.format = swapchainFormat;
-            info.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-            info.subresourceRange.levelCount = 1;
-            info.subresourceRange.layerCount = 1;
-            if (vkCreateImageView(device, &info, nullptr, &swapchainImageViews[i]) != VK_SUCCESS)
+            uint32_t imageCount = supportDetails.capabilities.minImageCount + 1;
+            if (supportDetails.capabilities.maxImageCount > 0 &&
+                imageCount > supportDetails.capabilities.maxImageCount)
             {
-                throw std::runtime_error("vkCreateImageView failed");
+                imageCount = supportDetails.capabilities.maxImageCount;
+            }
+
+            const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+            const std::array<uint32_t, 2> queueFamilyIndices = {
+                indices.graphicsFamily.value(),
+                indices.presentFamily.value(),
+            };
+
+            vk::SwapchainCreateInfoKHR createInfo{};
+            createInfo.setSurface(surface)
+                .setMinImageCount(imageCount)
+                .setImageFormat(surfaceFormat.format)
+                .setImageColorSpace(surfaceFormat.colorSpace)
+                .setImageExtent(extent)
+                .setImageArrayLayers(1)
+                .setImageUsage(vk::ImageUsageFlagBits::eTransferDst)
+                .setPreTransform(supportDetails.capabilities.currentTransform)
+                .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
+                .setPresentMode(presentMode)
+                .setClipped(true);
+
+            if (indices.graphicsFamily != indices.presentFamily)
+            {
+                createInfo.setImageSharingMode(vk::SharingMode::eConcurrent)
+                    .setQueueFamilyIndices(queueFamilyIndices);
+            }
+            else
+            {
+                createInfo.setImageSharingMode(vk::SharingMode::eExclusive);
+            }
+
+            swapchain = device.createSwapchainKHR(createInfo);
+            swapchainImages = device.getSwapchainImagesKHR(swapchain);
+            swapchainImageFormat = surfaceFormat.format;
+            swapchainExtent = extent;
+            imagesInFlight.assign(swapchainImages.size(), vk::Fence{});
+        }
+
+        void createCommandPool()
+        {
+            const QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
+
+            vk::CommandPoolCreateInfo poolInfo{};
+            poolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
+                .setQueueFamilyIndex(queueFamilyIndices.graphicsFamily.value());
+
+            commandPool = device.createCommandPool(poolInfo);
+        }
+
+        void createCommandBuffers()
+        {
+            vk::CommandBufferAllocateInfo allocateInfo{};
+            allocateInfo.setCommandPool(commandPool)
+                .setLevel(vk::CommandBufferLevel::ePrimary)
+                .setCommandBufferCount(kMaxFramesInFlight);
+
+            commandBuffers = device.allocateCommandBuffers(allocateInfo);
+        }
+
+        void createSyncObjects()
+        {
+            imageAvailableSemaphores.resize(kMaxFramesInFlight);
+            renderFinishedSemaphores.resize(kMaxFramesInFlight);
+            inFlightFences.resize(kMaxFramesInFlight);
+
+            vk::SemaphoreCreateInfo semaphoreInfo{};
+            vk::FenceCreateInfo fenceInfo{};
+            fenceInfo.setFlags(vk::FenceCreateFlagBits::eSignaled);
+
+            for (uint32_t i = 0; i < kMaxFramesInFlight; ++i)
+            {
+                imageAvailableSemaphores[i] = device.createSemaphore(semaphoreInfo);
+                renderFinishedSemaphores[i] = device.createSemaphore(semaphoreInfo);
+                inFlightFences[i] = device.createFence(fenceInfo);
             }
         }
-    }
 
-    void createRenderPass()
-    {
-        VkAttachmentDescription color{};
-        color.format = swapchainFormat;
-        color.samples = VK_SAMPLE_COUNT_1_BIT;
-        color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        color.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-
-        VkAttachmentReference colorRef{};
-        colorRef.attachment = 0;
-        colorRef.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-
-        VkSubpassDescription subpass{};
-        subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-        subpass.colorAttachmentCount = 1;
-        subpass.pColorAttachments = &colorRef;
-
-        VkSubpassDependency dep{};
-        dep.srcSubpass = VK_SUBPASS_EXTERNAL;
-        dep.dstSubpass = 0;
-        dep.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dep.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        dep.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-        VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
-        info.attachmentCount = 1;
-        info.pAttachments = &color;
-        info.subpassCount = 1;
-        info.pSubpasses = &subpass;
-        info.dependencyCount = 1;
-        info.pDependencies = &dep;
-        if (vkCreateRenderPass(device, &info, nullptr, &renderPass) != VK_SUCCESS)
+        void mainLoop()
         {
-            throw std::runtime_error("vkCreateRenderPass failed");
-        }
-    }
-
-    void createFramebuffers()
-    {
-        framebuffers.resize(swapchainImageViews.size());
-        for (size_t i = 0; i < swapchainImageViews.size(); ++i)
-        {
-            VkImageView attachments[] = {swapchainImageViews[i]};
-            VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            info.renderPass = renderPass;
-            info.attachmentCount = 1;
-            info.pAttachments = attachments;
-            info.width = swapchainExtent.width;
-            info.height = swapchainExtent.height;
-            info.layers = 1;
-            if (vkCreateFramebuffer(device, &info, nullptr, &framebuffers[i]) != VK_SUCCESS)
+            while (glfwWindowShouldClose(window) == GLFW_FALSE)
             {
-                throw std::runtime_error("vkCreateFramebuffer failed");
+                glfwPollEvents();
+                drawFrame();
             }
-        }
-    }
 
-    void createCommandPool()
-    {
-        QueueFamilyIndices q = findQueueFamilies(physicalDevice);
-        VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        info.queueFamilyIndex = *q.graphics;
-        if (vkCreateCommandPool(device, &info, nullptr, &commandPool) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkCreateCommandPool failed");
-        }
-    }
-
-    void createCommandBuffers()
-    {
-        commandBuffers.resize(framebuffers.size());
-        VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        info.commandPool = commandPool;
-        info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        info.commandBufferCount = static_cast<uint32_t>(commandBuffers.size());
-        if (vkAllocateCommandBuffers(device, &info, commandBuffers.data()) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkAllocateCommandBuffers failed");
-        }
-    }
-
-    void createSyncObjects()
-    {
-        VkSemaphoreCreateInfo semInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-        fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-        if (vkCreateSemaphore(device, &semInfo, nullptr, &imageAvailable) != VK_SUCCESS ||
-            vkCreateSemaphore(device, &semInfo, nullptr, &renderFinished) != VK_SUCCESS ||
-            vkCreateFence(device, &fenceInfo, nullptr, &inFlightFence) != VK_SUCCESS)
-        {
-            throw std::runtime_error("sync object creation failed");
-        }
-    }
-
-    void recordCommandBuffer(VkCommandBuffer cmd, uint32_t imageIndex)
-    {
-        VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        if (vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkBeginCommandBuffer failed");
+            static_cast<void>(device.waitIdle());
         }
 
-        VkClearValue clearColor = {{{0.10f, 0.20f, 0.40f, 1.0f}}};
-        VkRenderPassBeginInfo rpInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-        rpInfo.renderPass = renderPass;
-        rpInfo.framebuffer = framebuffers[imageIndex];
-        rpInfo.renderArea.offset = {0, 0};
-        rpInfo.renderArea.extent = swapchainExtent;
-        rpInfo.clearValueCount = 1;
-        rpInfo.pClearValues = &clearColor;
+        void drawFrame()
+        {
+            static_cast<void>(device.waitForFences(
+                inFlightFences[currentFrame],
+                VK_TRUE,
+                std::numeric_limits<uint64_t>::max()));
 
-        vkCmdBeginRenderPass(cmd, &rpInfo, VK_SUBPASS_CONTENTS_INLINE);
-        vkCmdEndRenderPass(cmd);
-        if (vkEndCommandBuffer(cmd) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkEndCommandBuffer failed");
-        }
-    }
+            const auto acquireResult = device.acquireNextImageKHR(
+                swapchain,
+                std::numeric_limits<uint64_t>::max(),
+                imageAvailableSemaphores[currentFrame],
+                vk::Fence{});
 
-    void drawFrame()
-    {
-        if (vkWaitForFences(device, 1, &inFlightFence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkWaitForFences failed");
-        }
-        if (vkResetFences(device, 1, &inFlightFence) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkResetFences failed");
-        }
-
-        uint32_t imageIndex = 0;
-        VkResult acquireResult = vkAcquireNextImageKHR(device, swapchain, UINT64_MAX, imageAvailable, VK_NULL_HANDLE, &imageIndex);
-        if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR)
-        {
-            std::ostringstream oss;
-            oss << "vkAcquireNextImageKHR failed: " << static_cast<int>(acquireResult);
-            throw std::runtime_error(oss.str());
-        }
-        if (imageIndex >= commandBuffers.size() || imageIndex >= framebuffers.size())
-        {
-            throw std::runtime_error("Swapchain imageIndex out of range");
-        }
-
-        if (vkResetCommandBuffer(commandBuffers[imageIndex], 0) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkResetCommandBuffer failed");
-        }
-        recordCommandBuffer(commandBuffers[imageIndex], imageIndex);
-
-        VkPipelineStageFlags waitStages[] = {VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT};
-        VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        submitInfo.waitSemaphoreCount = 1;
-        submitInfo.pWaitSemaphores = &imageAvailable;
-        submitInfo.pWaitDstStageMask = waitStages;
-        submitInfo.commandBufferCount = 1;
-        submitInfo.pCommandBuffers = &commandBuffers[imageIndex];
-        submitInfo.signalSemaphoreCount = 1;
-        submitInfo.pSignalSemaphores = &renderFinished;
-        if (vkQueueSubmit(graphicsQueue, 1, &submitInfo, inFlightFence) != VK_SUCCESS)
-        {
-            throw std::runtime_error("vkQueueSubmit failed");
-        }
-
-        VkPresentInfoKHR presentInfo{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
-        presentInfo.waitSemaphoreCount = 1;
-        presentInfo.pWaitSemaphores = &renderFinished;
-        presentInfo.swapchainCount = 1;
-        presentInfo.pSwapchains = &swapchain;
-        presentInfo.pImageIndices = &imageIndex;
-        VkResult presentResult = vkQueuePresentKHR(presentQueue, &presentInfo);
-        if (presentResult != VK_SUCCESS && presentResult != VK_SUBOPTIMAL_KHR)
-        {
-            std::ostringstream oss;
-            oss << "vkQueuePresentKHR failed: " << static_cast<int>(presentResult);
-            throw std::runtime_error(oss.str());
-        }
-    }
-
-    void mainLoop()
-    {
-        while (!glfwWindowShouldClose(window))
-        {
-            glfwPollEvents();
-            drawFrame();
-        }
-        vkDeviceWaitIdle(device);
-    }
-
-    void cleanup()
-    {
-        if (device != VK_NULL_HANDLE)
-        {
-            if (allocator != nullptr && testBuffer != VK_NULL_HANDLE && testBufferAllocation != nullptr)
+            if (acquireResult.result == vk::Result::eErrorOutOfDateKHR)
             {
-                vmaDestroyBuffer(allocator, testBuffer, testBufferAllocation);
-                testBuffer = VK_NULL_HANDLE;
-                testBufferAllocation = nullptr;
+                recreateSwapchain();
+                return;
             }
-            if (allocator != nullptr)
+            if (acquireResult.result != vk::Result::eSuccess &&
+                acquireResult.result != vk::Result::eSuboptimalKHR)
+            {
+                throw std::runtime_error("failed to acquire swapchain image");
+            }
+
+            const uint32_t imageIndex = acquireResult.value;
+            if (imagesInFlight[imageIndex])
+            {
+                static_cast<void>(device.waitForFences(
+                    imagesInFlight[imageIndex],
+                    VK_TRUE,
+                    std::numeric_limits<uint64_t>::max()));
+            }
+            imagesInFlight[imageIndex] = inFlightFences[currentFrame];
+
+            static_cast<void>(device.resetFences(inFlightFences[currentFrame]));
+            recordCommandBuffer(commandBuffers[currentFrame], imageIndex);
+
+            constexpr std::array<vk::PipelineStageFlags, 1> waitStages = {
+                vk::PipelineStageFlagBits::eTransfer,
+            };
+
+            vk::SubmitInfo submitInfo{};
+            submitInfo.setWaitSemaphores(imageAvailableSemaphores[currentFrame])
+                .setWaitDstStageMask(waitStages)
+                .setCommandBuffers(commandBuffers[currentFrame])
+                .setSignalSemaphores(renderFinishedSemaphores[currentFrame]);
+
+            graphicsQueue.submit(submitInfo, inFlightFences[currentFrame]);
+
+            vk::PresentInfoKHR presentInfo{};
+            presentInfo.setWaitSemaphores(renderFinishedSemaphores[currentFrame])
+                .setSwapchains(swapchain)
+                .setImageIndices(imageIndex);
+
+            const vk::Result presentResult = presentQueue.presentKHR(presentInfo);
+            if (presentResult == vk::Result::eErrorOutOfDateKHR ||
+                presentResult == vk::Result::eSuboptimalKHR || framebufferResized)
+            {
+                framebufferResized = false;
+                recreateSwapchain();
+            }
+            else if (presentResult != vk::Result::eSuccess)
+            {
+                throw std::runtime_error("failed to present swapchain image");
+            }
+
+            currentFrame = (currentFrame + 1) % kMaxFramesInFlight;
+        }
+
+        void recordCommandBuffer(vk::CommandBuffer commandBuffer, uint32_t imageIndex)
+        {
+            commandBuffer.reset();
+
+            vk::CommandBufferBeginInfo beginInfo{};
+            commandBuffer.begin(beginInfo);
+
+            vk::ImageMemoryBarrier toTransferBarrier{};
+            toTransferBarrier.setOldLayout(vk::ImageLayout::eUndefined)
+                .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+                .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .setImage(swapchainImages[imageIndex])
+                .setSubresourceRange(vk::ImageSubresourceRange{
+                    vk::ImageAspectFlagBits::eColor,
+                    0,
+                    1,
+                    0,
+                    1,
+                })
+                .setDstAccessMask(vk::AccessFlagBits::eTransferWrite);
+
+            commandBuffer.pipelineBarrier(
+                vk::PipelineStageFlagBits::eTopOfPipe,
+                vk::PipelineStageFlagBits::eTransfer,
+                {},
+                {},
+                {},
+                toTransferBarrier);
+
+            const vk::ClearColorValue clearColor{
+                std::array<float, 4>{0.12f, 0.16f, 0.24f, 1.0f},
+            };
+
+            const vk::ImageSubresourceRange colorRange{
+                vk::ImageAspectFlagBits::eColor,
+                0,
+                1,
+                0,
+                1,
+            };
+
+            commandBuffer.clearColorImage(
+                swapchainImages[imageIndex],
+                vk::ImageLayout::eTransferDstOptimal,
+                clearColor,
+                colorRange);
+
+            vk::ImageMemoryBarrier toPresentBarrier{};
+            toPresentBarrier.setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                .setNewLayout(vk::ImageLayout::ePresentSrcKHR)
+                .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                .setImage(swapchainImages[imageIndex])
+                .setSubresourceRange(colorRange)
+                .setSrcAccessMask(vk::AccessFlagBits::eTransferWrite);
+
+            commandBuffer.pipelineBarrier(
+                vk::PipelineStageFlagBits::eTransfer,
+                vk::PipelineStageFlagBits::eBottomOfPipe,
+                {},
+                {},
+                {},
+                toPresentBarrier);
+
+            commandBuffer.end();
+        }
+
+        void recreateSwapchain()
+        {
+            int width = 0;
+            int height = 0;
+            while (width == 0 || height == 0)
+            {
+                glfwGetFramebufferSize(window, &width, &height);
+                glfwWaitEvents();
+            }
+
+            static_cast<void>(device.waitIdle());
+            cleanupSwapchain();
+            createSwapchain();
+        }
+
+        void cleanupSwapchain()
+        {
+            if (swapchain)
+            {
+                device.destroySwapchainKHR(swapchain);
+                swapchain = nullptr;
+            }
+
+            swapchainImages.clear();
+            imagesInFlight.clear();
+        }
+
+        void cleanup()
+        {
+            cleanupSwapchain();
+
+            for (size_t i = 0; i < imageAvailableSemaphores.size(); ++i)
+            {
+                device.destroySemaphore(renderFinishedSemaphores[i]);
+                device.destroySemaphore(imageAvailableSemaphores[i]);
+                device.destroyFence(inFlightFences[i]);
+            }
+
+            if (commandPool)
+            {
+                device.destroyCommandPool(commandPool);
+            }
+
+            if (allocator != VK_NULL_HANDLE)
             {
                 vmaDestroyAllocator(allocator);
-                allocator = nullptr;
+                allocator = VK_NULL_HANDLE;
             }
-            vkDestroyFence(device, inFlightFence, nullptr);
-            vkDestroySemaphore(device, renderFinished, nullptr);
-            vkDestroySemaphore(device, imageAvailable, nullptr);
-            vkDestroyCommandPool(device, commandPool, nullptr);
-            for (VkFramebuffer fb : framebuffers)
+
+            if (device)
             {
-                vkDestroyFramebuffer(device, fb, nullptr);
+                device.destroy();
             }
-            vkDestroyRenderPass(device, renderPass, nullptr);
-            for (VkImageView iv : swapchainImageViews)
+
+            if (surface)
             {
-                vkDestroyImageView(device, iv, nullptr);
+                instance.destroySurfaceKHR(surface);
             }
-            vkDestroySwapchainKHR(device, swapchain, nullptr);
-            vkDestroyDevice(device, nullptr);
+
+            if (instance)
+            {
+                instance.destroy();
+            }
+
+            if (window != nullptr)
+            {
+                glfwDestroyWindow(window);
+                window = nullptr;
+            }
+            glfwTerminate();
         }
-        if (surface != VK_NULL_HANDLE)
+
+        bool isDeviceSuitable(vk::PhysicalDevice candidate) const
         {
-            vkDestroySurfaceKHR(instance, surface, nullptr);
+            const QueueFamilyIndices indices = findQueueFamilies(candidate);
+            const bool extensionsSupported = checkDeviceExtensionSupport(candidate);
+
+            bool swapchainAdequate = false;
+            if (extensionsSupported)
+            {
+                const SwapchainSupportDetails supportDetails = querySwapchainSupport(candidate);
+                swapchainAdequate =
+                    !supportDetails.formats.empty() && !supportDetails.presentModes.empty();
+            }
+
+            return indices.isComplete() && extensionsSupported && swapchainAdequate;
         }
-        if (instance != VK_NULL_HANDLE)
+
+        QueueFamilyIndices findQueueFamilies(vk::PhysicalDevice candidate) const
         {
-            vkDestroyInstance(instance, nullptr);
+            QueueFamilyIndices indices;
+            const auto queueFamilies = candidate.getQueueFamilyProperties();
+
+            for (uint32_t i = 0; i < queueFamilies.size(); ++i)
+            {
+                if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics)
+                {
+                    indices.graphicsFamily = i;
+                }
+
+                if (candidate.getSurfaceSupportKHR(i, surface))
+                {
+                    indices.presentFamily = i;
+                }
+
+                if (indices.isComplete())
+                {
+                    break;
+                }
+            }
+
+            return indices;
         }
-        if (window)
+
+        bool checkDeviceExtensionSupport(vk::PhysicalDevice candidate) const
         {
-            glfwDestroyWindow(window);
+            const auto availableExtensions = candidate.enumerateDeviceExtensionProperties();
+            std::set<std::string> requiredExtensions(
+                kRequiredDeviceExtensions.begin(),
+                kRequiredDeviceExtensions.end());
+
+            for (const auto &extension : availableExtensions)
+            {
+                requiredExtensions.erase(extension.extensionName);
+            }
+
+            return requiredExtensions.empty();
         }
-        glfwTerminate();
-    }
-};
+
+        SwapchainSupportDetails querySwapchainSupport(vk::PhysicalDevice candidate) const
+        {
+            SwapchainSupportDetails details;
+            details.capabilities = candidate.getSurfaceCapabilitiesKHR(surface);
+            details.formats = candidate.getSurfaceFormatsKHR(surface);
+            details.presentModes = candidate.getSurfacePresentModesKHR(surface);
+            return details;
+        }
+
+        vk::SurfaceFormatKHR chooseSwapSurfaceFormat(
+            const std::vector<vk::SurfaceFormatKHR> &availableFormats) const
+        {
+            for (const auto &availableFormat : availableFormats)
+            {
+                if (availableFormat.format == vk::Format::eB8G8R8A8Srgb &&
+                    availableFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
+                {
+                    return availableFormat;
+                }
+            }
+
+            return availableFormats.front();
+        }
+
+        vk::PresentModeKHR choosePresentMode(
+            const std::vector<vk::PresentModeKHR> &availablePresentModes) const
+        {
+            for (const auto presentMode : availablePresentModes)
+            {
+                if (presentMode == vk::PresentModeKHR::eMailbox)
+                {
+                    return presentMode;
+                }
+            }
+
+            return vk::PresentModeKHR::eFifo;
+        }
+
+        vk::Extent2D chooseSwapExtent(const vk::SurfaceCapabilitiesKHR &capabilities) const
+        {
+            if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
+            {
+                return capabilities.currentExtent;
+            }
+
+            int width = 0;
+            int height = 0;
+            glfwGetFramebufferSize(window, &width, &height);
+
+            vk::Extent2D actualExtent{
+                static_cast<uint32_t>(width),
+                static_cast<uint32_t>(height),
+            };
+
+            actualExtent.width = std::clamp(
+                actualExtent.width,
+                capabilities.minImageExtent.width,
+                capabilities.maxImageExtent.width);
+            actualExtent.height = std::clamp(
+                actualExtent.height,
+                capabilities.minImageExtent.height,
+                capabilities.maxImageExtent.height);
+
+            return actualExtent;
+        }
+    };
+} // namespace
 
 int main()
 {
     try
     {
-        App app;
+        ClearColorApp app;
         app.run();
-        return EXIT_SUCCESS;
     }
-    catch (const std::exception &e)
+    catch (const std::exception &exception)
     {
-        std::cerr << "Error: " << e.what() << '\n';
+        std::cerr << exception.what() << '\n';
         return EXIT_FAILURE;
     }
+
+    return EXIT_SUCCESS;
 }
