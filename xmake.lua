@@ -1,6 +1,4 @@
 add_rules("mode.debug", "mode.release")
-add_defines("VK_RESULT_THROW")
-add_defines("VMA_STATIC_VULKAN_FUNCTIONS=0", "VMA_DYNAMIC_VULKAN_FUNCTIONS=1")
 
 set_languages("c++20")
 
@@ -8,6 +6,8 @@ set_languages("c++20")
 add_requires("glfw")
 add_requires("imgui")
 add_requires("imguizmo")
+add_requires("spdlog")
+add_requires("stb")
 
 -- model loader
 add_requires("tinyobjloader")
@@ -23,7 +23,15 @@ target("rmRenderer")
     add_includedirs("include")
     add_files("src/**.cpp")
     
-    add_packages("glfw", "imgui", "imguizmo", "tinyobjloader", "tinygltf")
+    add_packages(
+        "glfw", 
+        "imgui", 
+        "imguizmo", 
+        "tinyobjloader", 
+        "tinygltf",
+        "spdlog",
+        "stb"
+    ) 
     
     -- add_deps("rm_thirdparty")
     
