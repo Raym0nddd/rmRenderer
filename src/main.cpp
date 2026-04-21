@@ -6,8 +6,8 @@ int main()
     App app;
 
     App::AppInitInfo initInfo{
-        .width = 1280,
-        .height = 720,
+        .width = 800,
+        .height = 600,
         .title = "rmRenderer Vulkan Demo",
     };
 

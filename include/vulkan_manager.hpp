@@ -1,5 +1,9 @@
 #pragma once
 
+// use RM_ASSERT and LOG_ERROR instead of that of vulkan.hpp
+#define VULKAN_HPP_NO_EXCEPTIONS
+#define VULKAN_HPP_ASSERT_ON_RESULT(...) ((void)0)
+
 #include <vulkan/vulkan.hpp>
 #include <GLFW/glfw3.h>
 #include <vma/vk_mem_alloc.h>
@@ -33,10 +37,23 @@ namespace rmRenderer
         void registerDestroyDeviceCallback(std::function<void()> func) { onDeviceDestroyed.push_back(func); }
 
     private:
+        // layers
+        constexpr static auto DesiredValidationLayers = std::to_array({
+#ifndef NDEBUG
+            "VK_LAYER_KHRONOS_validation",
+#endif
+        });
         // extensions
-        constexpr static std::array<const char *, 1> DesiredDeviceExtensions = {
+        constexpr static auto DesiredInstanceExtensions = std::to_array({
+#ifndef NDEBUG
+            VK_EXT_DEBUG_UTILS_EXTENSION_NAME, // for debug messenger
+            // VK_KHR_SURFACE_EXTENSION_NAME
+            // "VK_KHR_win32_surface"
+#endif
+        });
+        constexpr static auto DesiredDeviceExtensions = std::to_array({
             VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        };
+        });
 
         // initialize
         void initDispatchLoader();
@@ -49,19 +66,19 @@ namespace rmRenderer
         void createCommandPool();
         void createCommandBuffers();
         void createSyncObjects();
-        // TODO: add device and swapchain recreation functions
+        
         void recreateSwapchain();
-
         void cleanupSwapchain();
+
+        // rendering loop
+        uint32_t swapImage();
+        void presentImage(vk::PresentInfoKHR presentInfo);
+        void waitAndResetFences(vk::Fence fence);
 
         GLFWwindow *window = nullptr;
 
         PFN_vkGetInstanceProcAddr vkGetInstanceProcAddrFn = nullptr;
         PFN_vkGetDeviceProcAddr vkGetDeviceProcAddrFn = nullptr;
-
-        // frames in flight
-        static constexpr uint32_t MaxFramesInFlight = 2;
-        uint32_t currentImageIndex = 0;
 
         // Vulkan objects
         uint32_t vkApiVersion = VK_API_VERSION_1_3;
@@ -86,9 +103,11 @@ namespace rmRenderer
         std::vector<vk::Semaphore> imageAvailableSemaphores;
         std::vector<vk::Semaphore> renderFinishedSemaphores;
         std::vector<vk::Fence> inFlightFences;
-        std::vector<vk::Fence> imagesInFlight;
         uint32_t currentFrame = 0;
-        bool framebufferResized = false;
+        
+        // frames in flight
+        static constexpr uint32_t MaxFramesInFlight = 2;
+        uint32_t currentImageIndex = 0;
 
         // VMA allocator
         VmaAllocator allocator = VK_NULL_HANDLE;

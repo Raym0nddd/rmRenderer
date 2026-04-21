@@ -1,7 +1,7 @@
 #pragma once
 
 #include <cassert>
-
+#include <vulkan/vulkan.hpp>
 #include <spdlog/spdlog.h>
 
 #if defined(NDEBUG)
@@ -45,3 +45,12 @@
 #else
 #define RM_ASSERT(condition, ...) ((void)0)
 #endif
+
+#define VK_CHECK(result)                                                                   \
+    do                                                                                     \
+    {                                                                                      \
+        if (result != vk::Result::eSuccess)                                                \
+        {                                                                                  \
+            LOG_ERROR("Vulkan error: {}", vk::to_string(static_cast<vk::Result>(result))); \
+        }                                                                                  \
+    } while (false)

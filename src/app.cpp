@@ -6,29 +6,42 @@ namespace rmRenderer
 {
     void App::init(AppInitInfo initInfo)
     {
-        if (!initLogger())
+        initLogger();
+        try
+        {
+            isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
+            initVulkan();
+        }
+        catch (const std::exception &e)
+        {
+            LOG_ERROR("Application initialization failed: {}", e.what());
             abort();
-
-        isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
-        if (!isWindowInitialized)
-            abort();
-
-        if (!initVulkan())
-            abort();
+        }
     }
 
     void App::run()
     {
-        while (glfwWindowShouldClose(window) == GLFW_FALSE)
+        try
         {
-            glfwPollEvents();
-            VulkanManager::getManager().drawFrame();
+            while (glfwWindowShouldClose(window) == GLFW_FALSE)
+            {
+                glfwPollEvents();
+                VulkanManager::getManager().drawFrame();
+            }
+        }
+        catch (const std::exception &e)
+        {
+            LOG_ERROR("Application run failed: {}", e.what());
+            throw; // rethrow to allow cleanup in main
         }
     }
 
     bool App::initLogger()
     {
         spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
+#ifndef NDEBUG
+        spdlog::set_level(spdlog::level::trace);
+#endif
         return true;
     }
 

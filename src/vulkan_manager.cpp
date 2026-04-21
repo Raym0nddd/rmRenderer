@@ -17,7 +17,6 @@ namespace rmRenderer
         return instance;
     }
 
-    // TODO: return bool to indicate success or failure
     void VulkanManager::init(GLFWwindow *window)
     {
         this->window = window;
@@ -35,14 +34,18 @@ namespace rmRenderer
 
     void VulkanManager::cleanup()
     {
-        waitIdle(); // really need to wait ?
+        waitIdle();
         cleanupSwapchain();
 
         for (size_t i = 0; i < imageAvailableSemaphores.size(); ++i)
         {
-            device.destroySemaphore(renderFinishedSemaphores[i]);
             device.destroySemaphore(imageAvailableSemaphores[i]);
             device.destroyFence(inFlightFences[i]);
+        }
+
+        for (size_t i = 0; i < renderFinishedSemaphores.size(); ++i)
+        {
+            device.destroySemaphore(renderFinishedSemaphores[i]);
         }
 
         if (commandPool)
@@ -71,21 +74,33 @@ namespace rmRenderer
             instance.destroySurfaceKHR(surface);
         }
 
+#ifndef NDEBUG
+        if (debugMessenger)
+        {
+            instance.destroyDebugUtilsMessengerEXT(debugMessenger);
+        }
+#endif
+
         if (instance)
         {
             instance.destroy();
         }
+
+        LOG_INFO("Vulkan resources cleaned up successfully");
     }
 
     void VulkanManager::drawFrame()
     {
         auto recordCommandBuffer = [this](vk::CommandBuffer commandBuffer, uint32_t imageIndex)
         {
-            commandBuffer.reset();
+            auto res = commandBuffer.reset();
+            VK_CHECK(res);
 
             vk::CommandBufferBeginInfo beginInfo{};
-            commandBuffer.begin(beginInfo);
+            res = commandBuffer.begin(beginInfo);
+            VK_CHECK(res);
 
+            // TODO: change to Synchronization2
             vk::ImageMemoryBarrier toTransferBarrier{};
             toTransferBarrier.setOldLayout(vk::ImageLayout::eUndefined)
                 .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
@@ -144,43 +159,16 @@ namespace rmRenderer
                 {},
                 toPresentBarrier);
 
-            commandBuffer.end();
+            res = commandBuffer.end();
+            VK_CHECK(res);
         };
 
-        static_cast<void>(device.waitForFences(
-            inFlightFences[currentFrame],
-            VK_TRUE,
-            std::numeric_limits<uint64_t>::max()));
+        waitAndResetFences(inFlightFences[currentFrame]);
 
-        const auto acquireResult = device.acquireNextImageKHR(
-            swapchain,
-            std::numeric_limits<uint64_t>::max(),
-            imageAvailableSemaphores[currentFrame],
-            vk::Fence{});
+        currentImageIndex = swapImage();
 
-        if (acquireResult.result == vk::Result::eErrorOutOfDateKHR)
-        {
-            recreateSwapchain();
-            return;
-        }
-        if (acquireResult.result != vk::Result::eSuccess &&
-            acquireResult.result != vk::Result::eSuboptimalKHR)
-        {
-            LOG_ERROR("failed to acquire swapchain image");
-        }
-
-        const uint32_t imageIndex = acquireResult.value;
-        if (imagesInFlight[imageIndex])
-        {
-            static_cast<void>(device.waitForFences(
-                imagesInFlight[imageIndex],
-                VK_TRUE,
-                std::numeric_limits<uint64_t>::max()));
-        }
-        imagesInFlight[imageIndex] = inFlightFences[currentFrame];
-
-        static_cast<void>(device.resetFences(inFlightFences[currentFrame]));
-        recordCommandBuffer(commandBuffers[currentFrame], imageIndex);
+        // test pure color rendering
+        recordCommandBuffer(commandBuffers[currentFrame], currentImageIndex);
 
         constexpr std::array<vk::PipelineStageFlags, 1> waitStages = {
             vk::PipelineStageFlagBits::eTransfer,
@@ -190,25 +178,17 @@ namespace rmRenderer
         submitInfo.setWaitSemaphores(imageAvailableSemaphores[currentFrame])
             .setWaitDstStageMask(waitStages)
             .setCommandBuffers(commandBuffers[currentFrame])
-            .setSignalSemaphores(renderFinishedSemaphores[currentFrame]);
+            .setSignalSemaphores(renderFinishedSemaphores[currentImageIndex]);
 
-        graphicsQueue.submit(submitInfo, inFlightFences[currentFrame]);
+        auto res = graphicsQueue.submit(submitInfo, inFlightFences[currentFrame]);
+        VK_CHECK(res);
 
         vk::PresentInfoKHR presentInfo{};
-        presentInfo.setWaitSemaphores(renderFinishedSemaphores[currentFrame])
+        presentInfo.setWaitSemaphores(renderFinishedSemaphores[currentImageIndex])
             .setSwapchains(swapchain)
-            .setImageIndices(imageIndex);
+            .setImageIndices(currentImageIndex);
 
-        const vk::Result presentResult = presentQueue.presentKHR(presentInfo);
-        if (presentResult == vk::Result::eErrorOutOfDateKHR ||
-            presentResult == vk::Result::eSuboptimalKHR)
-        {
-            recreateSwapchain();
-        }
-        else if (presentResult != vk::Result::eSuccess)
-        {
-            LOG_ERROR("failed to present swapchain image");
-        }
+        presentImage(presentInfo);
 
         currentFrame = (currentFrame + 1) % MaxFramesInFlight;
     }
@@ -221,7 +201,8 @@ namespace rmRenderer
             return;
         }
 
-        device.waitIdle();
+        auto res = device.waitIdle();
+        VK_CHECK(res);
     }
 
     void VulkanManager::initDispatchLoader()
@@ -248,17 +229,18 @@ namespace rmRenderer
             LOG_ERROR("failed to query GLFW Vulkan extensions");
         }
 
-        // TODO：refactor the layer and extension management
         std::vector<const char *> enabledLayers;
         std::vector<const char *> enabledExtensions(glfwExtensions, glfwExtensions + extensionCount);
-        // enabledExtensions.emplace_back(VK_KHR_SURFACE_EXTENSION_NAME);
-        // enabledExtensions.emplace_back("VK_KHR_win32_surface");
 
-#ifndef NDEBUG
-        // add validation layer and debug utils extension
-        enabledExtensions.emplace_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-        enabledLayers.emplace_back("VK_LAYER_KHRONOS_validation");
-#endif
+        // add desired extensions and layers
+        for (const char *layer : DesiredValidationLayers)
+        {
+            enabledLayers.push_back(layer);
+        }
+        for (const char *extension : DesiredInstanceExtensions)
+        {
+            enabledExtensions.push_back(extension);
+        }
 
         vk::ApplicationInfo appInfo{};
         appInfo.setPApplicationName("rmRenderer")
@@ -272,7 +254,10 @@ namespace rmRenderer
             .setPEnabledExtensionNames(enabledExtensions)
             .setPEnabledLayerNames(enabledLayers);
 
-        instance = vk::createInstance(createInfo);
+        auto [res, instance] = vk::createInstance(createInfo);
+        this->instance = instance;
+        VK_CHECK(res);
+
         VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
         LOG_INFO("Vulkan instance created successfully");
 
@@ -297,7 +282,9 @@ namespace rmRenderer
     {
         auto checkDeviceExtensionSupport = [](vk::PhysicalDevice candidate) -> bool
         {
-            const auto availableExtensions = candidate.enumerateDeviceExtensionProperties();
+            auto [res, availableExtensions] = candidate.enumerateDeviceExtensionProperties();
+            VK_CHECK(res);
+
             std::set<std::string> requiredExtensions(
                 DesiredDeviceExtensions.begin(),
                 DesiredDeviceExtensions.end());
@@ -326,7 +313,8 @@ namespace rmRenderer
             return indices.isComplete() && extensionsSupported && swapchainAdequate;
         };
 
-        const auto devices = instance.enumeratePhysicalDevices();
+        const auto [res, devices] = instance.enumeratePhysicalDevices();
+        VK_CHECK(res);
         for (const auto &candidate : devices)
         {
             if (isDeviceSuitable(candidate))
@@ -375,7 +363,10 @@ namespace rmRenderer
             .setPEnabledFeatures(&deviceFeatures)
             .setPEnabledExtensionNames(DesiredDeviceExtensions);
 
-        device = physicalDevice.createDevice(createInfo);
+        auto [res, device] = physicalDevice.createDevice(createInfo);
+        VK_CHECK(res);
+        
+        this->device = device;
         VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
 
         graphicsQueue = device.getQueue(indices.graphicsFamily.value(), 0);
@@ -411,25 +402,26 @@ namespace rmRenderer
 
     void VulkanManager::createSwapchain()
     {
-        // TODO：maybe need more restrict criteria for swapchain creation
         auto chooseSwapSurfaceFormat = [](const std::vector<vk::SurfaceFormatKHR> &availableFormats)
             -> vk::SurfaceFormatKHR
         {
             for (const auto &availableFormat : availableFormats)
             {
-                if (availableFormat.format == vk::Format::eB8G8R8A8Srgb &&
+                if (availableFormat.format == vk::Format::eB8G8R8A8Unorm &&
                     availableFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
                 {
                     return availableFormat;
                 }
             }
 
+            // if the preferred format is not available, just return the first one
             return availableFormats[0];
         };
         auto choosePresentMode = [](const std::vector<vk::PresentModeKHR> &availablePresentModes) -> vk::PresentModeKHR
         {
             for (const auto &availablePresentMode : availablePresentModes)
             {
+                // use email mode if available
                 if (availablePresentMode == vk::PresentModeKHR::eMailbox)
                 {
                     return availablePresentMode;
@@ -440,6 +432,7 @@ namespace rmRenderer
         };
         auto chooseSwapExtent = [this](const vk::SurfaceCapabilitiesKHR &capabilities) -> vk::Extent2D
         {
+            // use current extent if it is not special value
             if (capabilities.currentExtent.width != std::numeric_limits<uint32_t>::max())
             {
                 return capabilities.currentExtent;
@@ -471,7 +464,8 @@ namespace rmRenderer
         const vk::PresentModeKHR presentMode = choosePresentMode(supportDetails.presentModes);
         const vk::Extent2D extent = chooseSwapExtent(supportDetails.capabilities);
 
-        uint32_t imageCount = supportDetails.capabilities.minImageCount + 1;
+        uint32_t imageCount = supportDetails.capabilities.minImageCount +
+                              (supportDetails.capabilities.minImageCount < supportDetails.capabilities.maxImageCount ? 1 : 0);
         if (supportDetails.capabilities.maxImageCount > 0 &&
             imageCount > supportDetails.capabilities.maxImageCount)
         {
@@ -492,7 +486,7 @@ namespace rmRenderer
             .setImageColorSpace(surfaceFormat.colorSpace)
             .setImageExtent(extent)
             .setImageArrayLayers(1)
-            .setImageUsage(vk::ImageUsageFlagBits::eTransferDst)
+            .setImageUsage(vk::ImageUsageFlagBits::eTransferDst | vk::ImageUsageFlagBits::eColorAttachment)
             .setPreTransform(supportDetails.capabilities.currentTransform)
             .setCompositeAlpha(vk::CompositeAlphaFlagBitsKHR::eOpaque)
             .setPresentMode(presentMode)
@@ -508,11 +502,16 @@ namespace rmRenderer
             createInfo.setImageSharingMode(vk::SharingMode::eExclusive);
         }
 
-        swapchain = device.createSwapchainKHR(createInfo);
-        swapchainImages = device.getSwapchainImagesKHR(swapchain);
+        auto [res, swapchain] = device.createSwapchainKHR(createInfo);
+        VK_CHECK(res);
+        this->swapchain = swapchain;
+
+        auto [res2, swapchainImages] = device.getSwapchainImagesKHR(swapchain);
+        VK_CHECK(res2);
+        this->swapchainImages = swapchainImages;
+
         swapchainImageFormat = surfaceFormat.format;
         swapchainExtent = extent;
-        imagesInFlight.assign(swapchainImages.size(), vk::Fence{});
 
         // execute callbacks
         executeCallbacks(onSwapchainCreated);
@@ -530,7 +529,6 @@ namespace rmRenderer
         }
 
         swapchainImages.clear();
-        imagesInFlight.clear();
     }
 
     void VulkanManager::recreateSwapchain()
@@ -546,7 +544,12 @@ namespace rmRenderer
             glfwWaitEvents();
         }
 
-        waitIdle(); // maybe just QueueWaitIdle ?
+        auto res = graphicsQueue.waitIdle();
+        VK_CHECK(res);
+        res = presentQueue.waitIdle();
+        VK_CHECK(res);
+
+        // TODO: resue old swapchain to avoid some overhead
         cleanupSwapchain();
         createSwapchain();
     }
@@ -560,7 +563,9 @@ namespace rmRenderer
         poolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
             .setQueueFamilyIndex(queueFamilyIndices.graphicsFamily.value());
 
-        commandPool = device.createCommandPool(poolInfo);
+        auto [res, commandPool] = device.createCommandPool(poolInfo);
+        VK_CHECK(res);
+        this->commandPool = commandPool;
     }
 
     void VulkanManager::createCommandBuffers()
@@ -570,13 +575,15 @@ namespace rmRenderer
             .setLevel(vk::CommandBufferLevel::ePrimary)
             .setCommandBufferCount(MaxFramesInFlight);
 
-        commandBuffers = device.allocateCommandBuffers(allocateInfo);
+        auto [res, commandBuffers] = device.allocateCommandBuffers(allocateInfo);
+        VK_CHECK(res);
+        this->commandBuffers = commandBuffers;
     }
 
     void VulkanManager::createSyncObjects()
     {
         imageAvailableSemaphores.resize(MaxFramesInFlight);
-        renderFinishedSemaphores.resize(MaxFramesInFlight);
+
         inFlightFences.resize(MaxFramesInFlight);
 
         vk::SemaphoreCreateInfo semaphoreInfo{};
@@ -585,10 +592,41 @@ namespace rmRenderer
 
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
-            imageAvailableSemaphores[i] = device.createSemaphore(semaphoreInfo);
-            renderFinishedSemaphores[i] = device.createSemaphore(semaphoreInfo);
-            inFlightFences[i] = device.createFence(fenceInfo);
+            auto [res1, imageAvailableSemaphore] = device.createSemaphore(semaphoreInfo);
+            VK_CHECK(res1);
+            this->imageAvailableSemaphores[i] = imageAvailableSemaphore;
+
+            auto [res2, inFlightFence] = device.createFence(fenceInfo);
+            VK_CHECK(res2);
+            this->inFlightFences[i] = inFlightFence;
         }
+
+        auto createRenderFinishedSemaphores = [this]()
+        {
+            vk::SemaphoreCreateInfo semaphoreInfo{};
+            renderFinishedSemaphores.resize(swapchainImages.size());
+            for (size_t i = 0; i < swapchainImages.size(); ++i)
+            {
+                auto [res, renderFinishedSemaphore] = device.createSemaphore(semaphoreInfo);
+                VK_CHECK(res);
+                this->renderFinishedSemaphores[i] = renderFinishedSemaphore;
+            }
+        };
+        auto cleanRenderFinishedSemaphores = [this]()
+        {
+            for (const auto &semaphore : renderFinishedSemaphores)
+            {
+                device.destroySemaphore(semaphore);
+            }
+            renderFinishedSemaphores.clear();
+        };
+
+        // register callback
+        registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
+        registerCreateSwapchainCallback(createRenderFinishedSemaphores);
+
+        // create initial render finished semaphores
+        createRenderFinishedSemaphores();
     }
 
     void VulkanManager::createDebugMessenger()
@@ -605,12 +643,9 @@ namespace rmRenderer
             .setPfnUserCallback(debugCallback)
             .setPUserData(nullptr);
 
-        debugMessenger = instance.createDebugUtilsMessengerEXT(createInfo);
-
-        if (!debugMessenger)
-        {
-            LOG_ERROR("failed to create debug messenger");
-        }
+        auto [res, debugMessenger] = instance.createDebugUtilsMessengerEXT(createInfo);
+        VK_CHECK(res);
+        this->debugMessenger = debugMessenger;
     }
 
     VKAPI_ATTR vk::Bool32 VKAPI_CALL VulkanManager::debugCallback(
@@ -635,7 +670,7 @@ namespace rmRenderer
                 indices.graphicsFamily = i;
             }
 
-            if (device.getSurfaceSupportKHR(i, surface))
+            if (auto [res, support] = device.getSurfaceSupportKHR(i, surface); support)
             {
                 indices.presentFamily = i;
             }
@@ -649,12 +684,75 @@ namespace rmRenderer
         return indices;
     }
 
+    uint32_t VulkanManager::swapImage()
+    {
+        while (true)
+        {
+            auto [result, imageIndex] = device.acquireNextImageKHR(
+                swapchain,
+                std::numeric_limits<uint64_t>::max(),
+                imageAvailableSemaphores[currentFrame],
+                nullptr);
+
+            if (result == vk::Result::eSuccess)
+                return imageIndex;
+
+            // recreate and acquire again
+            if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR)
+            {
+                LOG_TRACE("Swapchain is out of date or suboptimal, recreating swapchain...");
+                recreateSwapchain();
+            }
+            else
+            {
+                LOG_ERROR("failed to acquire swap chain image: {}", vk::to_string(result));
+                return -1;
+            }
+        }
+    }
+
+    void VulkanManager::presentImage(vk::PresentInfoKHR presentInfo)
+    {
+        auto res = presentQueue.presentKHR(presentInfo);
+        switch (res)
+        {
+        case vk::Result::eSuccess:
+            break;
+        case vk::Result::eErrorOutOfDateKHR:
+        case vk::Result::eSuboptimalKHR:
+            LOG_TRACE("Swapchain is out of date or suboptimal during presentation, recreating swapchain...");
+            recreateSwapchain();
+            break;
+        default:
+            LOG_ERROR("failed to present swap chain image: {}", vk::to_string(res));
+            break;
+        }
+    }
+
+    void VulkanManager::waitAndResetFences(vk::Fence fence)
+    {
+        auto res = device.waitForFences(fence, VK_TRUE, std::numeric_limits<uint64_t>::max());
+        VK_CHECK(res);
+
+        res = device.resetFences(fence);
+        VK_CHECK(res);
+    }
+
+#pragma region Util
     VulkanManager::SwapchainSupportDetails VulkanManager::querySwapchainSupport(vk::PhysicalDevice device) const
     {
         SwapchainSupportDetails details;
-        details.capabilities = device.getSurfaceCapabilitiesKHR(surface);
-        details.formats = device.getSurfaceFormatsKHR(surface);
-        details.presentModes = device.getSurfacePresentModesKHR(surface);
+        auto [res, capabilities] = device.getSurfaceCapabilitiesKHR(surface);
+        VK_CHECK(res);
+        details.capabilities = capabilities;
+        
+        auto [res2, formats] = device.getSurfaceFormatsKHR(surface);
+        VK_CHECK(res2);
+        details.formats = formats;
+        
+        auto [res3, presentModes] = device.getSurfacePresentModesKHR(surface);
+        VK_CHECK(res3);
+        details.presentModes = presentModes;
         return details;
     }
 
@@ -663,4 +761,5 @@ namespace rmRenderer
         for (const auto &callback : callbacks)
             callback();
     }
+#pragma endregion
 } // namespace rmRenderer
