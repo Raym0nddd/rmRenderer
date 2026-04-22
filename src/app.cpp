@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "macro.hpp"
 #include "vulkan_manager.hpp"
+#include "base_renderer.hpp"
 
 namespace rmRenderer
 {
@@ -21,12 +22,15 @@ namespace rmRenderer
 
     void App::run()
     {
+        auto renderer = std::make_unique<Renderer>();
+        renderer->setup();
+
         try
         {
             while (glfwWindowShouldClose(window) == GLFW_FALSE)
             {
                 glfwPollEvents();
-                VulkanManager::getManager().drawFrame();
+                renderer->drawFrame();
             }
         }
         catch (const std::exception &e)
@@ -34,6 +38,8 @@ namespace rmRenderer
             LOG_ERROR("Application run failed: {}", e.what());
             throw; // rethrow to allow cleanup in main
         }
+
+        renderer->cleanup();
     }
 
     bool App::initLogger()

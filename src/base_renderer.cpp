@@ -1,0 +1,224 @@
+#include "base_renderer.hpp"
+#include "macro.hpp"
+
+namespace rmRenderer
+{
+    void Renderer::createCommandBuffers()
+    {
+        auto commandPool = VulkanManager::getManager().getCommandPool();
+
+        vk::CommandBufferAllocateInfo allocateInfo{};
+        allocateInfo.setCommandPool(commandPool)
+            .setLevel(vk::CommandBufferLevel::ePrimary)
+            .setCommandBufferCount(MaxFramesInFlight);
+
+        auto [res, commandBuffers] = device.allocateCommandBuffers(allocateInfo);
+        VK_CHECK(res);
+        this->commandBuffers = commandBuffers;
+    }
+
+    void Renderer::initSwapchainRelatedResources()
+    {
+        auto getSwapchainResources = [this]()
+        {
+            swapchain = VulkanManager::getManager().getSwapchain();
+            swapchainImages = VulkanManager::getManager().getSwapchainImages();
+            swapchainImageViews = VulkanManager::getManager().getSwapchainImageViews();
+        };
+
+        VulkanManager::getManager().registerCreateSwapchainCallback(getSwapchainResources);
+        getSwapchainResources();
+    }
+
+    void Renderer::setup()
+    {
+        // get device and allocator from VulkanManager
+        device = VulkanManager::getManager().getDevice();
+        allocator = VulkanManager::getManager().getAllocator();
+
+        // create command buffers and sync objects
+        createCommandBuffers();
+
+        // get swapchain images and image views
+        initSwapchainRelatedResources();
+
+        // create base sync objects here
+        imageAvailableSemaphores.resize(MaxFramesInFlight);
+        inFlightFences.resize(MaxFramesInFlight);
+
+        vk::SemaphoreCreateInfo semaphoreInfo{};
+        vk::FenceCreateInfo fenceInfo{};
+        fenceInfo.setFlags(vk::FenceCreateFlagBits::eSignaled);
+
+        for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
+        {
+            auto [res1, imageAvailableSemaphore] = device.createSemaphore(semaphoreInfo);
+            VK_CHECK(res1);
+            this->imageAvailableSemaphores[i] = imageAvailableSemaphore;
+
+            auto [res2, inFlightFence] = device.createFence(fenceInfo);
+            VK_CHECK(res2);
+            this->inFlightFences[i] = inFlightFence;
+        }
+
+        auto createRenderFinishedSemaphores = [this]()
+        {
+            renderFinishedSemaphores.resize(swapchainImages.size());
+            vk::SemaphoreCreateInfo semaphoreInfo{};
+            for (size_t i = 0; i < swapchainImages.size(); ++i)
+            {
+                auto [res, renderFinishedSemaphore] = device.createSemaphore(semaphoreInfo);
+                VK_CHECK(res);
+                this->renderFinishedSemaphores[i] = renderFinishedSemaphore;
+            }
+        };
+        auto cleanRenderFinishedSemaphores = [this]()
+        {
+            for (const auto &semaphore : renderFinishedSemaphores)
+            {
+                device.destroySemaphore(semaphore);
+            }
+            renderFinishedSemaphores.clear();
+        };
+
+        // register callback
+        VulkanManager::getManager().registerCreateSwapchainCallback(createRenderFinishedSemaphores);
+        VulkanManager::getManager().registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
+
+        // create initial render finished semaphores
+        createRenderFinishedSemaphores();
+    }
+
+    void Renderer::cleanup()
+    {
+        VulkanManager::getManager().waitIdle();
+
+        for (const auto &fence : inFlightFences)
+        {
+            device.destroyFence(fence);
+        }
+        inFlightFences.clear();
+
+        for (const auto &semaphore : imageAvailableSemaphores)
+        {
+            device.destroySemaphore(semaphore);
+        }
+        imageAvailableSemaphores.clear();
+
+        for (const auto &semaphore : renderFinishedSemaphores)
+        {
+            device.destroySemaphore(semaphore);
+        }
+        renderFinishedSemaphores.clear();
+
+        device.freeCommandBuffers(VulkanManager::getManager().getCommandPool(), commandBuffers);
+        commandBuffers.clear();
+    }
+
+    // pure color
+    void Renderer::recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex)
+    {
+        auto res = commandBuffer.reset();
+        VK_CHECK(res);
+
+        vk::CommandBufferBeginInfo beginInfo{};
+        res = commandBuffer.begin(beginInfo);
+        VK_CHECK(res);
+
+        const vk::ImageSubresourceRange colorRange{
+            vk::ImageAspectFlagBits::eColor,
+            0,
+            1,
+            0,
+            1,
+        };
+
+        // using Synchronization2
+        vk::ImageMemoryBarrier2 toTransfer{};
+        toTransfer
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
+            .setSrcAccessMask(vk::AccessFlagBits2::eNone)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+            .setOldLayout(vk::ImageLayout::eUndefined)
+            .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+            .setImage(swapchainImages[imageIndex])
+            .setSubresourceRange(colorRange);
+
+        vk::DependencyInfo dep1{};
+        dep1.setImageMemoryBarriers(toTransfer)
+            .setImageMemoryBarrierCount(1);
+        commandBuffer.pipelineBarrier2(dep1);
+
+        const vk::ClearColorValue clearColor{
+            std::array<float, 4>{0.12f, 0.16f, 0.24f, 1.0f},
+        };
+
+        commandBuffer.clearColorImage(
+            swapchainImages[imageIndex],
+            vk::ImageLayout::eTransferDstOptimal,
+            clearColor,
+            colorRange);
+
+        vk::ImageMemoryBarrier2 toPresent{};
+        toPresent
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+            .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eNone)
+            .setDstAccessMask(vk::AccessFlagBits2::eNone)
+            .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+            .setNewLayout(vk::ImageLayout::ePresentSrcKHR)
+            .setImage(swapchainImages[imageIndex])
+            .setSubresourceRange(colorRange);
+
+        vk::DependencyInfo dep2{};
+        dep2.setImageMemoryBarriers(toPresent)
+            .setImageMemoryBarrierCount(1);
+        commandBuffer.pipelineBarrier2(dep2);
+
+        res = commandBuffer.end();
+        VK_CHECK(res);
+    }
+
+    void Renderer::drawFrame()
+    {
+        waitAndResetFences(inFlightFences[currentFrame]);
+
+        currentImageIndex = VulkanManager::getManager().swapImage(imageAvailableSemaphores[currentFrame]);
+
+        // test pure color rendering
+        recordCmd(commandBuffers[currentFrame], currentImageIndex);
+
+        constexpr std::array<vk::PipelineStageFlags, 1> waitStages = {
+            vk::PipelineStageFlagBits::eTransfer,
+        };
+
+        vk::SubmitInfo submitInfo{};
+        submitInfo.setWaitSemaphores(imageAvailableSemaphores[currentFrame])
+            .setWaitDstStageMask(waitStages)
+            .setCommandBuffers(commandBuffers[currentFrame])
+            .setSignalSemaphores(renderFinishedSemaphores[currentImageIndex]);
+
+        auto res = VulkanManager::getManager().submitCmd(submitInfo, inFlightFences[currentFrame]);
+        VK_CHECK(res);
+
+        vk::PresentInfoKHR presentInfo{};
+        presentInfo.setWaitSemaphores(renderFinishedSemaphores[currentImageIndex])
+            .setSwapchains(swapchain)
+            .setImageIndices(currentImageIndex);
+
+        VulkanManager::getManager().presentImage(presentInfo);
+
+        currentFrame = (currentFrame + 1) % MaxFramesInFlight;
+    }
+
+    void Renderer::waitAndResetFences(vk::Fence fence)
+    {
+        auto res = device.waitForFences(fence, VK_TRUE, std::numeric_limits<uint64_t>::max());
+        VK_CHECK(res);
+
+        res = device.resetFences(fence);
+        VK_CHECK(res);
+    }
+
+} // namespace rmRenderer

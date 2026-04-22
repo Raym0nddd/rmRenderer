@@ -37,7 +37,7 @@ target("rmRenderer")
     
     -- Vulkan SDK
     add_includedirs("$(env VULKAN_SDK)/include", {public = true})
-    -- add_linkdirs("$(env VULKAN_SDK)/Lib", {public = true})
+    add_linkdirs("$(env VULKAN_SDK)/Lib", {public = true})
     -- add_links("vulkan-1", {public = true})
 
     if is_mode("debug") then

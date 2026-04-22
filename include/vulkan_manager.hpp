@@ -3,6 +3,7 @@
 // use RM_ASSERT and LOG_ERROR instead of that of vulkan.hpp
 #define VULKAN_HPP_NO_EXCEPTIONS
 #define VULKAN_HPP_ASSERT_ON_RESULT(...) ((void)0)
+#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
 
 #include <vulkan/vulkan.hpp>
 #include <GLFW/glfw3.h>
@@ -27,14 +28,24 @@ namespace rmRenderer
 
         void init(GLFWwindow *window);
         void cleanup();
-
-        void drawFrame();
         void waitIdle();
+        GLFWwindow *getWindow() const { return window; }
+        vk::Device getDevice() const { return device; }
+        VmaAllocator getAllocator() const { return allocator; }
+        vk::CommandPool getCommandPool() const { return commandPool; }
+        vk::SwapchainKHR getSwapchain() const { return swapchain; }
+        std::vector<vk::Image> getSwapchainImages() const { return swapchainImages; }
+        std::vector<vk::ImageView> getSwapchainImageViews() const { return swapchainImageViews; }
 
         void registerCreateSwapchainCallback(std::function<void()> func) { onSwapchainCreated.push_back(func); }
         void registerDestroySwapchainCallback(std::function<void()> func) { onSwapchainDestroyed.push_back(func); }
         void registerCreateDeviceCallback(std::function<void()> func) { onDeviceCreated.push_back(func); }
         void registerDestroyDeviceCallback(std::function<void()> func) { onDeviceDestroyed.push_back(func); }
+
+        // rendering loop
+        uint32_t swapImage(vk::Semaphore waitSemaphore);
+        void presentImage(vk::PresentInfoKHR presentInfo);
+        vk::Result submitCmd(vk::SubmitInfo submitInfo, vk::Fence fence);
 
     private:
         // layers
@@ -64,16 +75,9 @@ namespace rmRenderer
         void createAllocator();
         void createSwapchain();
         void createCommandPool();
-        void createCommandBuffers();
-        void createSyncObjects();
         
         void recreateSwapchain();
         void cleanupSwapchain();
-
-        // rendering loop
-        uint32_t swapImage();
-        void presentImage(vk::PresentInfoKHR presentInfo);
-        void waitAndResetFences(vk::Fence fence);
 
         GLFWwindow *window = nullptr;
 
@@ -91,23 +95,14 @@ namespace rmRenderer
 
         // swapchain
         vk::SwapchainKHR swapchain;
+        vk::SwapchainKHR oldSwapchain; // for swapchain recreation
         std::vector<vk::Image> swapchainImages;
+        std::vector<vk::ImageView> swapchainImageViews;
         vk::Format swapchainImageFormat = vk::Format::eUndefined;
         vk::Extent2D swapchainExtent;
 
-        // command buffers
+        // command buffer pool
         vk::CommandPool commandPool;
-        std::vector<vk::CommandBuffer> commandBuffers;
-
-        // render loop synchronization
-        std::vector<vk::Semaphore> imageAvailableSemaphores;
-        std::vector<vk::Semaphore> renderFinishedSemaphores;
-        std::vector<vk::Fence> inFlightFences;
-        uint32_t currentFrame = 0;
-        
-        // frames in flight
-        static constexpr uint32_t MaxFramesInFlight = 2;
-        uint32_t currentImageIndex = 0;
 
         // VMA allocator
         VmaAllocator allocator = VK_NULL_HANDLE;
@@ -138,6 +133,8 @@ namespace rmRenderer
 
         QueueFamilyIndices findQueueFamilies(vk::PhysicalDevice device) const;
         SwapchainSupportDetails querySwapchainSupport(vk::PhysicalDevice device) const;
+        vk::ShaderModule createShaderModule(const char *filePath, const char *entry);
+
         static void executeCallbacks(const std::vector<std::function<void()>> &callbacks);
 
 #ifndef NDEBUG
