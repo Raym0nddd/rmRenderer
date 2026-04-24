@@ -57,39 +57,65 @@ namespace rmRenderer
             return;
         }
 
-        // 1. handle mouse input to rotate view direction
-        double xpos, ypos;
-        glfwGetCursorPos(window, &xpos, &ypos);
-        if (isFirstMouseSample)
+        // 1. handle mouse input to rotate view direction while RMB is held in a focused window
+        const bool shouldCaptureMouse =
+            glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE &&
+            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
+
+        if (shouldCaptureMouse && !isCapturingMouse)
         {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+
+            double xpos, ypos;
+            glfwGetCursorPos(window, &xpos, &ypos);
             lastCursorX = static_cast<float>(xpos);
             lastCursorY = static_cast<float>(ypos);
             isFirstMouseSample = false;
+            isCapturingMouse = true;
         }
 
-        float xoffset = static_cast<float>(xpos) - lastCursorX;
-        float yoffset = lastCursorY - static_cast<float>(ypos); // reversed since y-coordinates go from bottom to top
-        lastCursorX = static_cast<float>(xpos);
-        lastCursorY = static_cast<float>(ypos);
+        if (!shouldCaptureMouse && isCapturingMouse)
+        {
+            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            isFirstMouseSample = true;
+            isCapturingMouse = false;
+        }
 
-        const float sensitivity = 0.1f;
-        xoffset *= sensitivity;
-        yoffset *= sensitivity;
+        if (shouldCaptureMouse)
+        {
+            double xpos, ypos;
+            glfwGetCursorPos(window, &xpos, &ypos);
+            if (isFirstMouseSample)
+            {
+                lastCursorX = static_cast<float>(xpos);
+                lastCursorY = static_cast<float>(ypos);
+                isFirstMouseSample = false;
+            }
 
-        yaw += xoffset;
-        pitch += yoffset;
-        if (pitch > 89.0f)
-            pitch = 89.0f;
-        if (pitch < -89.0f)
-            pitch = -89.0f;
+            float xoffset = static_cast<float>(xpos) - lastCursorX;
+            float yoffset = lastCursorY - static_cast<float>(ypos); // reversed since y-coordinates go from bottom to top
+            lastCursorX = static_cast<float>(xpos);
+            lastCursorY = static_cast<float>(ypos);
 
-        glm::vec3 direction;
-        direction.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
-        direction.y = sin(glm::radians(pitch));
-        direction.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
-        front = glm::normalize(direction);
-        right = glm::normalize(glm::cross(front, WORLD_UP));
-        up = glm::normalize(glm::cross(right, front));
+            const float sensitivity = 0.1f;
+            xoffset *= sensitivity;
+            yoffset *= sensitivity;
+
+            yaw += xoffset;
+            pitch += yoffset;
+            if (pitch > 89.0f)
+                pitch = 89.0f;
+            if (pitch < -89.0f)
+                pitch = -89.0f;
+
+            glm::vec3 direction;
+            direction.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
+            direction.y = sin(glm::radians(pitch));
+            direction.z = sin(glm::radians(yaw)) * cos(glm::radians(pitch));
+            front = glm::normalize(direction);
+            right = glm::normalize(glm::cross(front, WORLD_UP));
+            up = glm::normalize(glm::cross(right, front));
+        }
 
         // 2. handle keyboard input to move the camera
         glm::vec3 inputDirection(0.0f);

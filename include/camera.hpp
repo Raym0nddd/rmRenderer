@@ -38,6 +38,7 @@ namespace rmRenderer
         float yaw;
         float pitch;
         bool isFirstMouseSample = true;
+        bool isCapturingMouse = false;
         float lastCursorX = 0.0f;
         float lastCursorY = 0.0f;
 
