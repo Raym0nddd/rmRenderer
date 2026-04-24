@@ -1,7 +1,7 @@
 #pragma once
 
+#include "my_vulkan.hpp"
 #include <cassert>
-#include <vulkan/vulkan.hpp>
 #include <spdlog/spdlog.h>
 
 #if defined(NDEBUG)
@@ -22,15 +22,11 @@
 #define LOG_ERROR(...)                                                                  \
     do                                                                                  \
     {                                                                                   \
-        spdlog::error("[{}:{} {}] " __VA_ARGS__, __FILE__, __LINE__, RM_FUNCTION_NAME); \
+        spdlog::error(__VA_ARGS__); \
         assert(false && "LOG_ERROR triggered");                                         \
     } while (false)
 #else
-#define LOG_ERROR(...)                                                                  \
-    do                                                                                  \
-    {                                                                                   \
-        spdlog::error("[{}:{} {}] " __VA_ARGS__, __FILE__, __LINE__, RM_FUNCTION_NAME); \
-    } while (false)
+#define LOG_ERROR(...) spdlog::error(__VA_ARGS__)
 #endif
 
 #if RMRENDERER_ENABLE_ASSERTS
@@ -49,7 +45,7 @@
 #define VK_CHECK(result)                                                                   \
     do                                                                                     \
     {                                                                                      \
-        if (result != vk::Result::eSuccess)                                                \
+        if (static_cast<vk::Result>(result) != vk::Result::eSuccess)                                                \
         {                                                                                  \
             LOG_ERROR("Vulkan error: {}", vk::to_string(static_cast<vk::Result>(result))); \
         }                                                                                  \

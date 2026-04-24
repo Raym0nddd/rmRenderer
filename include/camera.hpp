@@ -1,13 +1,18 @@
 #pragma once
-#include "rmRenderer.hpp"
+#include "my_glm.hpp"
 
 namespace rmRenderer
 {
     class Camera
     {
     public:
+        Camera() = default;
         Camera(float fov, float aspectRatio, float nearPlane, float farPlane);
         ~Camera() = default;
+
+        Camera& setPosition(const glm::vec3 &pos);
+        Camera& setTarget(const glm::vec3 &target);
+        Camera& setUp(const glm::vec3 &up);
 
         void update(float deltaTime);
         const glm::mat4 &getViewProjectionMatrix() const { return viewProjectionMatrix; }
@@ -24,7 +29,7 @@ namespace rmRenderer
         glm::mat4 projectionMatrix;
         glm::mat4 viewProjectionMatrix; // using right hand coordinate system, with depth range [0, 1]
 
-        const glm::vec3 WORLD_UP{0.0f, 1.0f, 0.0f};
+        static constexpr glm::vec3 WORLD_UP{0.0f, 1.0f, 0.0f};
         glm::vec3 position;
         glm::vec3 front;
         glm::vec3 up;

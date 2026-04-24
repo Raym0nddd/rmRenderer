@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vulkan_manager.hpp"
+#include "util/id_allocator.hpp"
 
 #include <vector>
 
@@ -16,6 +17,7 @@ namespace rmRenderer
         virtual void cleanup();
 
     protected:
+        GLFWwindow *window;
         vk::Device device;
         VmaAllocator allocator;
 
@@ -37,8 +39,13 @@ namespace rmRenderer
         static constexpr uint32_t MaxFramesInFlight = 2;
         uint32_t currentImageIndex = 0;
 
+        // callback handles
+        IdAllocator::Id createRenderFinishedSemaphoresCallbackId;
+        IdAllocator::Id destroyRenderFinishedSemaphoresCallbackId;
+
         void initSwapchainRelatedResources();
         void createCommandBuffers();
         void waitAndResetFences(vk::Fence fence);
+        bool checkWindowMinimized();
     };
 } // namespace rmRenderer

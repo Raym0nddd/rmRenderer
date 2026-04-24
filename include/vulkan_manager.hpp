@@ -1,16 +1,13 @@
 #pragma once
 
-// use RM_ASSERT and LOG_ERROR instead of that of vulkan.hpp
-#define VULKAN_HPP_NO_EXCEPTIONS
-#define VULKAN_HPP_ASSERT_ON_RESULT(...) ((void)0)
-#define VULKAN_HPP_DISPATCH_LOADER_DYNAMIC 1
+#include "util/id_allocator.hpp"
 
-#include <vulkan/vulkan.hpp>
+#include "my_vulkan.hpp"
 #include <GLFW/glfw3.h>
 #include <vma/vk_mem_alloc.h>
-
 #include <functional>
 #include <vector>
+#include <unordered_map>
 #include <optional>
 #include <array>
 
@@ -36,16 +33,25 @@ namespace rmRenderer
         vk::SwapchainKHR getSwapchain() const { return swapchain; }
         std::vector<vk::Image> getSwapchainImages() const { return swapchainImages; }
         std::vector<vk::ImageView> getSwapchainImageViews() const { return swapchainImageViews; }
+        vk::Format getSwapchainImageFormat() const { return swapchainImageFormat; }
+        vk::Extent2D getSwapchainExtent() const { return swapchainExtent; }
 
-        void registerCreateSwapchainCallback(std::function<void()> func) { onSwapchainCreated.push_back(func); }
-        void registerDestroySwapchainCallback(std::function<void()> func) { onSwapchainDestroyed.push_back(func); }
-        void registerCreateDeviceCallback(std::function<void()> func) { onDeviceCreated.push_back(func); }
-        void registerDestroyDeviceCallback(std::function<void()> func) { onDeviceDestroyed.push_back(func); }
+        IdAllocator::Id registerCreateSwapchainCallback(std::function<void()> func);
+        IdAllocator::Id registerDestroySwapchainCallback(std::function<void()> func);
+        IdAllocator::Id registerCreateDeviceCallback(std::function<void()> func);
+        IdAllocator::Id registerDestroyDeviceCallback(std::function<void()> func);
+        void unregisterCreateSwapchainCallback(IdAllocator::Id id);
+        void unregisterDestroySwapchainCallback(IdAllocator::Id id);
+        void unregisterCreateDeviceCallback(IdAllocator::Id id);
+        void unregisterDestroyDeviceCallback(IdAllocator::Id id);
 
         // rendering loop
         uint32_t swapImage(vk::Semaphore waitSemaphore);
         void presentImage(vk::PresentInfoKHR presentInfo);
         vk::Result submitCmd(vk::SubmitInfo submitInfo, vk::Fence fence);
+
+        bool validateDepthFormat(vk::Format format) const;
+        vk::ShaderModule createShaderModule(const char *filePath, const char *entry = "main");
 
     private:
         // layers
@@ -58,8 +64,8 @@ namespace rmRenderer
         constexpr static auto DesiredInstanceExtensions = std::to_array({
 #ifndef NDEBUG
             VK_EXT_DEBUG_UTILS_EXTENSION_NAME, // for debug messenger
-            // VK_KHR_SURFACE_EXTENSION_NAME
-            // "VK_KHR_win32_surface"
+                                               // VK_KHR_SURFACE_EXTENSION_NAME
+                                               // "VK_KHR_win32_surface"
 #endif
         });
         constexpr static auto DesiredDeviceExtensions = std::to_array({
@@ -75,7 +81,7 @@ namespace rmRenderer
         void createAllocator();
         void createSwapchain();
         void createCommandPool();
-        
+
         void recreateSwapchain();
         void cleanupSwapchain();
 
@@ -108,10 +114,12 @@ namespace rmRenderer
         VmaAllocator allocator = VK_NULL_HANDLE;
 
         // callbacks
-        std::vector<std::function<void()>> onSwapchainCreated;
-        std::vector<std::function<void()>> onSwapchainDestroyed;
-        std::vector<std::function<void()>> onDeviceCreated;
-        std::vector<std::function<void()>> onDeviceDestroyed;
+        // TODO: refactor to CallbackType + Id callbacks map, instead of separate maps for each event type
+        std::unordered_map<IdAllocator::Id, std::function<void()>> onSwapchainCreated;
+        std::unordered_map<IdAllocator::Id, std::function<void()>> onSwapchainDestroyed;
+        std::unordered_map<IdAllocator::Id, std::function<void()>> onDeviceCreated;
+        std::unordered_map<IdAllocator::Id, std::function<void()>> onDeviceDestroyed;
+        IdAllocator callbackIdAllocator;
 
         // util
         struct QueueFamilyIndices
@@ -133,9 +141,8 @@ namespace rmRenderer
 
         QueueFamilyIndices findQueueFamilies(vk::PhysicalDevice device) const;
         SwapchainSupportDetails querySwapchainSupport(vk::PhysicalDevice device) const;
-        vk::ShaderModule createShaderModule(const char *filePath, const char *entry);
 
-        static void executeCallbacks(const std::vector<std::function<void()>> &callbacks);
+        static void executeCallbacks(const std::unordered_map<IdAllocator::Id, std::function<void()>> &callbacks);
 
 #ifndef NDEBUG
         // DEBUG

@@ -22,7 +22,7 @@
 //     0,
 // };
 
-// Class TestRenderer : public VulkanManager
+// class TestRenderer : public VulkanManager
 // {
 //     override void setup() override;
 //     override void recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex) override;
@@ -37,7 +37,7 @@
 
 //     vk::DescriptorSetLayout descriptorSetLayout;
 //     vk::DescriptorPool descriptorPool;
-//     vk::UBODescriptorSet uboDescriptorSet;
+//     vk::DescriptorSet uboDescriptorSet;
 
 //     vk::Pipeline pipeline_rect;
 //     vk::PipelineLayout pipelineLayout_rect;

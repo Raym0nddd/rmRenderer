@@ -1,4 +1,4 @@
-#include "base_renderer.hpp"
+#include "renderer/base_renderer.hpp"
 #include "macro.hpp"
 
 namespace rmRenderer
@@ -33,6 +33,7 @@ namespace rmRenderer
     void Renderer::setup()
     {
         // get device and allocator from VulkanManager
+        window = VulkanManager::getManager().getWindow();
         device = VulkanManager::getManager().getDevice();
         allocator = VulkanManager::getManager().getAllocator();
 
@@ -82,8 +83,8 @@ namespace rmRenderer
         };
 
         // register callback
-        VulkanManager::getManager().registerCreateSwapchainCallback(createRenderFinishedSemaphores);
-        VulkanManager::getManager().registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
+        createRenderFinishedSemaphoresCallbackId = VulkanManager::getManager().registerCreateSwapchainCallback(createRenderFinishedSemaphores);
+        destroyRenderFinishedSemaphoresCallbackId = VulkanManager::getManager().registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
 
         // create initial render finished semaphores
         createRenderFinishedSemaphores();
@@ -113,6 +114,10 @@ namespace rmRenderer
 
         device.freeCommandBuffers(VulkanManager::getManager().getCommandPool(), commandBuffers);
         commandBuffers.clear();
+
+        // unregister callbacks
+        VulkanManager::getManager().unregisterCreateSwapchainCallback(createRenderFinishedSemaphoresCallbackId);
+        VulkanManager::getManager().unregisterDestroySwapchainCallback(destroyRenderFinishedSemaphoresCallbackId);
     }
 
     // pure color
@@ -182,6 +187,9 @@ namespace rmRenderer
 
     void Renderer::drawFrame()
     {
+        if (checkWindowMinimized())
+            return;
+
         waitAndResetFences(inFlightFences[currentFrame]);
 
         currentImageIndex = VulkanManager::getManager().swapImage(imageAvailableSemaphores[currentFrame]);
@@ -219,6 +227,19 @@ namespace rmRenderer
 
         res = device.resetFences(fence);
         VK_CHECK(res);
+    }
+
+    bool Renderer::checkWindowMinimized()
+    {
+        int width, height;
+        glfwGetFramebufferSize(window, &width, &height);
+        if (width == 0 || height == 0)
+        {
+            // Window is minimized, skip rendering
+            return true;
+        }
+
+        return false;
     }
 
 } // namespace rmRenderer

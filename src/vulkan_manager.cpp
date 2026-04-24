@@ -590,6 +590,60 @@ namespace rmRenderer
         return graphicsQueue.submit(submitInfo, fence);
     }
 
+    bool VulkanManager::validateDepthFormat(vk::Format format) const
+    {
+        auto properties = physicalDevice.getFormatProperties(format);
+        return bool(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+    }
+
+#pragma region callback management
+    IdAllocator::Id VulkanManager::registerCreateDeviceCallback(std::function<void()> func)
+    {
+        auto id = callbackIdAllocator.allocate();
+        onDeviceCreated[id] = func;
+        return id;
+    }
+    IdAllocator::Id VulkanManager::registerDestroyDeviceCallback(std::function<void()> func)
+    {
+        auto id = callbackIdAllocator.allocate();
+        onDeviceDestroyed[id] = func;
+        return id;
+    }
+    IdAllocator::Id VulkanManager::registerCreateSwapchainCallback(std::function<void()> func)
+    {
+        auto id = callbackIdAllocator.allocate();
+        onSwapchainCreated[id] = func;
+        return id;
+    }
+    IdAllocator::Id VulkanManager::registerDestroySwapchainCallback(std::function<void()> func)
+    {
+        auto id = callbackIdAllocator.allocate();
+        onSwapchainDestroyed[id] = func;
+        return id;
+    }
+
+    void VulkanManager::unregisterCreateDeviceCallback(IdAllocator::Id id)
+    {
+        onDeviceCreated.erase(id);
+        callbackIdAllocator.release(id);
+    }
+    void VulkanManager::unregisterDestroyDeviceCallback(IdAllocator::Id id)
+    {
+        onDeviceDestroyed.erase(id);
+        callbackIdAllocator.release(id);
+    }
+    void VulkanManager::unregisterCreateSwapchainCallback(IdAllocator::Id id)
+    {
+        onSwapchainCreated.erase(id);
+        callbackIdAllocator.release(id);
+    }
+    void VulkanManager::unregisterDestroySwapchainCallback(IdAllocator::Id id)
+    {
+        onSwapchainDestroyed.erase(id);
+        callbackIdAllocator.release(id);
+    }
+#pragma endregion
+
 #pragma region Util
     VulkanManager::SwapchainSupportDetails VulkanManager::querySwapchainSupport(vk::PhysicalDevice device) const
     {
@@ -608,10 +662,13 @@ namespace rmRenderer
         return details;
     }
 
-    void VulkanManager::executeCallbacks(const std::vector<std::function<void()>> &callbacks)
+    void VulkanManager::executeCallbacks(
+        const std::unordered_map<IdAllocator::Id, std::function<void()>> &callbacks)
     {
-        for (const auto &callback : callbacks)
+        for (const auto &[id, callback] : callbacks)
+        {
             callback();
+        }
     }
 
     vk::ShaderModule VulkanManager::createShaderModule(const char *filePath, const char *entry)

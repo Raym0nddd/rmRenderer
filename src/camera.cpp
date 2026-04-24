@@ -20,6 +20,34 @@ namespace rmRenderer
         updateViewProjectionMatrix();
     }
 
+    Camera& Camera::setPosition(const glm::vec3 &pos)
+    {
+        position = pos;
+        updateViewProjectionMatrix();
+
+        return *this;
+    }
+
+    Camera& Camera::setTarget(const glm::vec3 &target)
+    {
+        front = glm::normalize(target - position);
+        right = glm::normalize(glm::cross(front, WORLD_UP));
+        up = glm::normalize(glm::cross(right, front));
+        updateViewProjectionMatrix();
+
+        return *this;
+    }
+
+    Camera& Camera::setUp(const glm::vec3 &up)
+    {
+        this->up = up;
+        right = glm::normalize(glm::cross(front, this->up));
+        this->up = glm::normalize(glm::cross(right, front));
+        updateViewProjectionMatrix();
+
+        return *this;
+    }
+
     void Camera::collectInput(float deltaTime)
     {
         GLFWwindow *window = VulkanManager::getManager().getWindow();
@@ -96,7 +124,7 @@ namespace rmRenderer
 
     void Camera::updateViewProjectionMatrix()
     {
-        projectionMatrix = glm::perspective(glm::radians(fov), aspectRatio, nearPlane, farPlane);
+        projectionMatrix = glm::perspective(fov, aspectRatio, nearPlane, farPlane);
         // Y axis is flipped in Vulkan, so we need to flip the sign of the [1][1] element of the projection matrix
         projectionMatrix[1][1] *= -1;
 

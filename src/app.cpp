@@ -1,7 +1,9 @@
 #include "app.hpp"
 #include "macro.hpp"
 #include "vulkan_manager.hpp"
-#include "base_renderer.hpp"
+
+#include "renderer/base_renderer.hpp"
+#include "renderer/forward_renderer.hpp"
 
 namespace rmRenderer
 {
@@ -22,7 +24,7 @@ namespace rmRenderer
 
     void App::run()
     {
-        auto renderer = std::make_unique<Renderer>();
+        auto renderer = std::make_unique<ForwardRenderer>();
         renderer->setup();
 
         try
