@@ -1,0 +1,303 @@
+#define TINYGLTF_IMPLEMENTATION
+
+// #ifndef STB_IMAGE_IMPLEMENTATION
+// #define STB_IMAGE_IMPLEMENTATION
+// #endif
+// #ifndef STB_IMAGE_WRITE_IMPLEMENTATION
+// #define STB_IMAGE_WRITE_IMPLEMENTATION
+// #endif
+
+#include "upload_manager.hpp"
+#include "loader/gltf_loader.hpp"
+#include "macro.hpp"
+
+namespace GLTFLoader
+{
+    template<typename T>
+    static bool TryLoadPrimitiveAttribute(
+        const tinygltf::Model &model,
+        const tinygltf::Primitive &primitive,
+        const std::string &attributeName,
+        T *&outData,
+        size_t &outCount)
+    {
+        auto it = primitive.attributes.find(attributeName);
+        if (it == primitive.attributes.end())
+        {
+            LOG_WARN("GLTF Primitive is missing attribute: {}", attributeName.c_str());
+            return false;
+        }
+
+        const tinygltf::Accessor &accessor = model.accessors[it->second];
+        const tinygltf::BufferView &bufferView = model.bufferViews[accessor.bufferView];
+        const tinygltf::Buffer &buffer = model.buffers[bufferView.buffer];
+
+        outData = (T *)(buffer.data.data() + bufferView.byteOffset + accessor.byteOffset);
+        outCount = accessor.count;
+        return true;
+    }
+
+    static bool LoadGLTFPrimitiveVertices(
+        const tinygltf::Model &model,
+        const tinygltf::Primitive &primitive,
+        std::vector<rmRenderer::Vertex> &outVertices)
+    {
+        float *positionData = nullptr;
+        float *normalData = nullptr;
+        float *texcoordData = nullptr;
+        float *tangentData = nullptr;
+        float *bitangentData = nullptr;
+
+        size_t positionCount = 0;
+        size_t normalCount = 0;
+        size_t texcoordCount = 0;
+        size_t tangentCount = 0;
+        size_t bitangentCount = 0;
+
+        if (!TryLoadPrimitiveAttribute(model, primitive, "POSITION", positionData, positionCount))
+        {
+            LOG_ERROR("Failed to load POSITION attribute");
+            return false; // POSITION is essential, fail if missing
+        }
+
+        if (!TryLoadPrimitiveAttribute(model, primitive, "NORMAL", normalData, normalCount))
+        {
+            LOG_ERROR("Mesh is missing NORMAL attribute, using default normals.");
+            return false;
+        }
+
+        if (!TryLoadPrimitiveAttribute(model, primitive, "TEXCOORD_0", texcoordData, texcoordCount))
+        {
+            LOG_ERROR("Mesh is missing TEXCOORD_0 attribute, using default UVs.");
+            return false;
+        }
+
+        if (!TryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount))
+        {
+            LOG_WARN("Mesh is missing TANGENT attribute.");
+        }
+
+        if (!TryLoadPrimitiveAttribute(model, primitive, "BITANGENT", bitangentData, bitangentCount))
+        {
+            LOG_WARN("Mesh is missing BITANGENT attribute.");
+        }
+
+        for (size_t i = 0; i < positionCount; ++i)
+        {
+            rmRenderer::Vertex vertex;
+            vertex.position = glm::vec3(positionData[i * 3 + 0], positionData[i * 3 + 1], positionData[i * 3 + 2]);
+            vertex.normal = normalData ? glm::vec3(normalData[i * 3 + 0], normalData[i * 3 + 1], normalData[i * 3 + 2]) : glm::vec3(0.0f, 1.0f, 0.0f);
+            vertex.texCoord = texcoordData ? glm::vec2(texcoordData[i * 2 + 0], texcoordData[i * 2 + 1]) : glm::vec2(0.0f, 0.0f);
+
+            if (tangentData)
+            {
+                vertex.tangent = glm::vec3(tangentData[i * 4 + 0], tangentData[i * 4 + 1], tangentData[i * 4 + 2]);
+            }
+
+            if (bitangentData)
+            {
+                vertex.bitangent = glm::vec3(bitangentData[i * 3 + 0], bitangentData[i * 3 + 1], bitangentData[i * 3 + 2]);
+            }
+
+            outVertices.push_back(vertex);
+        }
+
+        return true;
+    }
+
+    static bool LoadGLTFPrimitiveIndices(
+        const tinygltf::Model &model,
+        const tinygltf::Primitive &primitive,
+        std::vector<uint32_t> &outIndices)
+    {
+        if (primitive.indices < 0)
+        {
+            LOG_WARN("GLTF Primitive has no indices, using non-indexed drawing.");
+            return false; // No indices, caller should handle non-indexed case
+        }
+
+        const tinygltf::Accessor &accessor = model.accessors[primitive.indices];
+        const tinygltf::BufferView &bufferView = model.bufferViews[accessor.bufferView];
+        const tinygltf::Buffer &buffer = model.buffers[bufferView.buffer];
+        const void *indexData = buffer.data.data() + bufferView.byteOffset + accessor.byteOffset;
+
+        for (size_t i = 0; i < accessor.count; ++i)
+        {
+            uint32_t index = 0;
+            switch (accessor.componentType)
+            {
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_BYTE:
+                index = static_cast<const uint8_t *>(indexData)[i];
+                break;
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_SHORT:
+                index = static_cast<const uint16_t *>(indexData)[i];
+                break;
+            case TINYGLTF_COMPONENT_TYPE_UNSIGNED_INT:
+                index = static_cast<const uint32_t *>(indexData)[i];
+                break;
+            default:
+                LOG_ERROR("Unsupported index component type: {}", accessor.componentType);
+                return false;
+            }
+            outIndices.push_back(index);
+        }
+
+        return true;
+    }
+
+    static bool CacheGLTFImagesSamplers(const tinygltf::Model &model)
+    {
+        auto switchFilterEnum = [](int filter) -> rmRenderer::Sampler::Filter {
+            switch (filter)
+            {
+            case TINYGLTF_TEXTURE_FILTER_NEAREST:
+                return rmRenderer::Sampler::Filter::Nearest;
+            case TINYGLTF_TEXTURE_FILTER_LINEAR:
+                return rmRenderer::Sampler::Filter::Linear;
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST:
+                return rmRenderer::Sampler::Filter::NearestMipmapNearest;
+            case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST:
+                return rmRenderer::Sampler::Filter::LinearMipmapNearest;
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR:
+                return rmRenderer::Sampler::Filter::NearestMipmapLinear;
+            case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR:
+                return rmRenderer::Sampler::Filter::LinearMipmapLinear;
+            default:
+                LOG_ERROR("Unsupported texture filter: {}", filter);
+                return rmRenderer::Sampler::Filter::Linear; // Default to linear
+            }
+        };
+
+        auto switchWrapEnum = [](int wrap) -> rmRenderer::Sampler::WrapMode {
+            switch (wrap)
+            {
+            case TINYGLTF_TEXTURE_WRAP_REPEAT:
+                return rmRenderer::Sampler::WrapMode::Repeat;
+            case TINYGLTF_TEXTURE_WRAP_MIRRORED_REPEAT:
+                return rmRenderer::Sampler::WrapMode::MirroredRepeat;
+            case TINYGLTF_TEXTURE_WRAP_CLAMP_TO_EDGE:
+                return rmRenderer::Sampler::WrapMode::ClampToEdge;
+            default:
+                LOG_ERROR("Unsupported texture wrap mode: {}", wrap);
+                return rmRenderer::Sampler::WrapMode::ClampToEdge; // Default to clamp to edge
+            }
+        };
+
+        for (const auto &image : model.images)
+        {
+            LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}", 
+                image.name.c_str(), image.uri.c_str(), image.width, image.height);
+
+            rmRenderer::Image img;
+            img.width = image.width;
+            img.height = image.height;
+            img.componentCount = image.component;
+            img.byteSize = image.image.size();
+            img.data = image.image; // Assuming the image data is already in RGBA8 format
+            rmRenderer::UploadManager::loadedImages.push_back(std::move(img));
+        }
+
+        for (const auto &sampler : model.samplers)
+        {
+            LOG_TRACE("Caching GLTF Sampler {}", sampler.name.c_str());
+
+            rmRenderer::Sampler s;
+            s.minFilter = switchFilterEnum(sampler.minFilter);
+            s.magFilter = switchFilterEnum(sampler.magFilter);
+            s.wrapS = switchWrapEnum(sampler.wrapS);
+            s.wrapT = switchWrapEnum(sampler.wrapT);
+            rmRenderer::UploadManager::loadedSamplers.push_back(std::move(s));
+        }
+
+        return true;
+    }
+
+    static bool LoadGLTFPBRMaterial(
+        const tinygltf::Model &model,
+        const tinygltf::Material &gltfMaterial,
+        rmRenderer::PBRMaterial &outMaterial)
+    {
+        LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
+        outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
+                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
+                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[2],
+                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[3]);
+        outMaterial.metallicFactor = gltfMaterial.pbrMetallicRoughness.metallicFactor;
+        outMaterial.roughnessFactor = gltfMaterial.pbrMetallicRoughness.roughnessFactor;
+
+        if (gltfMaterial.pbrMetallicRoughness.baseColorTexture.index >= 0)
+        {
+            outMaterial.baseColorTexture.imageIndex = model.textures[gltfMaterial.pbrMetallicRoughness.baseColorTexture.index].source;
+            outMaterial.baseColorTexture.samplerIndex = model.textures[gltfMaterial.pbrMetallicRoughness.baseColorTexture.index].sampler;
+        }
+
+        if (gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index >= 0)
+        {
+            outMaterial.metallicRoughnessTexture.imageIndex = model.textures[gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index].source;
+            outMaterial.metallicRoughnessTexture.samplerIndex = model.textures[gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index].sampler;
+        }
+
+        return true;
+    }
+
+    bool LoadGLTFModel(
+        const std::filesystem::path &filepath,
+        std::vector<rmRenderer::Mesh> &meshes,
+        std::vector<rmRenderer::PBRMaterial> &materials)
+    {
+        tinygltf::Model model;
+        tinygltf::TinyGLTF loader;
+        std::string err;
+        std::string warn;
+
+        // load according to file type
+        bool isBin = filepath.extension() == ".glb";
+        bool ret = isBin ? loader.LoadBinaryFromFile(&model, &err, &warn, filepath.string())
+                         : loader.LoadASCIIFromFile(&model, &err, &warn, filepath.string());
+
+        if (!warn.empty())
+        {
+            LOG_WARN("GLTF Warning: {}", warn.c_str());
+        }
+        if (!err.empty())
+        {
+            LOG_ERROR("GLTF Error: {}", err.c_str());
+        }
+        if (!ret)
+        {
+            LOG_ERROR("Failed to load GLTF model: {}", filepath.string().c_str());
+            return false;
+        }
+
+        // 0. Skip Nodes&Scenes&Camera etc. for simplicity, directly process Meshes and Materials
+
+        // 1. Process Materials
+        CacheGLTFImagesSamplers(model); // Cache images and samplers first for later use in materials
+        for (const auto &gltfMaterial : model.materials)
+        {
+            rmRenderer::PBRMaterial material;
+            if (LoadGLTFPBRMaterial(model, gltfMaterial, material))
+            {
+                materials.push_back(material);
+            }
+        }
+
+        // 2. Process Meshes
+        for (const auto &gltfMesh : model.meshes)
+        {
+            LOG_TRACE("Processing GLTF Mesh: {}", gltfMesh.name.c_str());
+            rmRenderer::Mesh mesh;
+            for (const auto &primitive : gltfMesh.primitives)
+            {
+                rmRenderer::MeshPrimitive meshPrimitive;
+                LoadGLTFPrimitiveVertices(model, primitive, meshPrimitive.vertices);
+                LoadGLTFPrimitiveIndices(model, primitive, meshPrimitive.indices);
+
+                mesh.primitives.push_back(meshPrimitive);
+            }
+            meshes.push_back(mesh);
+        }
+
+        return true;
+    }
+}

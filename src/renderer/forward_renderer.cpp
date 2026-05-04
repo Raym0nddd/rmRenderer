@@ -1,29 +1,10 @@
 #include "vulkan_manager.hpp"
 #include "macro.hpp"
 #include "renderer/forward_renderer.hpp"
+#include "loader/gltf_loader.hpp"
+#include "upload_manager.hpp"
 
 #include <GLFW/glfw3.h>
-
-// vertex data for a rectangle
-struct Vertex
-{
-    float pos[2];
-    float color[3];
-};
-std::array<Vertex, 4> vertices = {
-    Vertex{{-0.5f, -0.5f}, {1.0f, 0.0f, 0.0f}},
-    Vertex{{0.5f, -0.5f}, {0.0f, 1.0f, 0.0f}},
-    Vertex{{0.5f, 0.5f}, {0.0f, 0.0f, 1.0f}},
-    Vertex{{-0.5f, 0.5f}, {1.0f, 1.0f, 1.0f}},
-};
-std::array<uint16_t, 6> indices = {
-    0,
-    1,
-    2,
-    2,
-    3,
-    0,
-};
 
 struct UBOData
 {
@@ -31,48 +12,46 @@ struct UBOData
     glm::mat4 proj;
 };
 
-void createBuffer(
-    VmaAllocator allocator,
-    size_t size,
-    vk::BufferUsageFlags usage,
-    VmaAllocationCreateFlags flags,
-    VmaMemoryUsage memoryUsage,
-    vk::Buffer &buffer,
-    VmaAllocation &allocation)
+// temp storage for loaded meshes and materials, put them into SceneMgr later
+std::vector<rmRenderer::Mesh> sceneMeshes;
+std::vector<rmRenderer::PBRMaterial> sceneMaterials;
+struct PrimitiveDrawInfo
 {
-    vk::BufferCreateInfo bufferInfo{};
-    bufferInfo.setSize(size)
-        .setUsage(usage)
-        .setSharingMode(vk::SharingMode::eExclusive);
-    VmaAllocationCreateInfo allocInfo{};
-    allocInfo.usage = memoryUsage;
-    allocInfo.flags = flags;
-    auto res = vmaCreateBuffer(
-        allocator,
-        reinterpret_cast<const VkBufferCreateInfo *>(&bufferInfo),
-        &allocInfo,
-        reinterpret_cast<VkBuffer *>(&buffer),
-        &allocation,
-        nullptr);
-    VK_CHECK(res);
-}
+    uint32_t vertexCount;
+    uint32_t indexCount;
+    uint32_t vertexOffset;
+    uint32_t indexOffset;
+    uint32_t materialIndex;
+};
+std::vector<PrimitiveDrawInfo> primitiveDrawInfos;
 
-void tryMapAndTransferData(
-    VmaAllocator allocator,
-    VmaAllocation allocation,
-    const void *data,
-    size_t size)
+static bool setupPrimitiveDrawInfos(
+    const std::vector<rmRenderer::Mesh> &meshes,
+    std::vector<PrimitiveDrawInfo> &primitiveDrawInfos,
+    std::vector<rmRenderer::Vertex> &vertices,
+    std::vector<uint32_t> &indices)
 {
-    void *bufferPtr = nullptr;
-    auto res = vmaMapMemory(allocator, allocation, &bufferPtr);
-    VK_CHECK(res);
+    primitiveDrawInfos.clear();
+    vertices.clear();
+    indices.clear();
+    for (const auto &mesh : meshes)
+    {
+        for (const auto &primitive : mesh.primitives)
+        {
+            // buffer data
+            vertices.insert(vertices.end(), primitive.vertices.begin(), primitive.vertices.end());
+            indices.insert(indices.end(), primitive.indices.begin(), primitive.indices.end());
 
-    if (!bufferPtr)
-        LOG_ERROR("Failed to map memory for data transfer!");
-
-    memcpy(bufferPtr, data, size);
-    vmaFlushAllocation(allocator, allocation, 0, size);
-    vmaUnmapMemory(allocator, allocation);
+            PrimitiveDrawInfo drawInfo{};
+            drawInfo.vertexCount = static_cast<uint32_t>(primitive.vertices.size());
+            drawInfo.indexCount = static_cast<uint32_t>(primitive.indices.size());
+            drawInfo.vertexOffset = static_cast<uint32_t>(vertices.size() - primitive.vertices.size());
+            drawInfo.indexOffset = static_cast<uint32_t>(indices.size() - primitive.indices.size());
+            drawInfo.materialIndex = -1; // not used for now
+            primitiveDrawInfos.push_back(drawInfo);
+        }
+    }
+    return true;
 }
 
 namespace rmRenderer
@@ -82,6 +61,8 @@ namespace rmRenderer
         // set up for basic vulkan objects
         Renderer::setup();
 
+        GLTFLoader::LoadGLTFModel("assets/damaged_helmet_source_glb/scene.gltf", sceneMeshes, sceneMaterials);
+
         auto extent = VulkanManager::getManager().getSwapchainExtent();
         camera = Camera(glm::radians(45.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 100.0f)
                      .setPosition(glm::vec3(0.0f, 0.0f, 2.0f))
@@ -89,36 +70,39 @@ namespace rmRenderer
                      .setUp(glm::vec3(0.0f, 1.0f, 0.0f));
 
         // Mesh data
-        vk::DeviceSize vbSize = sizeof(vertices[0]) * vertices.size(),
-                       ibSize = sizeof(indices[0]) * indices.size(),
+        std::vector<rmRenderer::Vertex> vertices;
+        std::vector<uint32_t> indices;
+        setupPrimitiveDrawInfos(sceneMeshes, primitiveDrawInfos, vertices, indices);
+        vk::DeviceSize vbSize = sizeof(rmRenderer::Vertex) * vertices.size(),
+                       ibSize = sizeof(uint32_t) * indices.size(),
                        ubSize = sizeof(UBOData);
 
-        createBuffer(allocator, vbSize,
-                     vk::BufferUsageFlagBits::eVertexBuffer,
-                     VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                         VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                         VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                     VMA_MEMORY_USAGE_AUTO, vertexBuffer, vbAlloc);
+        UploadManager::createBuffer(allocator, vbSize,
+                                    vk::BufferUsageFlagBits::eVertexBuffer,
+                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                    VMA_MEMORY_USAGE_AUTO, vertexBuffer, vbAlloc);
 
-        createBuffer(allocator, ibSize,
-                     vk::BufferUsageFlagBits::eIndexBuffer,
-                     VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                         VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                         VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                     VMA_MEMORY_USAGE_AUTO, indexBuffer, ibAlloc);
+        UploadManager::createBuffer(allocator, ibSize,
+                                    vk::BufferUsageFlagBits::eIndexBuffer,
+                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                    VMA_MEMORY_USAGE_AUTO, indexBuffer, ibAlloc);
 
-        tryMapAndTransferData(allocator, vbAlloc, vertices.data(), vbSize);
-        tryMapAndTransferData(allocator, ibAlloc, indices.data(), ibSize);
+        UploadManager::tryMapAndTransferData(allocator, vbAlloc, vertices.data(), vbSize);
+        UploadManager::tryMapAndTransferData(allocator, ibAlloc, indices.data(), ibSize);
 
         // Uniform Buffer
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
-            createBuffer(allocator, ubSize,
-                         vk::BufferUsageFlagBits::eUniformBuffer,
-                         VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                             VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                             VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                         VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, uboHandles[i].buffer, uboHandles[i].ubAlloc);
+            UploadManager::createBuffer(allocator, ubSize,
+                                        vk::BufferUsageFlagBits::eUniformBuffer,
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                            VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+                                            VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                        VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, uboHandles[i].buffer, uboHandles[i].ubAlloc);
 
             // map the uniform buffer once and keep it mapped for the entire duration of the program
             auto res = vmaMapMemory(allocator, uboHandles[i].ubAlloc, &uboHandles[i].mappedPtr);
@@ -297,7 +281,7 @@ namespace rmRenderer
             .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
             .setLoadOp(vk::AttachmentLoadOp::eClear)
             .setStoreOp(vk::AttachmentStoreOp::eStore)
-            .setClearValue(vk::ClearValue().setColor(std::array<float, 4>{0.12f, 0.16f, 0.24f, 1.0f}));
+            .setClearValue(vk::ClearValue().setColor(std::array<float, 4>{0.7765f, 0.9608f, 0.9059f, 1.0f}));
         vk::RenderingAttachmentInfo depthAttachment{};
         depthAttachment.setImageView(depthImageView)
             .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
@@ -327,12 +311,16 @@ namespace rmRenderer
 
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_rect);
 
+        // 3. bind vertex/index buffers and descriptor sets, then draw
         commandBuffer.bindVertexBuffers(0, vertexBuffer, {0});
-        commandBuffer.bindIndexBuffer(indexBuffer, 0, vk::IndexType::eUint16);
+        commandBuffer.bindIndexBuffer(indexBuffer, 0, vk::IndexType::eUint32);
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 0, uboHandles[currentFrame].descriptorSet, {});
-
-        // 4. draw call
-        commandBuffer.drawIndexed(static_cast<uint32_t>(indices.size()), 1, 0, 0, 0);
+        
+        // 4.draw every primitive in the scene, for now we don't do any sorting or batching
+        for (const auto &drawInfo : primitiveDrawInfos)
+        { 
+            commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
+        }
 
         // 5. end dynamic rendering and set Present Barrier
         commandBuffer.endRendering();
@@ -425,9 +413,12 @@ namespace rmRenderer
         bindingDescription.setBinding(0)
             .setStride(sizeof(Vertex))
             .setInputRate(vk::VertexInputRate::eVertex);
-        std::array<vk::VertexInputAttributeDescription, 2> attributeDescriptions{};
-        attributeDescriptions[0].setBinding(0).setLocation(0).setFormat(vk::Format::eR32G32Sfloat).setOffset(offsetof(Vertex, pos));
-        attributeDescriptions[1].setBinding(0).setLocation(1).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, color));
+        std::array<vk::VertexInputAttributeDescription, 5> attributeDescriptions{};
+        attributeDescriptions[0].setBinding(0).setLocation(0).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, position));
+        attributeDescriptions[1].setBinding(0).setLocation(1).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, normal));
+        attributeDescriptions[2].setBinding(0).setLocation(2).setFormat(vk::Format::eR32G32Sfloat).setOffset(offsetof(Vertex, texCoord));
+        attributeDescriptions[3].setBinding(0).setLocation(3).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, tangent));
+        attributeDescriptions[4].setBinding(0).setLocation(4).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, bitangent));
         vertexInputInfo.setVertexBindingDescriptions(bindingDescription)
             .setVertexAttributeDescriptions(attributeDescriptions);
 
