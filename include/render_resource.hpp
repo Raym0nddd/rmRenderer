@@ -3,11 +3,13 @@
 #include "my_vulkan.hpp"
 #include "my_glm.hpp"
 
+#include <vma/vk_mem_alloc.h>
+#include <vector>
 #include <memory>
 
 namespace rmRenderer
 {
-    /* CPU Resources Abstraction */
+    #pragma region CPU Resources Abstraction
     // TODO: only support RGBA8 format for now, other formats can be added later
     struct Texture
     {
@@ -31,7 +33,7 @@ namespace rmRenderer
         size_t width;
         size_t height;
         size_t componentCount;
-        size_t byteSize;
+        size_t bitsPerComponent;
 
         std::vector<uint8_t> data;
     };
@@ -80,4 +82,28 @@ namespace rmRenderer
     {
         std::vector<MeshPrimitive> primitives;
     };
+    #pragma endregion
+
+    #pragma region GPU Resources Abstraction
+    struct GPUImage
+    {
+        vk::Image image;
+        VmaAllocation allocation;
+        vk::ImageView imageView;
+    };
+
+    struct GPUSampler
+    {
+        vk::SamplerCreateInfo samplerInfo;
+        vk::Sampler sampler;
+    };
+
+    struct GPUBuffer
+    {
+        vk::Buffer buffer;
+        VmaAllocation allocation;
+    };
+
+
+    #pragma endregion
 } // namespace rmRenderer

@@ -1,6 +1,7 @@
 #include "app.hpp"
 #include "macro.hpp"
 #include "vulkan_manager.hpp"
+#include "upload_manager.hpp"
 
 #include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
@@ -14,6 +15,7 @@ namespace rmRenderer
         {
             isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
             initVulkan();
+            UploadManager::getInstance().init();
         }
         catch (const std::exception &e)
         {
@@ -86,14 +88,16 @@ namespace rmRenderer
             return false;
         }
 
-        VulkanManager::getManager().init(window);
+        VulkanManager::getInstance().init(window);
         return true;
     }
 
     bool App::cleanup()
     {
+        UploadManager::getInstance().cleanup();
+
         // clean Vulkan resources first, as they may depend on the window
-        VulkanManager::getManager().cleanup();
+        VulkanManager::getInstance().cleanup();
 
         if (window)
         {

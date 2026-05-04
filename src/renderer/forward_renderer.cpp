@@ -62,8 +62,10 @@ namespace rmRenderer
         Renderer::setup();
 
         GLTFLoader::LoadGLTFModel("assets/damaged_helmet_source_glb/scene.gltf", sceneMeshes, sceneMaterials);
+        UploadManager::getInstance().uploadAllImagesToGPU();
+        UploadManager::getInstance().uploadAllSamplersToGPU();
 
-        auto extent = VulkanManager::getManager().getSwapchainExtent();
+        auto extent = VulkanManager::getInstance().getSwapchainExtent();
         camera = Camera(glm::radians(45.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 100.0f)
                      .setPosition(glm::vec3(0.0f, 0.0f, 2.0f))
                      .setTarget(glm::vec3(0.0f, 0.0f, 0.0f))
@@ -91,8 +93,8 @@ namespace rmRenderer
                                         VMA_ALLOCATION_CREATE_MAPPED_BIT,
                                     VMA_MEMORY_USAGE_AUTO, indexBuffer, ibAlloc);
 
-        UploadManager::tryMapAndTransferData(allocator, vbAlloc, vertices.data(), vbSize);
-        UploadManager::tryMapAndTransferData(allocator, ibAlloc, indices.data(), ibSize);
+        UploadManager::tryMapAndTransferBufferData(allocator, vbAlloc, vertices.data(), vbSize);
+        UploadManager::tryMapAndTransferBufferData(allocator, ibAlloc, indices.data(), ibSize);
 
         // Uniform Buffer
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
@@ -112,9 +114,9 @@ namespace rmRenderer
         // depth image
         auto createDepthResources = [&]()
         {
-            vk::Extent2D swapchainExtent = VulkanManager::getManager().getSwapchainExtent();
+            vk::Extent2D swapchainExtent = VulkanManager::getInstance().getSwapchainExtent();
             vk::Format depthFormat = vk::Format::eD32Sfloat;
-            if (!VulkanManager::getManager().validateDepthFormat(depthFormat))
+            if (!VulkanManager::getInstance().validateDepthFormat(depthFormat))
             {
                 LOG_ERROR("Selected depth format {} is not supported!", vk::to_string(depthFormat));
             }
@@ -164,9 +166,9 @@ namespace rmRenderer
         };
 
         createDepthRescoureCallbackId =
-            VulkanManager::getManager().registerCreateSwapchainCallback(createDepthResources);
+            VulkanManager::getInstance().registerCreateSwapchainCallback(createDepthResources);
         destroyDepthResourceCallbackId =
-            VulkanManager::getManager().registerDestroySwapchainCallback(cleanupDepthResources);
+            VulkanManager::getInstance().registerDestroySwapchainCallback(cleanupDepthResources);
         createDepthResources();
 
         // decriptor set layout & descriptor set
@@ -235,7 +237,7 @@ namespace rmRenderer
         uboData.view = camera.getViewMatrix();
         uboData.proj = camera.getProjectionMatrix();
         memcpy(uboHandles[currentFrame].mappedPtr, &uboData, sizeof(UBOData));
-        swapchainExtent = VulkanManager::getManager().getSwapchainExtent();
+        swapchainExtent = VulkanManager::getInstance().getSwapchainExtent();
         // vmaFlushAllocation(allocator, uboHandles[currentFrame].ubAlloc, 0, sizeof(UBO));
 
         // 1. barrier before rendering (color and depth attachment)
@@ -357,7 +359,7 @@ namespace rmRenderer
 
     void ForwardRenderer::cleanup()
     {
-        VulkanManager::getManager().waitIdle();
+        VulkanManager::getInstance().waitIdle();
 
         vmaDestroyBuffer(allocator, vertexBuffer, vbAlloc);
         vmaDestroyBuffer(allocator, indexBuffer, ibAlloc);
@@ -383,8 +385,8 @@ namespace rmRenderer
         device.destroyDescriptorSetLayout(descriptorSetLayout);
 
         // unregister callbacks
-        VulkanManager::getManager().unregisterCreateSwapchainCallback(createDepthRescoureCallbackId);
-        VulkanManager::getManager().unregisterDestroySwapchainCallback(destroyDepthResourceCallbackId);
+        VulkanManager::getInstance().unregisterCreateSwapchainCallback(createDepthRescoureCallbackId);
+        VulkanManager::getInstance().unregisterDestroySwapchainCallback(destroyDepthResourceCallbackId);
 
         Renderer::cleanup();
     }
@@ -392,8 +394,8 @@ namespace rmRenderer
     void ForwardRenderer::createGraphicsPipeline()
     {
         // shader modules
-        forward_vert = VulkanManager::getManager().createShaderModule("shaders/test.vert");
-        forward_frag = VulkanManager::getManager().createShaderModule("shaders/test.frag");
+        forward_vert = VulkanManager::getInstance().createShaderModule("shaders/test.vert");
+        forward_frag = VulkanManager::getInstance().createShaderModule("shaders/test.frag");
 
         // pipeline layout
         vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
@@ -477,7 +479,7 @@ namespace rmRenderer
 
         // dynamic rendering info
         vk::PipelineRenderingCreateInfo renderingInfo{};
-        vk::Format swapchainImageFormat[] = {VulkanManager::getManager().getSwapchainImageFormat()};
+        vk::Format swapchainImageFormat[] = {VulkanManager::getInstance().getSwapchainImageFormat()};
         renderingInfo.setColorAttachmentFormats(swapchainImageFormat)
             .setDepthAttachmentFormat(vk::Format::eD32Sfloat);
 

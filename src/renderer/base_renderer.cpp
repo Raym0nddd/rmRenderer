@@ -5,7 +5,7 @@ namespace rmRenderer
 {
     void Renderer::createCommandBuffers()
     {
-        auto commandPool = VulkanManager::getManager().getCommandPool();
+        auto commandPool = VulkanManager::getInstance().getCommandPool();
 
         vk::CommandBufferAllocateInfo allocateInfo{};
         allocateInfo.setCommandPool(commandPool)
@@ -21,21 +21,21 @@ namespace rmRenderer
     {
         auto getSwapchainResources = [this]()
         {
-            swapchain = VulkanManager::getManager().getSwapchain();
-            swapchainImages = VulkanManager::getManager().getSwapchainImages();
-            swapchainImageViews = VulkanManager::getManager().getSwapchainImageViews();
+            swapchain = VulkanManager::getInstance().getSwapchain();
+            swapchainImages = VulkanManager::getInstance().getSwapchainImages();
+            swapchainImageViews = VulkanManager::getInstance().getSwapchainImageViews();
         };
 
-        VulkanManager::getManager().registerCreateSwapchainCallback(getSwapchainResources);
+        VulkanManager::getInstance().registerCreateSwapchainCallback(getSwapchainResources);
         getSwapchainResources();
     }
 
     void Renderer::setup()
     {
         // get device and allocator from VulkanManager
-        window = VulkanManager::getManager().getWindow();
-        device = VulkanManager::getManager().getDevice();
-        allocator = VulkanManager::getManager().getAllocator();
+        window = VulkanManager::getInstance().getWindow();
+        device = VulkanManager::getInstance().getDevice();
+        allocator = VulkanManager::getInstance().getAllocator();
 
         // create command buffers and sync objects
         createCommandBuffers();
@@ -83,8 +83,8 @@ namespace rmRenderer
         };
 
         // register callback
-        createRenderFinishedSemaphoresCallbackId = VulkanManager::getManager().registerCreateSwapchainCallback(createRenderFinishedSemaphores);
-        destroyRenderFinishedSemaphoresCallbackId = VulkanManager::getManager().registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
+        createRenderFinishedSemaphoresCallbackId = VulkanManager::getInstance().registerCreateSwapchainCallback(createRenderFinishedSemaphores);
+        destroyRenderFinishedSemaphoresCallbackId = VulkanManager::getInstance().registerDestroySwapchainCallback(cleanRenderFinishedSemaphores);
 
         // create initial render finished semaphores
         createRenderFinishedSemaphores();
@@ -92,7 +92,7 @@ namespace rmRenderer
 
     void Renderer::cleanup()
     {
-        VulkanManager::getManager().waitIdle();
+        VulkanManager::getInstance().waitIdle();
 
         for (const auto &fence : inFlightFences)
         {
@@ -112,12 +112,12 @@ namespace rmRenderer
         }
         renderFinishedSemaphores.clear();
 
-        device.freeCommandBuffers(VulkanManager::getManager().getCommandPool(), commandBuffers);
+        device.freeCommandBuffers(VulkanManager::getInstance().getCommandPool(), commandBuffers);
         commandBuffers.clear();
 
         // unregister callbacks
-        VulkanManager::getManager().unregisterCreateSwapchainCallback(createRenderFinishedSemaphoresCallbackId);
-        VulkanManager::getManager().unregisterDestroySwapchainCallback(destroyRenderFinishedSemaphoresCallbackId);
+        VulkanManager::getInstance().unregisterCreateSwapchainCallback(createRenderFinishedSemaphoresCallbackId);
+        VulkanManager::getInstance().unregisterDestroySwapchainCallback(destroyRenderFinishedSemaphoresCallbackId);
     }
 
     // pure color
@@ -192,7 +192,7 @@ namespace rmRenderer
 
         waitAndResetFences(inFlightFences[currentFrame]);
 
-        currentImageIndex = VulkanManager::getManager().swapImage(imageAvailableSemaphores[currentFrame]);
+        currentImageIndex = VulkanManager::getInstance().swapImage(imageAvailableSemaphores[currentFrame]);
 
         // test pure color rendering
         recordCmd(commandBuffers[currentFrame], currentImageIndex);
@@ -207,7 +207,7 @@ namespace rmRenderer
             .setCommandBuffers(commandBuffers[currentFrame])
             .setSignalSemaphores(renderFinishedSemaphores[currentImageIndex]);
 
-        auto res = VulkanManager::getManager().submitCmd(submitInfo, inFlightFences[currentFrame]);
+        auto res = VulkanManager::getInstance().submitCmd(submitInfo, inFlightFences[currentFrame]);
         VK_CHECK(res);
 
         vk::PresentInfoKHR presentInfo{};
@@ -215,7 +215,7 @@ namespace rmRenderer
             .setSwapchains(swapchain)
             .setImageIndices(currentImageIndex);
 
-        VulkanManager::getManager().presentImage(presentInfo);
+        VulkanManager::getInstance().presentImage(presentInfo);
 
         currentFrame = (currentFrame + 1) % MaxFramesInFlight;
     }

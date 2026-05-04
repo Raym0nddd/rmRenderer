@@ -192,9 +192,9 @@ namespace GLTFLoader
             img.width = image.width;
             img.height = image.height;
             img.componentCount = image.component;
-            img.byteSize = image.image.size();
+            img.bitsPerComponent = image.bits;
             img.data = image.image; // Assuming the image data is already in RGBA8 format
-            rmRenderer::UploadManager::loadedImages.push_back(std::move(img));
+            rmRenderer::UploadManager::getInstance().cacheImage(std::move(img));
         }
 
         for (const auto &sampler : model.samplers)
@@ -206,7 +206,7 @@ namespace GLTFLoader
             s.magFilter = switchFilterEnum(sampler.magFilter);
             s.wrapS = switchWrapEnum(sampler.wrapS);
             s.wrapT = switchWrapEnum(sampler.wrapT);
-            rmRenderer::UploadManager::loadedSamplers.push_back(std::move(s));
+            rmRenderer::UploadManager::getInstance().cacheSampler(std::move(s));
         }
 
         return true;

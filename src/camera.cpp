@@ -50,7 +50,7 @@ namespace rmRenderer
 
     void Camera::collectInput(float deltaTime)
     {
-        GLFWwindow *window = VulkanManager::getManager().getWindow();
+        GLFWwindow *window = VulkanManager::getInstance().getWindow();
         if (window == nullptr)
         {
             LOG_ERROR("Camera input update skipped: GLFW window is not initialized");

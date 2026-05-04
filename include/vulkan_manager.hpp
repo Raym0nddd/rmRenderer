@@ -1,6 +1,7 @@
 #pragma once
 
 #include "util/id_allocator.hpp"
+#include "util/singleton_template.hpp"
 
 #include "my_vulkan.hpp"
 #include <GLFW/glfw3.h>
@@ -13,15 +14,11 @@
 
 namespace rmRenderer
 {
-    class VulkanManager
+    class VulkanManager : public Singleton<VulkanManager>
     {
     public:
         VulkanManager() = default;
-        VulkanManager(VulkanManager const &) = delete;
-        VulkanManager(VulkanManager &&) = delete;
         ~VulkanManager() = default;
-
-        static VulkanManager &getManager();
 
         void init(GLFWwindow *window);
         void cleanup();
@@ -30,11 +27,15 @@ namespace rmRenderer
         vk::Device getDevice() const { return device; }
         VmaAllocator getAllocator() const { return allocator; }
         vk::CommandPool getCommandPool() const { return commandPool; }
+        vk::CommandPool getTransferCommandPool() const { return transferCommandPool; }
         vk::SwapchainKHR getSwapchain() const { return swapchain; }
         std::vector<vk::Image> getSwapchainImages() const { return swapchainImages; }
         std::vector<vk::ImageView> getSwapchainImageViews() const { return swapchainImageViews; }
         vk::Format getSwapchainImageFormat() const { return swapchainImageFormat; }
         vk::Extent2D getSwapchainExtent() const { return swapchainExtent; }
+        vk::Queue getGraphicsQueue() const { return graphicsQueue; }
+        vk::Queue getPresentQueue() const { return presentQueue; }
+        vk::Queue getTransferQueue() const { return transferQueue; }
 
         IdAllocator::Id registerCreateSwapchainCallback(std::function<void()> func);
         IdAllocator::Id registerDestroySwapchainCallback(std::function<void()> func);
@@ -98,6 +99,7 @@ namespace rmRenderer
         vk::Device device;
         vk::Queue graphicsQueue;
         vk::Queue presentQueue;
+        vk::Queue transferQueue;
 
         // swapchain
         vk::SwapchainKHR swapchain;
@@ -108,7 +110,9 @@ namespace rmRenderer
         vk::Extent2D swapchainExtent;
 
         // command buffer pool
+        // TODO: split pools to Renderer or UploadMgr, not maintained by VulkanMgr
         vk::CommandPool commandPool;
+        vk::CommandPool transferCommandPool;
 
         // VMA allocator
         VmaAllocator allocator = VK_NULL_HANDLE;
@@ -126,10 +130,11 @@ namespace rmRenderer
         {
             std::optional<uint32_t> graphicsFamily;
             std::optional<uint32_t> presentFamily;
+            std::optional<uint32_t> transferFamily;
 
             bool isComplete() const
             {
-                return graphicsFamily.has_value() && presentFamily.has_value();
+                return graphicsFamily.has_value() && presentFamily.has_value() && transferFamily.has_value();
             }
         };
         struct SwapchainSupportDetails

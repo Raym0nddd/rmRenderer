@@ -10,12 +10,6 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 
 namespace rmRenderer
 {
-    VulkanManager &VulkanManager::getManager()
-    {
-        static VulkanManager instance;
-        return instance;
-    }
-
     void VulkanManager::init(GLFWwindow *window)
     {
         this->window = window;
@@ -39,6 +33,11 @@ namespace rmRenderer
             device.destroyCommandPool(commandPool);
         }
 
+        if (transferCommandPool)
+        {
+            device.destroyCommandPool(transferCommandPool);
+        }
+
         if (allocator != VK_NULL_HANDLE)
         {
             vmaDestroyAllocator(allocator);
@@ -50,6 +49,7 @@ namespace rmRenderer
             device.destroy();
             graphicsQueue = nullptr;
             presentQueue = nullptr;
+            transferQueue = nullptr;
 
             // execute callbacks
             executeCallbacks(onDeviceDestroyed);
@@ -227,9 +227,17 @@ namespace rmRenderer
     void VulkanManager::createLogicalDevice()
     {
         const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+        if (indices.graphicsFamily.value() != indices.transferFamily.value())
+        {
+            // currently not supporting seperate transfer queue
+            LOG_ERROR("seperate transfer queue is not supported yet");
+            return;
+        }
+
         std::set<uint32_t> uniqueQueueFamilies = {
             indices.graphicsFamily.value(),
             indices.presentFamily.value(),
+            indices.transferFamily.value(),
         };
 
         std::vector<vk::DeviceQueueCreateInfo> queueCreateInfos;
@@ -267,6 +275,7 @@ namespace rmRenderer
 
         graphicsQueue = device.getQueue(indices.graphicsFamily.value(), 0);
         presentQueue = device.getQueue(indices.presentFamily.value(), 0);
+        transferQueue = device.getQueue(indices.transferFamily.value(), 0);
 
         if (!device)
         {
@@ -475,7 +484,7 @@ namespace rmRenderer
     {
         const QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
 
-        // only for graphics for now
+        // graphics command pool with resettable command buffers
         vk::CommandPoolCreateInfo poolInfo{};
         poolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
             .setQueueFamilyIndex(queueFamilyIndices.graphicsFamily.value());
@@ -483,6 +492,15 @@ namespace rmRenderer
         auto [res, commandPool] = device.createCommandPool(poolInfo);
         VK_CHECK(res);
         this->commandPool = commandPool;
+
+        // transfer command pool with transient flag
+        vk::CommandPoolCreateInfo transferPoolInfo{};
+        transferPoolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
+            .setQueueFamilyIndex(queueFamilyIndices.transferFamily.value());
+
+        auto [res2, transferCommandPool] = device.createCommandPool(transferPoolInfo);
+        VK_CHECK(res2);
+        this->transferCommandPool = transferCommandPool;
     }
 
     void VulkanManager::createDebugMessenger()
@@ -529,6 +547,11 @@ namespace rmRenderer
             if (auto [res, support] = device.getSurfaceSupportKHR(i, surface); support)
             {
                 indices.presentFamily = i;
+            }
+
+            if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eTransfer)
+            {
+                indices.transferFamily = i;
             }
 
             if (indices.isComplete())
