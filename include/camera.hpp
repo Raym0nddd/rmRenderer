@@ -15,6 +15,7 @@ namespace rmRenderer
         Camera& setUp(const glm::vec3 &up);
 
         void update(float deltaTime);
+        const glm::vec3& getPosition() const { return position; }
         const glm::mat4 &getViewProjectionMatrix() const { return viewProjectionMatrix; }
         const glm::mat4 &getViewMatrix() const { return viewMatrix; }
         const glm::mat4 &getProjectionMatrix() const { return projectionMatrix; }

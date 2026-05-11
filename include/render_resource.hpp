@@ -24,8 +24,8 @@ namespace rmRenderer
         float metallicFactor;
         float roughnessFactor;
 
-        Texture baseColorTexture;         // Optional
-        Texture metallicRoughnessTexture; // Optional
+        Texture baseColorTexture;         
+        Texture metallicRoughnessTexture; 
     };
 
     struct Image
@@ -75,7 +75,7 @@ namespace rmRenderer
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
 
-        PBRMaterial material; // Placeholder for material reference
+        int32_t materialIndex; // Placeholder for material reference
     };
 
     struct Mesh

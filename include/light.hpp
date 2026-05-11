@@ -1,30 +1,27 @@
 #pragma once
 #include "my_glm.hpp"
 
-namespace rmRenderer
+/* Light */
+struct PointLight
 {
-    /* Light */
-    struct PointLight
-    {
-        glm::vec3 position;
-        glm::vec3 color;
-        float intensity;
-    };
+    alignas(16) glm::vec3 position;
+    alignas(16) glm::vec3 color;
+    float intensity;
+};
 
-    struct DirectionalLight
-    {
-        glm::vec3 direction;
-        glm::vec3 color;
-        float intensity;
-    };
+struct DirectionalLight
+{
+    alignas(16) glm::vec3 direction;
+    alignas(16) glm::vec3 color;
+    float intensity;
+};
 
-    struct SpotLight
-    {
-        glm::vec3 position;
-        glm::vec3 direction;
-        glm::vec3 color;
-        float intensity;
-        float innerConeAngle;
-        float outerConeAngle;
-    };
-} // namespace rmRenderer
+struct SpotLight
+{
+    alignas(16) glm::vec3 position;
+    alignas(16) glm::vec3 direction;
+    alignas(16) glm::vec3 color;
+    float intensity;
+    float innerConeAngle;
+    float outerConeAngle;
+};

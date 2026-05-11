@@ -254,8 +254,18 @@ namespace rmRenderer
         }
 
         // Add more features if needed
+        vk::PhysicalDeviceVulkan12Features vulkan12Features{};
+        vulkan12Features.setDescriptorIndexing(true)
+            .setShaderSampledImageArrayNonUniformIndexing(true)
+            .setDescriptorBindingPartiallyBound(true)
+            .setDescriptorBindingVariableDescriptorCount(true)
+            .setRuntimeDescriptorArray(true)
+            .setBufferDeviceAddress(true)
+            .setShaderStorageBufferArrayNonUniformIndexing(true);
+
         vk::PhysicalDeviceVulkan13Features deviceFeatures{};
-        deviceFeatures.setDynamicRendering(true)
+        deviceFeatures.setPNext(&vulkan12Features)
+            .setDynamicRendering(true)
             .setSynchronization2(true);
 
         vk::PhysicalDeviceFeatures2KHR features2{};

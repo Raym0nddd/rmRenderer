@@ -18,13 +18,12 @@ namespace rmRenderer
         void init();
         void cleanup();
 
-        void cacheImage(const Image& image);
-        void cacheSampler(const Sampler& sampler);
-        void cacheImage(Image&& image);
-        void cacheSampler(Sampler&& sampler);
-
-        bool uploadAllImagesToGPU();
-        bool uploadAllSamplersToGPU();
+        bool uploadAllImagesToGPU(
+            const std::vector<Image> &images, 
+            std::vector<GPUImage> &gpuImages);
+        bool uploadAllSamplersToGPU(
+            const std::vector<Sampler> &samplers, 
+            std::vector<GPUSampler> &gpuSamplers);
 
         // image must contain data and GPUImage must be allocated
         void transferImageData(
@@ -75,10 +74,6 @@ namespace rmRenderer
         // temporary storage for loaded images and samplers, put them into SceneMgr later
         inline static std::vector<Image> loadedImages;
         inline static std::vector<Sampler> loadedSamplers;
-
-        // temporary storage for GPU resources, maybe need some better management strategy
-        std::vector<GPUImage> gpuImages;
-        std::vector<GPUSampler> gpuSamplers;
         
         // Staging Buffer
         GPUBuffer stagingBuffer;

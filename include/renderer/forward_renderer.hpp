@@ -25,8 +25,10 @@ namespace rmRenderer
             void* mappedPtr = nullptr;
         };
 
-        void createDepthResources();
-        void cleanupDepthResources();
+        void createGlobalMaterialTableBuffer(); 
+
+        void createDescriptorSetLayout();
+        void createDescriptorSet();
         void createGraphicsPipeline();
 
         vk::ShaderModule forward_vert;
@@ -36,10 +38,17 @@ namespace rmRenderer
         vk::Buffer vertexBuffer, indexBuffer;
         VmaAllocation vbAlloc, ibAlloc;
 
+        vk::Buffer globalMaterialTableBuffer;
+        VmaAllocation globalMaterialTableAlloc;
+
         UBOHandle uboHandles[MaxFramesInFlight];
 
-        vk::DescriptorSetLayout descriptorSetLayout;
-        vk::DescriptorPool descriptorPool;
+        vk::DescriptorSet globalDescriptorSet;
+
+        vk::DescriptorSetLayout globalDescriptorSetLayout;
+        vk::DescriptorPool globalDescriptorPool;
+        vk::DescriptorSetLayout uboDescriptorSetLayout;
+        vk::DescriptorPool uboDescriptorPool;
 
         vk::Pipeline pipeline_rect;
         vk::PipelineLayout pipelineLayout_rect;

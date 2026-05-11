@@ -145,7 +145,10 @@ namespace GLTFLoader
         return true;
     }
 
-    static bool CacheGLTFImagesSamplers(const tinygltf::Model &model)
+    static bool CacheGLTFImagesSamplers(
+        const tinygltf::Model &model, 
+        std::vector<rmRenderer::Image> &outImages,
+        std::vector<rmRenderer::Sampler> &outSamplers)
     {
         auto switchFilterEnum = [](int filter) -> rmRenderer::Sampler::Filter {
             switch (filter)
@@ -194,7 +197,7 @@ namespace GLTFLoader
             img.componentCount = image.component;
             img.bitsPerComponent = image.bits;
             img.data = image.image; // Assuming the image data is already in RGBA8 format
-            rmRenderer::UploadManager::getInstance().cacheImage(std::move(img));
+            outImages.push_back(std::move(img));
         }
 
         for (const auto &sampler : model.samplers)
@@ -206,7 +209,7 @@ namespace GLTFLoader
             s.magFilter = switchFilterEnum(sampler.magFilter);
             s.wrapS = switchWrapEnum(sampler.wrapS);
             s.wrapT = switchWrapEnum(sampler.wrapT);
-            rmRenderer::UploadManager::getInstance().cacheSampler(std::move(s));
+            outSamplers.push_back(std::move(s));
         }
 
         return true;
@@ -243,7 +246,9 @@ namespace GLTFLoader
     bool LoadGLTFModel(
         const std::filesystem::path &filepath,
         std::vector<rmRenderer::Mesh> &meshes,
-        std::vector<rmRenderer::PBRMaterial> &materials)
+        std::vector<rmRenderer::PBRMaterial> &materials,
+        std::vector<rmRenderer::Image> &images,
+        std::vector<rmRenderer::Sampler> &samplers)
     {
         tinygltf::Model model;
         tinygltf::TinyGLTF loader;
@@ -269,10 +274,10 @@ namespace GLTFLoader
             return false;
         }
 
-        // 0. Skip Nodes&Scenes&Camera etc. for simplicity, directly process Meshes and Materials
+        // FIXME: 0. Skip Nodes&Scenes&Camera etc. for simplicity, directly process Meshes and Materials
 
         // 1. Process Materials
-        CacheGLTFImagesSamplers(model); // Cache images and samplers first for later use in materials
+        CacheGLTFImagesSamplers(model, images, samplers); // Cache images and samplers first for later use in materials
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;
@@ -292,6 +297,7 @@ namespace GLTFLoader
                 rmRenderer::MeshPrimitive meshPrimitive;
                 LoadGLTFPrimitiveVertices(model, primitive, meshPrimitive.vertices);
                 LoadGLTFPrimitiveIndices(model, primitive, meshPrimitive.indices);
+                meshPrimitive.materialIndex = primitive.material; // material index, -1 if not used
 
                 mesh.primitives.push_back(meshPrimitive);
             }

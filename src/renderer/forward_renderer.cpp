@@ -3,18 +3,49 @@
 #include "renderer/forward_renderer.hpp"
 #include "loader/gltf_loader.hpp"
 #include "upload_manager.hpp"
+#include "light.hpp"
 
 #include <GLFW/glfw3.h>
 
-struct UBOData
+#define MAX_LIGHTS 16
+#define MAX_MATERIALS_TABLE_SIZE 32
+#define MAX_TEXTURE_TABLE_SIZE 32
+#define MAX_SAMPLER_TABLE_SIZE 32
+
+struct MaterialPushConstant
+{
+    uint32_t materialIndex; // index into the global material table, -1 if not used
+};
+
+struct UBOData // std140 compliant
 {
     glm::mat4 view;
     glm::mat4 proj;
+    alignas(16) glm::vec3 cameraPos;
+    PointLight lights[MAX_LIGHTS];
+    uint32_t numLights;
+};
+
+struct GlobalMaterialTableItem // std140 compliant
+{
+    glm::vec4 baseColorFactor; // RGBA
+    float metallicFactor;
+    float roughnessFactor;
+
+    uint32_t baseColorTextureIndex; // index into the global texture table, -1 if not used
+    uint32_t baseColorTextureSamplerIndex;
+
+    uint32_t metallicRoughnessTextureIndex; // index into the global texture table, -1 if not used
+    uint32_t metallicRoughnessTextureSamplerIndex;
 };
 
 // temp storage for loaded meshes and materials, put them into SceneMgr later
 std::vector<rmRenderer::Mesh> sceneMeshes;
 std::vector<rmRenderer::PBRMaterial> sceneMaterials;
+std::vector<rmRenderer::Image> loadedImages;
+std::vector<rmRenderer::Sampler> loadedSamplers;
+std::vector<rmRenderer::GPUImage> gpuImages;
+std::vector<rmRenderer::GPUSampler> gpuSamplers;
 struct PrimitiveDrawInfo
 {
     uint32_t vertexCount;
@@ -47,7 +78,7 @@ static bool setupPrimitiveDrawInfos(
             drawInfo.indexCount = static_cast<uint32_t>(primitive.indices.size());
             drawInfo.vertexOffset = static_cast<uint32_t>(vertices.size() - primitive.vertices.size());
             drawInfo.indexOffset = static_cast<uint32_t>(indices.size() - primitive.indices.size());
-            drawInfo.materialIndex = -1; // not used for now
+            drawInfo.materialIndex = primitive.materialIndex; // use the actual material index from the glTF primitive
             primitiveDrawInfos.push_back(drawInfo);
         }
     }
@@ -61,9 +92,12 @@ namespace rmRenderer
         // set up for basic vulkan objects
         Renderer::setup();
 
-        GLTFLoader::LoadGLTFModel("assets/damaged_helmet_source_glb/scene.gltf", sceneMeshes, sceneMaterials);
-        UploadManager::getInstance().uploadAllImagesToGPU();
-        UploadManager::getInstance().uploadAllSamplersToGPU();
+        GLTFLoader::LoadGLTFModel(
+            "assets/damaged_helmet_source_glb/scene.gltf",
+            sceneMeshes, sceneMaterials,
+            loadedImages, loadedSamplers);
+        UploadManager::getInstance().uploadAllImagesToGPU(loadedImages, gpuImages);
+        UploadManager::getInstance().uploadAllSamplersToGPU(loadedSamplers, gpuSamplers);
 
         auto extent = VulkanManager::getInstance().getSwapchainExtent();
         camera = Camera(glm::radians(45.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 100.0f)
@@ -96,7 +130,10 @@ namespace rmRenderer
         UploadManager::tryMapAndTransferBufferData(allocator, vbAlloc, vertices.data(), vbSize);
         UploadManager::tryMapAndTransferBufferData(allocator, ibAlloc, indices.data(), ibSize);
 
-        // Uniform Buffer
+        // Uniform Buffer - global material table
+        createGlobalMaterialTableBuffer();
+
+        // Uniform Buffer - frames in flight
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
             UploadManager::createBuffer(allocator, ubSize,
@@ -171,51 +208,11 @@ namespace rmRenderer
             VulkanManager::getInstance().registerDestroySwapchainCallback(cleanupDepthResources);
         createDepthResources();
 
-        // decriptor set layout & descriptor set
-        vk::DescriptorSetLayoutBinding uboLayoutBinding{};
-        uboLayoutBinding.setBinding(0)
-            .setDescriptorType(vk::DescriptorType::eUniformBuffer)
-            .setDescriptorCount(1)
-            .setStageFlags(vk::ShaderStageFlagBits::eVertex);
-        vk::DescriptorSetLayoutCreateInfo layoutInfo{};
-        layoutInfo.setBindings(uboLayoutBinding);
-        auto [res2, descriptorSetLayout] = device.createDescriptorSetLayout(layoutInfo);
-        VK_CHECK(res2);
-        this->descriptorSetLayout = descriptorSetLayout;
+        // decriptor set layout
+        createDescriptorSetLayout();
 
-        vk::DescriptorPoolSize poolSize{};
-        poolSize.setType(vk::DescriptorType::eUniformBuffer)
-            .setDescriptorCount(MaxFramesInFlight);
-        vk::DescriptorPoolCreateInfo poolInfo{};
-        poolInfo.setPoolSizes(poolSize)
-            .setMaxSets(MaxFramesInFlight);
-        auto [res3, descriptorPool] = device.createDescriptorPool(poolInfo);
-        VK_CHECK(res3);
-        this->descriptorPool = descriptorPool;
-
-        std::vector<vk::DescriptorSetLayout> setLayouts(MaxFramesInFlight, descriptorSetLayout);
-        vk::DescriptorSetAllocateInfo allocInfoDS{};
-        allocInfoDS.setDescriptorPool(descriptorPool)
-            .setSetLayouts(setLayouts)
-            .setDescriptorSetCount(MaxFramesInFlight);
-        auto [res4, descriptorSets] = device.allocateDescriptorSets(allocInfoDS);
-        VK_CHECK(res4);
-        for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
-        {
-            uboHandles[i].descriptorSet = descriptorSets[i];
-
-            vk::DescriptorBufferInfo bufferInfo{};
-            bufferInfo.setBuffer(uboHandles[i].buffer)
-                .setOffset(0)
-                .setRange(sizeof(UBOData));
-            vk::WriteDescriptorSet descriptorWrite{};
-            descriptorWrite.setDstSet(uboHandles[i].descriptorSet)
-                .setDstBinding(0)
-                .setDstArrayElement(0)
-                .setDescriptorType(vk::DescriptorType::eUniformBuffer)
-                .setBufferInfo(bufferInfo);
-            device.updateDescriptorSets(descriptorWrite, {});
-        }
+        // descriptor set
+        createDescriptorSet();
 
         // Pipeline
         createGraphicsPipeline();
@@ -234,6 +231,7 @@ namespace rmRenderer
         VK_CHECK(res);
 
         // 0. update ubo data & swapchain extent of current frame
+        uboData.cameraPos = camera.getPosition();
         uboData.view = camera.getViewMatrix();
         uboData.proj = camera.getProjectionMatrix();
         memcpy(uboHandles[currentFrame].mappedPtr, &uboData, sizeof(UBOData));
@@ -317,10 +315,11 @@ namespace rmRenderer
         commandBuffer.bindVertexBuffers(0, vertexBuffer, {0});
         commandBuffer.bindIndexBuffer(indexBuffer, 0, vk::IndexType::eUint32);
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 0, uboHandles[currentFrame].descriptorSet, {});
-        
+
         // 4.draw every primitive in the scene, for now we don't do any sorting or batching
         for (const auto &drawInfo : primitiveDrawInfos)
-        { 
+        {
+            commandBuffer.pushConstants(pipelineLayout_rect, vk::ShaderStageFlagBits::eFragment, 0, sizeof(MaterialPushConstant), &drawInfo.materialIndex);
             commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
         }
 
@@ -363,6 +362,7 @@ namespace rmRenderer
 
         vmaDestroyBuffer(allocator, vertexBuffer, vbAlloc);
         vmaDestroyBuffer(allocator, indexBuffer, ibAlloc);
+        vmaDestroyBuffer(allocator, globalMaterialTableBuffer, globalMaterialTableAlloc);
 
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
@@ -381,14 +381,233 @@ namespace rmRenderer
 
         device.destroyPipeline(pipeline_rect);
         device.destroyPipelineLayout(pipelineLayout_rect);
-        device.destroyDescriptorPool(descriptorPool);
-        device.destroyDescriptorSetLayout(descriptorSetLayout);
+        device.destroyDescriptorPool(uboDescriptorPool);
+        device.destroyDescriptorSetLayout(uboDescriptorSetLayout);
+        device.destroyDescriptorPool(globalDescriptorPool);
+        device.destroyDescriptorSetLayout(globalDescriptorSetLayout);
+
+        // all temp GPU resources for loaded images and samplers will be released in UploadManager cleanup
+        for (const auto &gpuImage : gpuImages)
+        {
+            if (gpuImage.imageView)
+                device.destroyImageView(gpuImage.imageView);
+            if (gpuImage.image && gpuImage.allocation)
+                vmaDestroyImage(allocator, gpuImage.image, gpuImage.allocation);
+        }
+
+        for (const auto &gpuSampler : gpuSamplers)
+        {
+            if (gpuSampler.sampler)
+                device.destroySampler(gpuSampler.sampler);
+        }
 
         // unregister callbacks
         VulkanManager::getInstance().unregisterCreateSwapchainCallback(createDepthRescoureCallbackId);
         VulkanManager::getInstance().unregisterDestroySwapchainCallback(destroyDepthResourceCallbackId);
 
         Renderer::cleanup();
+    }
+
+    void ForwardRenderer::createGlobalMaterialTableBuffer()
+    {
+        // create global material table buffer
+        vk::DeviceSize bufferSize = sizeof(GlobalMaterialTableItem) * MAX_MATERIALS_TABLE_SIZE;
+        UploadManager::createBuffer(allocator, bufferSize,
+                                    vk::BufferUsageFlagBits::eStorageBuffer,
+                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                                    VMA_MEMORY_USAGE_AUTO, globalMaterialTableBuffer, globalMaterialTableAlloc);
+
+        // map and write data to the buffer
+        void *mappedPtr;
+        auto res = vmaMapMemory(allocator, globalMaterialTableAlloc, &mappedPtr);
+        VK_CHECK(res);
+
+        GlobalMaterialTableItem *materialTable = reinterpret_cast<GlobalMaterialTableItem *>(mappedPtr);
+        for (uint32_t i = 0; i < sceneMaterials.size(); i++)
+        {
+            const auto &mat = sceneMaterials[i];
+            materialTable[i].baseColorFactor = mat.baseColorFactor;
+            materialTable[i].metallicFactor = mat.metallicFactor;
+            materialTable[i].roughnessFactor = mat.roughnessFactor;
+            materialTable[i].baseColorTextureIndex = mat.baseColorTexture.imageIndex;
+            materialTable[i].baseColorTextureSamplerIndex = mat.baseColorTexture.samplerIndex;
+            materialTable[i].metallicRoughnessTextureIndex = mat.metallicRoughnessTexture.imageIndex;
+            materialTable[i].metallicRoughnessTextureSamplerIndex = mat.metallicRoughnessTexture.samplerIndex;
+        }
+
+        vmaFlushAllocation(allocator, globalMaterialTableAlloc, 0, bufferSize);
+        vmaUnmapMemory(allocator, globalMaterialTableAlloc);
+    }
+
+    void ForwardRenderer::createDescriptorSetLayout()
+    {
+        // 1. global descriptor set layout (material, texture, sampler)
+        std::array<vk::DescriptorBindingFlags, 3> bindingFlags{};
+        bindingFlags.fill(vk::DescriptorBindingFlagBits::ePartiallyBound);
+        vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsCreateInfo{};
+        bindingFlagsCreateInfo.setBindingCount(static_cast<uint32_t>(bindingFlags.size()))
+            .setBindingFlags(bindingFlags);
+
+        // 1.1. for global material table
+        vk::DescriptorSetLayoutBinding materialTableLayoutBinding{};
+        materialTableLayoutBinding.setBinding(0)
+            .setDescriptorType(vk::DescriptorType::eStorageBuffer)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        // 1.2. for global texture table
+        vk::DescriptorSetLayoutBinding textureTableLayoutBinding{};
+        textureTableLayoutBinding.setBinding(1)
+            .setDescriptorType(vk::DescriptorType::eSampledImage)
+            .setDescriptorCount(MAX_TEXTURE_TABLE_SIZE)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        // 1.3. for global sampler table
+        vk::DescriptorSetLayoutBinding samplerTableLayoutBinding{};
+        samplerTableLayoutBinding.setBinding(2)
+            .setDescriptorType(vk::DescriptorType::eSampler)
+            .setDescriptorCount(MAX_SAMPLER_TABLE_SIZE)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        std::vector<vk::DescriptorSetLayoutBinding> bindings = {
+            materialTableLayoutBinding,
+            textureTableLayoutBinding,
+            samplerTableLayoutBinding};
+        vk::DescriptorSetLayoutCreateInfo globalLayoutInfo{};
+        globalLayoutInfo.setBindings(bindings)
+            .setBindingCount(3)
+            .setPNext(&bindingFlagsCreateInfo);
+        auto [res1, globalDescriptorSetLayout] = device.createDescriptorSetLayout(globalLayoutInfo);
+        VK_CHECK(res1);
+        this->globalDescriptorSetLayout = globalDescriptorSetLayout;
+
+        // 2. for per-frame UBO( camera, lights, etc. )
+        vk::DescriptorSetLayoutBinding uboLayoutBinding{};
+        uboLayoutBinding.setBinding(0)
+            .setDescriptorType(vk::DescriptorType::eUniformBuffer)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eVertex);
+
+        vk::DescriptorSetLayoutCreateInfo layoutInfo{};
+        layoutInfo.setBindings(uboLayoutBinding)
+            .setBindingCount(1);
+
+        auto [res2, uboDescriptorSetLayout] = device.createDescriptorSetLayout(layoutInfo);
+        VK_CHECK(res2);
+        this->uboDescriptorSetLayout = uboDescriptorSetLayout;
+    }
+
+    void ForwardRenderer::createDescriptorSet()
+    {
+        // 1. three for global material/texture/sampler tables
+        std::vector<vk::DescriptorPoolSize> globalPoolSize{};
+        globalPoolSize.push_back(vk::DescriptorPoolSize{}
+                                     .setType(vk::DescriptorType::eStorageBuffer)
+                                     .setDescriptorCount(1)); // global material table
+        globalPoolSize.push_back(vk::DescriptorPoolSize{}
+                                     .setType(vk::DescriptorType::eSampledImage)
+                                     .setDescriptorCount(MAX_TEXTURE_TABLE_SIZE)); // global texture table
+        globalPoolSize.push_back(vk::DescriptorPoolSize{}
+                                     .setType(vk::DescriptorType::eSampler)
+                                     .setDescriptorCount(MAX_SAMPLER_TABLE_SIZE)); // global sampler table
+
+        vk::DescriptorPoolCreateInfo globalPoolInfo{};
+        globalPoolInfo.setPoolSizes(globalPoolSize)
+            .setMaxSets(1); // global one
+        auto [res3, globalDescriptorPool] = device.createDescriptorPool(globalPoolInfo);
+        VK_CHECK(res3);
+        this->globalDescriptorPool = globalDescriptorPool;
+
+        vk::DescriptorSetAllocateInfo allocInfoGlobal{};
+        allocInfoGlobal.setDescriptorPool(globalDescriptorPool)
+            .setSetLayouts(globalDescriptorSetLayout)
+            .setDescriptorSetCount(1);
+        auto [res4, globalDescriptorSet] = device.allocateDescriptorSets(allocInfoGlobal);
+        VK_CHECK(res4);
+        this->globalDescriptorSet = globalDescriptorSet[0];
+
+        // 1.1 write global material table
+        vk::DescriptorBufferInfo bufferInfo{};
+        bufferInfo.setBuffer(globalMaterialTableBuffer)
+            .setOffset(0)
+            .setRange(sizeof(GlobalMaterialTableItem) * MAX_MATERIALS_TABLE_SIZE);
+        vk::WriteDescriptorSet descriptorWrite{};
+        descriptorWrite.setDstSet(this->globalDescriptorSet)
+            .setDstBinding(0) // binding 0 for global material table
+            .setDstArrayElement(0)
+            .setDescriptorType(vk::DescriptorType::eStorageBuffer)
+            .setBufferInfo(bufferInfo);
+
+        // 1.2 write global texture table
+        RM_ASSERT(gpuImages.size() <= MAX_TEXTURE_TABLE_SIZE, "Number of loaded textures exceeds the maximum size of global texture table!");
+        for (uint32_t i = 0; i < gpuImages.size(); i++)
+        {
+            vk::DescriptorImageInfo imageInfo{};
+            imageInfo.setImageView(gpuImages[i].imageView)
+                .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                .setSampler(gpuSamplers[i].sampler); // combined image sampler
+            vk::WriteDescriptorSet descriptorWrite{};
+            descriptorWrite.setDstSet(this->globalDescriptorSet)
+                .setDstBinding(1) // binding 1 for global texture table
+                .setDstArrayElement(i)
+                .setDescriptorType(vk::DescriptorType::eSampledImage)
+                .setImageInfo(imageInfo);
+            device.updateDescriptorSets(descriptorWrite, {});
+        }
+
+        // 1.3 write global sampler table
+        RM_ASSERT(gpuSamplers.size() <= MAX_SAMPLER_TABLE_SIZE, "Number of loaded samplers exceeds the maximum size of global sampler table!");
+        vk::DescriptorImageInfo samplerInfo{};
+        for (uint32_t i = 0; i < gpuSamplers.size(); i++)
+        {
+            samplerInfo.setSampler(gpuSamplers[i].sampler);
+            vk::WriteDescriptorSet descriptorWrite{};
+            descriptorWrite.setDstSet(this->globalDescriptorSet)
+                .setDstBinding(2) // binding 2 for global sampler table
+                .setDstArrayElement(i)
+                .setDescriptorType(vk::DescriptorType::eSampler)
+                .setImageInfo(samplerInfo);
+            device.updateDescriptorSets(descriptorWrite, {});
+        }
+
+        // 2.each one for per-frame UBO, totally MaxFramesInFlight
+        vk::DescriptorPoolSize uboPoolSize{};
+        uboPoolSize.setType(vk::DescriptorType::eUniformBuffer)
+            .setDescriptorCount(MaxFramesInFlight);
+
+        vk::DescriptorPoolCreateInfo uboPoolInfo{};
+        uboPoolInfo.setPoolSizes(uboPoolSize)
+            .setMaxSets(MaxFramesInFlight);
+
+        auto [res5, uboDescriptorPool] = device.createDescriptorPool(uboPoolInfo);
+        VK_CHECK(res5);
+        this->uboDescriptorPool = uboDescriptorPool;
+
+        std::vector<vk::DescriptorSetLayout> setLayouts(MaxFramesInFlight, uboDescriptorSetLayout);
+        vk::DescriptorSetAllocateInfo allocInfoDS{};
+        allocInfoDS.setDescriptorPool(uboDescriptorPool)
+            .setSetLayouts(setLayouts)
+            .setDescriptorSetCount(MaxFramesInFlight);
+        auto [res6, descriptorSets] = device.allocateDescriptorSets(allocInfoDS);
+        VK_CHECK(res6);
+        for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
+        {
+            uboHandles[i].descriptorSet = descriptorSets[i];
+
+            vk::DescriptorBufferInfo bufferInfo{};
+            bufferInfo.setBuffer(uboHandles[i].buffer)
+                .setOffset(0)
+                .setRange(sizeof(UBOData));
+            vk::WriteDescriptorSet descriptorWrite{};
+            descriptorWrite.setDstSet(uboHandles[i].descriptorSet)
+                .setDstBinding(0)
+                .setDstArrayElement(0)
+                .setDescriptorType(vk::DescriptorType::eUniformBuffer)
+                .setBufferInfo(bufferInfo);
+            device.updateDescriptorSets(descriptorWrite, {});
+        }
     }
 
     void ForwardRenderer::createGraphicsPipeline()
@@ -399,7 +618,16 @@ namespace rmRenderer
 
         // pipeline layout
         vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
-        pipelineLayoutInfo.setSetLayouts(descriptorSetLayout);
+        vk::DescriptorSetLayout setLayouts[] = {uboDescriptorSetLayout, globalDescriptorSetLayout};
+        vk::PushConstantRange materialPushConstantRange{};
+        materialPushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eFragment)
+            .setOffset(0)
+            .setSize(sizeof(MaterialPushConstant));
+        pipelineLayoutInfo.setSetLayoutCount(2)
+            .setSetLayouts(setLayouts)
+            .setPushConstantRangeCount(1)
+            .setPPushConstantRanges(&materialPushConstantRange);
+
         auto [res, pipelineLayout] = device.createPipelineLayout(pipelineLayoutInfo);
         VK_CHECK(res);
         this->pipelineLayout_rect = pipelineLayout;

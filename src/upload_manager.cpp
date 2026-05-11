@@ -58,58 +58,13 @@ namespace rmRenderer
         {
             device.freeCommandBuffers(transferCommandPool, transferCommandBuffer);
         }
-
-        // Images and Sampler should be handled by SceneMgr
-        for (const auto& gpuImage : gpuImages)
-        {
-            if (gpuImage.imageView)
-            {
-                device.destroyImageView(gpuImage.imageView);
-            }
-            if (gpuImage.image)
-            {
-                device.destroyImage(gpuImage.image);
-            }
-            if (gpuImage.allocation)
-            {
-                vmaFreeMemory(allocator, gpuImage.allocation);
-            }
-        }
-        gpuImages.clear();
-
-        for (const auto& gpuSampler : gpuSamplers)
-        {
-            if (gpuSampler.sampler)
-            {
-                device.destroySampler(gpuSampler.sampler);
-            }
-        }
-        gpuSamplers.clear();
     }
 
-    void UploadManager::cacheImage(const Image& image)
+    bool UploadManager::uploadAllImagesToGPU(
+        const std::vector<Image> &images, 
+        std::vector<GPUImage> &gpuImages)
     {
-        loadedImages.push_back(image);
-    }
-
-    void UploadManager::cacheSampler(const Sampler& sampler)
-    {
-        loadedSamplers.push_back(sampler);
-    }
-
-    void UploadManager::cacheImage(Image&& image)
-    {
-        loadedImages.push_back(std::move(image));
-    }
-
-    void UploadManager::cacheSampler(Sampler&& sampler)
-    {
-        loadedSamplers.push_back(std::move(sampler));
-    }
-
-    bool UploadManager::uploadAllImagesToGPU()
-    {
-        for (const auto& image : loadedImages)
+        for (const auto& image : images)
         {
             GPUImage gpuImage{};
             vk::ImageCreateInfo imageInfo{};
@@ -144,9 +99,11 @@ namespace rmRenderer
         return true;
     }
 
-    bool UploadManager::uploadAllSamplersToGPU()
+    bool UploadManager::uploadAllSamplersToGPU(
+        const std::vector<Sampler> &samplers, 
+        std::vector<GPUSampler> &gpuSamplers)
     {
-        for (const auto& sampler : loadedSamplers)
+        for (const auto& sampler : samplers)
         {
             GPUSampler gpuSampler{};
             createSampler(sampler, gpuSampler);
