@@ -30,9 +30,9 @@ struct PointLight
 // };
 
 layout(binding = 0) uniform UniformBufferObject {
+    vec3 cameraPos;
     mat4 view;
     mat4 proj;
-    vec3 cameraPos;
     PointLight lights[16]; // TODO: using pipeline specific shader constants to define max lights
     uint numLights;
 } ubo;

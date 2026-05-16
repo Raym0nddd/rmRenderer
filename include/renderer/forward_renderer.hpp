@@ -5,6 +5,8 @@
 
 namespace rmRenderer
 {
+    struct Vertex;
+    struct GPUMesh;
     class ForwardRenderer : public Renderer
     {
     public:
@@ -22,10 +24,14 @@ namespace rmRenderer
             vk::Buffer buffer;
             VmaAllocation ubAlloc;
             vk::DescriptorSet descriptorSet;
-            void* mappedPtr = nullptr;
+            void *mappedPtr = nullptr;
         };
 
-        void createGlobalMaterialTableBuffer(); 
+        void uploadAllMeshes(
+            const std::vector<Vertex> &vertices,
+            const std::vector<uint32_t> &indices,
+            std::vector<GPUMesh> &gpuMeshes);
+        void createGlobalMaterialTableBuffer();
 
         void createDescriptorSetLayout();
         void createDescriptorSet();

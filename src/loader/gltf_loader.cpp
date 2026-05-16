@@ -13,7 +13,7 @@
 
 namespace GLTFLoader
 {
-    template<typename T>
+    template <typename T>
     static bool TryLoadPrimitiveAttribute(
         const tinygltf::Model &model,
         const tinygltf::Primitive &primitive,
@@ -72,6 +72,8 @@ namespace GLTFLoader
             return false;
         }
 
+        // maybe there is TEXCOORD_1...
+
         if (!TryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount))
         {
             LOG_WARN("Mesh is missing TANGENT attribute.");
@@ -97,6 +99,11 @@ namespace GLTFLoader
             if (bitangentData)
             {
                 vertex.bitangent = glm::vec3(bitangentData[i * 3 + 0], bitangentData[i * 3 + 1], bitangentData[i * 3 + 2]);
+            }
+            else
+            {
+                // calculate bitangent from normal and tangent if bitangent is missing
+                vertex.bitangent = glm::cross(vertex.normal, vertex.tangent);
             }
 
             outVertices.push_back(vertex);
@@ -146,11 +153,12 @@ namespace GLTFLoader
     }
 
     static bool CacheGLTFImagesSamplers(
-        const tinygltf::Model &model, 
+        const tinygltf::Model &model,
         std::vector<rmRenderer::Image> &outImages,
         std::vector<rmRenderer::Sampler> &outSamplers)
     {
-        auto switchFilterEnum = [](int filter) -> rmRenderer::Sampler::Filter {
+        auto switchFilterEnum = [](int filter) -> rmRenderer::Sampler::Filter
+        {
             switch (filter)
             {
             case TINYGLTF_TEXTURE_FILTER_NEAREST:
@@ -171,7 +179,8 @@ namespace GLTFLoader
             }
         };
 
-        auto switchWrapEnum = [](int wrap) -> rmRenderer::Sampler::WrapMode {
+        auto switchWrapEnum = [](int wrap) -> rmRenderer::Sampler::WrapMode
+        {
             switch (wrap)
             {
             case TINYGLTF_TEXTURE_WRAP_REPEAT:
@@ -188,8 +197,8 @@ namespace GLTFLoader
 
         for (const auto &image : model.images)
         {
-            LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}", 
-                image.name.c_str(), image.uri.c_str(), image.width, image.height);
+            LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}, channels {}, bits per channel {}",
+                      image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
 
             rmRenderer::Image img;
             img.width = image.width;
@@ -215,16 +224,75 @@ namespace GLTFLoader
         return true;
     }
 
+    static void ProcessGLTFNode(
+        const tinygltf::Model &model,
+        int nodeIndex,
+        const glm::mat4 &parentTransform,
+        std::vector<rmRenderer::Renderable> &outRenderables)
+    {
+        const tinygltf::Node &node = model.nodes[nodeIndex];
+
+        // Compute local transform
+        glm::mat4 localTransform(1.0f);
+        if (node.matrix.size() == 16)
+        {
+            localTransform = glm::make_mat4(node.matrix.data());
+        }
+        else
+        {
+            if (node.translation.size() == 3)
+            {
+                localTransform = glm::translate(localTransform, glm::vec3(node.translation[0], node.translation[1], node.translation[2]));
+            }
+            if (node.rotation.size() == 4)
+            {
+                glm::quat rotation(node.rotation[3], node.rotation[0], node.rotation[1], node.rotation[2]); // w, x, y, z
+                localTransform *= glm::toMat4(rotation);
+            }
+            if (node.scale.size() == 3)
+            {
+                localTransform = glm::scale(localTransform, glm::vec3(node.scale[0], node.scale[1], node.scale[2]));
+            }
+        }
+
+        // CAREFUL: right multiply!
+        glm::mat4 globalTransform = parentTransform * localTransform;
+
+        // If this node has a mesh, create a renderable for it
+        if (node.mesh >= 0)
+        {
+            rmRenderer::Renderable renderable;
+            renderable.meshIndex = node.mesh;
+            renderable.transform = globalTransform;
+            outRenderables.push_back(renderable);
+        }
+
+        // Recursively process child nodes
+        for (int childIndex : node.children)
+        {
+            ProcessGLTFNode(model, childIndex, globalTransform, outRenderables);
+        }
+    }
+
     static bool LoadGLTFPBRMaterial(
         const tinygltf::Model &model,
         const tinygltf::Material &gltfMaterial,
         rmRenderer::PBRMaterial &outMaterial)
     {
+        outMaterial.baseColorTexture.imageIndex = 0;
+        outMaterial.baseColorTexture.samplerIndex = 0;
+        outMaterial.metallicRoughnessTexture.imageIndex = 0;
+        outMaterial.metallicRoughnessTexture.samplerIndex = 0;
+        outMaterial.normalTexture.imageIndex = 0;
+        outMaterial.normalTexture.samplerIndex = 0;
+        outMaterial.emissiveTexture.imageIndex = 0;
+        outMaterial.emissiveTexture.samplerIndex = 0;
+
         LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
         outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
-                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
-                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[2],
-                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[3]);
+                                                gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
+                                                gltfMaterial.pbrMetallicRoughness.baseColorFactor[2],
+                                                gltfMaterial.pbrMetallicRoughness.baseColorFactor[3]);
         outMaterial.metallicFactor = gltfMaterial.pbrMetallicRoughness.metallicFactor;
         outMaterial.roughnessFactor = gltfMaterial.pbrMetallicRoughness.roughnessFactor;
 
@@ -240,11 +308,24 @@ namespace GLTFLoader
             outMaterial.metallicRoughnessTexture.samplerIndex = model.textures[gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index].sampler;
         }
 
+        if (gltfMaterial.normalTexture.index >= 0)
+        {
+            outMaterial.normalTexture.imageIndex = model.textures[gltfMaterial.normalTexture.index].source;
+            outMaterial.normalTexture.samplerIndex = model.textures[gltfMaterial.normalTexture.index].sampler;
+        }
+
+        if (gltfMaterial.emissiveTexture.index >= 0)
+        {
+            outMaterial.emissiveTexture.imageIndex = model.textures[gltfMaterial.emissiveTexture.index].source;
+            outMaterial.emissiveTexture.samplerIndex = model.textures[gltfMaterial.emissiveTexture.index].sampler;
+        }
+
         return true;
     }
 
     bool LoadGLTFModel(
         const std::filesystem::path &filepath,
+        std::vector<rmRenderer::Renderable> &renderables,
         std::vector<rmRenderer::Mesh> &meshes,
         std::vector<rmRenderer::PBRMaterial> &materials,
         std::vector<rmRenderer::Image> &images,
@@ -273,8 +354,19 @@ namespace GLTFLoader
             LOG_ERROR("Failed to load GLTF model: {}", filepath.string().c_str());
             return false;
         }
+        if (model.scenes.empty())
+        {
+            LOG_ERROR("GLTF model has no scenes");
+            return false;
+        }
 
-        // FIXME: 0. Skip Nodes&Scenes&Camera etc. for simplicity, directly process Meshes and Materials
+        // 0. Process scene graph to extract renderables
+        const tinygltf::Scene &scene = model.scenes[model.defaultScene >= 0 ? model.defaultScene : 0];
+        for (int nodeIndex : scene.nodes)
+        {
+            LOG_TRACE("Processing GLTF Node {} from Scene {}", nodeIndex, scene.name.c_str());
+            ProcessGLTFNode(model, nodeIndex, glm::mat4(1.0f), renderables);
+        }
 
         // 1. Process Materials
         CacheGLTFImagesSamplers(model, images, samplers); // Cache images and samplers first for later use in materials

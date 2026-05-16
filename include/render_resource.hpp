@@ -26,6 +26,8 @@ namespace rmRenderer
 
         Texture baseColorTexture;         
         Texture metallicRoughnessTexture; 
+        Texture normalTexture;
+        Texture emissiveTexture;
     };
 
     struct Image
@@ -82,6 +84,13 @@ namespace rmRenderer
     {
         std::vector<MeshPrimitive> primitives;
     };
+
+    struct Renderable
+    {
+        int32_t meshIndex; // Index of the mesh in the scene
+        glm::mat4 transform; // World transform of the renderable
+    };
+
     #pragma endregion
 
     #pragma region GPU Resources Abstraction
@@ -104,6 +113,15 @@ namespace rmRenderer
         VmaAllocation allocation;
     };
 
+    struct GPUMesh
+    {
+        GPUBuffer vertexBuffer;
+        GPUBuffer indexBuffer;
+        uint32_t vertexCount;
+        uint32_t indexCount;
 
+        uint32_t vertexBufferOffset; // Offset in bytes for the vertex buffer
+        uint32_t indexBufferOffset;  // Offset in bytes for the index buffer
+    };
     #pragma endregion
 } // namespace rmRenderer

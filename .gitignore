@@ -8,4 +8,6 @@ assets/
 # vscode
 .vscode/
 
+# renderdoc
+renderdoc/
 
