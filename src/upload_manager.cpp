@@ -68,6 +68,17 @@ namespace rmRenderer
         {
             GPUImage gpuImage{};
             vk::ImageCreateInfo imageInfo{};
+            imageInfo.setImageType(vk::ImageType::e2D)
+                .setFormat(image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm)
+                .setExtent({static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), 1})
+                .setMipLevels(1)
+                .setArrayLayers(1)
+                .setSamples(vk::SampleCountFlagBits::e1)
+                .setTiling(vk::ImageTiling::eOptimal)
+                .setUsage(vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst)
+                .setSharingMode(vk::SharingMode::eExclusive)
+                .setInitialLayout(vk::ImageLayout::eUndefined);
+            
             createImage(
                 allocator, 
                 image, 
@@ -95,6 +106,9 @@ namespace rmRenderer
             gpuImage.imageView = imageView;
 
             gpuImages.push_back(gpuImage);
+
+            LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
+                      image.name, image.width, image.height, vk::to_string(imageInfo.format).c_str(), imageDataSize);
         }
         return true;
     }
@@ -208,16 +222,16 @@ namespace rmRenderer
         {
             if (image.bitsPerComponent != 8)
             {
-                // only support 8 bits per component for now, other formats can be added later
+                // FIXME: only support 8 bits per component for now, other formats can be added later
                 LOG_ERROR("Unsupported image format with bits per component: " + std::to_string(image.bitsPerComponent));
                 return vk::Format::eUndefined;
             }
 
             switch (image.componentCount)
             {
-                case 1: return vk::Format::eR8G8B8A8Unorm; // treat single channel as RGBA with alpha = 1.0
-                case 3: return vk::Format::eR8G8B8Unorm;
-                case 4: return vk::Format::eR8G8B8A8Unorm;
+                case 1: return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
+                case 3: return image.isSRGB ? vk::Format::eR8G8B8Srgb : vk::Format::eR8G8B8Unorm;
+                case 4: return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
                 default:
                     LOG_ERROR("Unsupported image format with component count: " + std::to_string(image.componentCount));
                     return vk::Format::eUndefined;

@@ -12,19 +12,19 @@
 #define MAX_TEXTURE_TABLE_SIZE 32
 #define MAX_SAMPLER_TABLE_SIZE 32
 
-struct MaterialPushConstant
+struct RenderablePushConstants
 {
+    glm::mat4 model;
     uint32_t materialIndex; // index into the global material table, -1 if not used
 };
 
 struct UBOData // std140 compliant
 {
     glm::vec3 cameraPos;
-    alignas(16) glm::mat4 model;
     alignas(16) glm::mat4 view;
     alignas(16) glm::mat4 proj;
-    PointLight lights[MAX_LIGHTS];
-    uint32_t numLights;
+    alignas(16) uint32_t numLights;
+    alignas(16) PointLight lights[MAX_LIGHTS];
 };
 
 struct GlobalMaterialTableItem // std430 compliant
@@ -64,6 +64,9 @@ struct PrimitiveDrawInfo
     uint32_t materialIndex;
 };
 std::vector<std::vector<PrimitiveDrawInfo>> primitiveDrawInfos;
+
+RenderablePushConstants pushConstants{};
+UBOData uboData{};
 
 static bool setupPrimitiveDrawInfos(
     const std::vector<rmRenderer::Mesh> &meshes,
@@ -238,23 +241,22 @@ namespace rmRenderer
 
     void ForwardRenderer::recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex)
     {
-        static UBOData uboData{};
         static vk::Extent2D swapchainExtent;
         // test three lights
         uboData.lights[0] = PointLight{
             .position = glm::vec3(2.0f, 2.0f, 2.0f),
-            .color = glm::vec3(0.0f, 1.0f, 0.0f),
             .intensity = 100.0f,
+            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // red
         };
         uboData.lights[1] = PointLight{
             .position = glm::vec3(-2.0f, 2.0f, 2.0f),
-            .color = glm::vec3(1.0f, 0.0f, 0.0f),
             .intensity = 100.0f,
+            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // green
         };
         uboData.lights[2] = PointLight{
             .position = glm::vec3(0.0f, -2.0f, 2.0f),
-            .color = glm::vec3(0.0f, 0.0f, 1.0f),
             .intensity = 100.0f,
+            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // blue
         };
         uboData.numLights = 3;
 
@@ -352,8 +354,7 @@ namespace rmRenderer
         // 5. draw every renderable
         for (const Renderable &renderable : sceneRenderables)
         {
-            // 5.1 fill ubo model data
-            uboData.model = renderable.transform;
+            // 5.1 bind ubo descriptor set for current frame
             commandBuffer.bindDescriptorSets(
                 vk::PipelineBindPoint::eGraphics, 
                 pipelineLayout_rect, 0, 
@@ -364,16 +365,17 @@ namespace rmRenderer
             const GPUMesh& gpuMesh = gpuMeshes[renderable.meshIndex]; 
             commandBuffer.bindVertexBuffers(0, vertexBuffer, gpuMesh.vertexBufferOffset);   // TODO: maybe move offset to drawIndex?
             commandBuffer.bindIndexBuffer(indexBuffer, gpuMesh.indexBufferOffset, vk::IndexType::eUint32);
-
+            pushConstants.model = renderable.transform;
             // 5.2.draw every primitive in the scene, for now we don't do any sorting or batching
             for (const auto &drawInfo : primitiveDrawInfos[renderable.meshIndex])
             {
+                pushConstants.materialIndex = drawInfo.materialIndex;
                 commandBuffer.pushConstants(
                     pipelineLayout_rect, 
-                    vk::ShaderStageFlagBits::eFragment, 
+                    vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 
                     0, 
-                    sizeof(MaterialPushConstant), 
-                    &drawInfo.materialIndex);
+                    sizeof(RenderablePushConstants), 
+                    &pushConstants);
                 commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
             }
         }
@@ -734,14 +736,14 @@ namespace rmRenderer
         // pipeline layout
         vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
         vk::DescriptorSetLayout setLayouts[] = {uboDescriptorSetLayout, globalDescriptorSetLayout};
-        vk::PushConstantRange materialPushConstantRange{};
-        materialPushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eFragment)
+        vk::PushConstantRange renderablePushConstantRange{};
+        renderablePushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment)
             .setOffset(0)
-            .setSize(sizeof(MaterialPushConstant));
+            .setSize(sizeof(RenderablePushConstants));
         pipelineLayoutInfo.setSetLayoutCount(2)
             .setSetLayouts(setLayouts)
             .setPushConstantRangeCount(1)
-            .setPPushConstantRanges(&materialPushConstantRange);
+            .setPPushConstantRanges(&renderablePushConstantRange);
 
         auto [res, pipelineLayout] = device.createPipelineLayout(pipelineLayoutInfo);
         VK_CHECK(res);
@@ -758,12 +760,11 @@ namespace rmRenderer
         bindingDescription.setBinding(0)
             .setStride(sizeof(Vertex))
             .setInputRate(vk::VertexInputRate::eVertex);
-        std::array<vk::VertexInputAttributeDescription, 5> attributeDescriptions{};
+        std::array<vk::VertexInputAttributeDescription, 4> attributeDescriptions{};
         attributeDescriptions[0].setBinding(0).setLocation(0).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, position));
         attributeDescriptions[1].setBinding(0).setLocation(1).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, normal));
         attributeDescriptions[2].setBinding(0).setLocation(2).setFormat(vk::Format::eR32G32Sfloat).setOffset(offsetof(Vertex, texCoord));
-        attributeDescriptions[3].setBinding(0).setLocation(3).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, tangent));
-        attributeDescriptions[4].setBinding(0).setLocation(4).setFormat(vk::Format::eR32G32B32Sfloat).setOffset(offsetof(Vertex, bitangent));
+        attributeDescriptions[3].setBinding(0).setLocation(3).setFormat(vk::Format::eR32G32B32A32Sfloat).setOffset(offsetof(Vertex, tangent));
         vertexInputInfo.setVertexBindingDescriptions(bindingDescription)
             .setVertexAttributeDescriptions(attributeDescriptions);
 

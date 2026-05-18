@@ -5,23 +5,25 @@
 struct PointLight
 {
     glm::vec3 position;
-    alignas(16) glm::vec3 color;
-    alignas(16) float intensity;
+    float intensity;
+    glm::vec3 color;
+    float _padding;
 };
 
 struct DirectionalLight
 {
     glm::vec3 direction;
-    alignas(16) glm::vec3 color;
-    alignas(16)float intensity;
+    float intensity;
+    glm::vec3 color;
+    float _padding;
 };
 
 struct SpotLight
 {
     glm::vec3 position;
-    alignas(16) glm::vec3 direction;
-    alignas(16) glm::vec3 color;
-    alignas(16) float intensity;
+    float intensity;
+    glm::vec3 direction;
     float innerConeAngle;
+    glm::vec3 color;
     float outerConeAngle;
 };

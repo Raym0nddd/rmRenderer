@@ -32,10 +32,12 @@ namespace rmRenderer
 
     struct Image
     {
+        std::string name;
         size_t width;
         size_t height;
         size_t componentCount;
         size_t bitsPerComponent;
+        bool isSRGB; // Whether the image is in sRGB color space
 
         std::vector<uint8_t> data;
     };
@@ -68,8 +70,7 @@ namespace rmRenderer
         glm::vec3 normal;
         glm::vec2 texCoord;
 
-        glm::vec3 tangent;   // Optional, can be calculated if not provided
-        glm::vec3 bitangent; // Optional, can be calculated if not provided
+        glm::vec4 tangent;   // Optional, can be calculated if not provided
     };
 
     struct MeshPrimitive

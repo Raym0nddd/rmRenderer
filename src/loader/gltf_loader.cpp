@@ -93,17 +93,11 @@ namespace GLTFLoader
 
             if (tangentData)
             {
-                vertex.tangent = glm::vec3(tangentData[i * 4 + 0], tangentData[i * 4 + 1], tangentData[i * 4 + 2]);
-            }
-
-            if (bitangentData)
-            {
-                vertex.bitangent = glm::vec3(bitangentData[i * 3 + 0], bitangentData[i * 3 + 1], bitangentData[i * 3 + 2]);
+                vertex.tangent = glm::vec4(tangentData[i * 4 + 0], tangentData[i * 4 + 1], tangentData[i * 4 + 2], tangentData[i * 4 + 3]);
             }
             else
             {
-                // calculate bitangent from normal and tangent if bitangent is missing
-                vertex.bitangent = glm::cross(vertex.normal, vertex.tangent);
+                vertex.tangent = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); // Default tangent with w=1 for right-handedness
             }
 
             outVertices.push_back(vertex);
@@ -201,10 +195,12 @@ namespace GLTFLoader
                       image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
 
             rmRenderer::Image img;
+            img.name = image.name == "" ? image.uri : image.name; // Use name if available, otherwise use URI
             img.width = image.width;
             img.height = image.height;
             img.componentCount = image.component;
             img.bitsPerComponent = image.bits;
+            img.isSRGB = (image.name.find("baseColor") != std::string::npos) || (image.uri.find("baseColor") != std::string::npos);
             img.data = image.image; // Assuming the image data is already in RGBA8 format
             outImages.push_back(std::move(img));
         }

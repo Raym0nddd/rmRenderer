@@ -20,9 +20,8 @@ const float PI = 3.14159265359; // maybe put this in a shared header?
 // };
 struct PointLight
 {
-    vec3 position;
-    vec3 color;
-    float intensity;
+    vec4 positionIntensity; // w component is intensity
+    vec4 color;
 };
 
 // struct GlobalMaterialTableItem(cpp defined)
@@ -68,17 +67,18 @@ layout(location = 0) out vec4 outColor;
 // Push Constants
 layout(push_constant) uniform PushConstants
 {
+    mat4 model;
     int matIndex;
 };
 
 // Camera & Light
-layout(set = 0, binding = 0) uniform UniformBufferObject 
+layout(std140, set = 0, binding = 0) uniform UniformBufferObject 
 {
     vec3 cameraPos;
     mat4 view;
     mat4 proj;
-    PointLight lights[MAX_LIGHTS];
     uint numLights;
+    PointLight lights[MAX_LIGHTS];
     // TODO: need more light types
 };
 
@@ -146,11 +146,13 @@ void main()
 
     vec4 albedo = texture(sampler2D(Textures[albedoTextureIndex], Samplers[albedoSamplerIndex]), inUV) * material.baseColorFactor;
     vec4 metallicRoughness = texture(sampler2D(Textures[metallicRoughnessTextureIndex], Samplers[metallicRoughnessSamplerIndex]), inUV);
-    float metallic = metallicRoughness.r * material.metallicFactor;
+    float ao = metallicRoughness.r;
     float roughness = max(metallicRoughness.g * material.roughnessFactor, 0.04);
+    float metallic = metallicRoughness.b * material.metallicFactor;
 
     // maybe AO and Alpha Cutoff here?
 
+    // vec3 N = inNormal;
     vec3 N = GetNormalFromMap();
     vec3 V = normalize(cameraPos - inPos);
     vec3 ambient = vec3(0.3) * albedo.rgb;
@@ -162,21 +164,25 @@ void main()
     // calculate reflectance at normal incidence; if diaelectric (like plastic) use F0 of 0.04, if metal use albedo color
     vec3 F0 = mix(vec3(0.04), albedo.rgb, metallic);
 
+    // // DEBUG COLOR
+    // outColor = N == vec3(0.0) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(N * 0.5 + 0.5, 1.0);
+    // return;
+
     // Direct lighting
     vec3 Lo = vec3(0.0);
     for (uint i = 0; i < numLights; ++i)
     {
         PointLight light = lights[i];
 
-        vec3 L = light.position - inPos;
+        vec3 L = light.positionIntensity.xyz - inPos;
         float distance = length(L);
         L = normalize(L);
 
         vec3 H = normalize(V + L);
 
         // simple attenuation (inverse square law)
-        float attenuation = light.intensity / (distance * distance);
-        vec3 radiance = light.color * attenuation;
+        float attenuation = light.positionIntensity.w / (distance * distance);
+        vec3 radiance = light.color.rgb * attenuation;
 
         // Cook-Torrance BRDF
         float NdotL = max(dot(N, L), 0.0);
@@ -202,7 +208,7 @@ void main()
         }
     }
 
-    vec3 color = ambient + Lo + emissive;
+    vec3 color = ambient * ao + Lo + emissive;
 
     // HDR tonemapping (ACES Filmic)
     // TODO: maybe move this to a post-process shader?
