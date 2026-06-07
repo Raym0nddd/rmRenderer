@@ -8,6 +8,7 @@ add_requires("imgui")
 add_requires("imguizmo")
 add_requires("spdlog")
 add_requires("stb")
+add_requires("tinyexr")
 
 -- model loader
 add_requires("tinyobjloader")
@@ -30,7 +31,8 @@ target("rmRenderer")
         "tinyobjloader", 
         "tinygltf",
         "spdlog",
-        "stb"
+        "stb",
+        "tinyexr"
     ) 
     
     -- add_deps("rm_thirdparty")

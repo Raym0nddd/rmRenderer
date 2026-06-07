@@ -1,0 +1,64 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "../common/math.glsl"
+#include "../common/pbr.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform PushConstantsBRDFLUT
+{
+    uint width;         // cosine of the angle between the normal and the view direction
+    uint height;        // roughness
+    uint sampleCount;
+};
+
+layout(set = 0, binding = 0, rg16f) writeonly uniform image2D brdfLUT;
+
+
+vec2 brdf(float NoV, float roughness)
+{
+    vec3 V = vec3(sqrt(1.0 - NoV * NoV), 0.0, NoV);
+    vec3 N = vec3(0.0, 0.0, 1.0);   // normal is fixed in this case
+    float A = 0.0;
+    float B = 0.0;
+
+    for (uint i = 0u; i < sampleCount; ++i)
+    {
+        vec2 Xi = Hammersley(i, sampleCount);
+        vec3 H = ImportanceSampleGGX(Xi, N, roughness);
+        vec3 L = normalize(2.0 * dot(V, H) * H - V);
+
+        float NoL = max(dot(N, L), 0.0);
+        float NoH = max(dot(N, H), 0.0);
+        float VoH = max(dot(V, H), 0.0);
+
+        if (NoL > 0.0)
+        {
+            float G = GeometrySmith(N, V, L, roughness);
+            float G_Vis = (G * VoH) / (NoH * NoV);
+            float Fc = pow(1.0 - VoH, 5.0);
+
+            A += (1.0 - Fc) * G_Vis;
+            B += Fc * G_Vis;
+        }
+    }
+
+    A /= float(sampleCount);
+    B /= float(sampleCount);
+    return vec2(A, B);
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x >= width || gl_GlobalInvocationID.y >= height)
+        return;
+
+    vec2 uv;
+    uv.x = (gl_GlobalInvocationID.x + 0.5) / float(width);
+    uv.y = (gl_GlobalInvocationID.y + 0.5) / float(height);
+
+    vec2 integratedBRDF = brdf(uv.x, uv.y);
+    imageStore(brdfLUT, ivec2(gl_GlobalInvocationID.xy), vec4(integratedBRDF, 0.0, 1.0));
+}

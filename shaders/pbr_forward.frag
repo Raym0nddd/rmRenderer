@@ -1,5 +1,11 @@
 #version 460
 #pragma shader_stage(fragment)
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/math.glsl"
+#include "common/material.glsl"
+#include "common/light.glsl"
+#include "common/pbr.glsl"
 
 // PBR forward rendering fragment shader (using bindless textures)
 #extension GL_EXT_nonuniform_qualifier : require
@@ -8,51 +14,6 @@ layout(constant_id = 0) const uint MAX_LIGHTS = 16;
 layout(constant_id = 1) const uint MAX_MATERIALS = 32;
 layout(constant_id = 2) const uint MAX_TEXTURES = 32;
 layout(constant_id = 3) const uint MAX_SAMPLERS = 32;
-
-const float PI = 3.14159265359; // maybe put this in a shared header?
-
-// some struct definitions
-// struct PointLight(cpp defined)
-// {
-//     alignas(16) glm::vec3 position;
-//     alignas(16) glm::vec3 color;
-//     float intensity;
-// };
-struct PointLight
-{
-    vec4 positionIntensity; // w component is intensity
-    vec4 color;
-};
-
-// struct GlobalMaterialTableItem(cpp defined)
-// {
-//     glm::vec4 baseColorFactor; // RGBA
-//     float metallicFactor;
-//     float roughnessFactor;
-//     uint32_t baseColorTextureIndex; // index into the global texture table, -1 if not used
-//     uint32_t baseColorTextureSamplerIndex;
-//     uint32_t metallicRoughnessTextureIndex;
-//     uint32_t metallicRoughnessTextureSamplerIndex; 
-//     uint32_t normalTextureIndex; 
-//     uint32_t normalTextureSamplerIndex;
-//     uint32_t emissiveTextureIndex;
-//     uint32_t emissiveTextureSamplerIndex;
-// };
-struct globalMaterialTableEntry
-{
-    vec4 baseColorFactor; // RGBA
-    float metallicFactor;
-    float roughnessFactor;
-
-    int baseColorTextureIndex;
-    int baseColorTextureSamplerIndex;
-    int metallicRoughnessTextureIndex;
-    int metallicRoughnessTextureSamplerIndex;
-    int normalTextureIndex;
-    int normalTextureSamplerIndex;
-    int emissiveTextureIndex;
-    int emissiveTextureSamplerIndex;
-};
 
 // Vert Input
 layout(location = 0) in vec3 inPos;
@@ -79,7 +40,7 @@ layout(std140, set = 0, binding = 0) uniform UniformBufferObject
     mat4 proj;
     uint numLights;
     PointLight lights[MAX_LIGHTS];
-    // TODO: need more light types
+    uint iblPrefilterMipLevels;
 };
 
 
@@ -91,8 +52,11 @@ layout(set = 1, binding = 0) readonly buffer GlobalMaterialTable
 layout(set = 1, binding = 1) uniform texture2D Textures[MAX_TEXTURES];
 layout(set = 1, binding = 2) uniform sampler Samplers[MAX_SAMPLERS];
 
+// IBL
+layout(set = 2, binding = 0) uniform samplerCube irradianceMap;
+layout(set = 2, binding = 1) uniform samplerCube prefilterMap;
+layout(set = 2, binding = 2) uniform sampler2D BRDFLUT;
 
-// PBR Helper functions
 vec3 GetNormalFromMap()
 {
     int normalMap = nonuniformEXT(materials[matIndex].normalTextureIndex);
@@ -105,35 +69,6 @@ vec3 GetNormalFromMap()
     vec3 B = normalize(inBitangent);
     mat3 TBN = mat3(T, B, N);
     return normalize(TBN * tangentNormal);
-}
-float DistributionGGX(vec3 N, vec3 H, float roughness)
-{
-    float a = roughness * roughness;
-    float a2 = a * a;
-    float NdotH = max(dot(N, H), 0.0);
-    float NdotH2 = NdotH * NdotH;
-    float denominator = NdotH2 * (a2 - 1.0) + 1.0;
-    denominator = max(denominator, 0.001);
-    return a2 / (PI * denominator * denominator);
-}
-float GeometrySchlickGGX(float NdotV, float roughness)
-{
-    float r = roughness + 1.0;
-    float k = (r * r) / 8.0;
-    float denominator = NdotV * (1.0 - k) + k;
-    return NdotV / max(denominator, 0.001); // avoid division by zero
-}
-float GeometrySmith(vec3 N, vec3 V, vec3 L, float roughness)
-{
-    float NdotV = max(dot(N, V), 0.0);
-    float NdotL = max(dot(N, L), 0.0);
-    float ggxV = GeometrySchlickGGX(NdotV, roughness);
-    float ggxL = GeometrySchlickGGX(NdotL, roughness);
-    return ggxV * ggxL;
-}
-vec3 FresnelSchlick(float cosTheta, vec3 F0)
-{
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
 void main()
@@ -155,7 +90,6 @@ void main()
     // vec3 N = inNormal;
     vec3 N = GetNormalFromMap();
     vec3 V = normalize(cameraPos - inPos);
-    vec3 ambient = vec3(0.3) * albedo.rgb;
     
     int emissiveTextureIndex = nonuniformEXT(material.emissiveTextureIndex);
     int emissiveSamplerIndex = nonuniformEXT(material.emissiveTextureSamplerIndex);
@@ -163,6 +97,25 @@ void main()
     
     // calculate reflectance at normal incidence; if diaelectric (like plastic) use F0 of 0.04, if metal use albedo color
     vec3 F0 = mix(vec3(0.04), albedo.rgb, metallic);
+
+    // IBL Ambient lighting
+    vec3 R = reflect(-V, N);
+    float NdotV = max(dot(N, V), 0.0);
+    vec3 F_IBL = FresnelSchlickRoughness(NdotV, F0, roughness);
+
+    vec3 kS = F_IBL;
+    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+
+    vec3 irradiance = texture(irradianceMap, N).rgb;
+    vec3 diffuseIBL = irradiance * albedo.rgb;
+
+    float maxPrefilterMip = float(max(iblPrefilterMipLevels, 1u) - 1u);
+    vec3 prefilteredColor = textureLod(prefilterMap, R, roughness * maxPrefilterMip).rgb;
+    vec2 brdfLUTValue = texture(BRDFLUT, vec2(NdotV, roughness)).rg;
+    vec3 specularIBL = prefilteredColor * (F_IBL * brdfLUTValue.x + brdfLUTValue.y);
+
+    vec3 ambient = kD * diffuseIBL + specularIBL;
+    
 
     // // DEBUG COLOR
     // outColor = N == vec3(0.0) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(N * 0.5 + 0.5, 1.0);
@@ -186,16 +139,16 @@ void main()
 
         // Cook-Torrance BRDF
         float NdotL = max(dot(N, L), 0.0);
-        float NdotV = max(dot(N, V), 0.0);
+        float directNdotV = max(dot(N, V), 0.0);
 
-        if (NdotL > 0.0 && NdotV > 0.0)
+        if (NdotL > 0.0 && directNdotV > 0.0)
         {
             float D = DistributionGGX(N, H, roughness);
             float G = GeometrySmith(N, V, L, roughness);
             vec3 F = FresnelSchlick(max(dot(H, V), 0.0), F0);
 
             vec3 numerator = D * G * F;
-            float denominator = 4.0 * NdotV * NdotL + 0.001; // avoid division by zero
+            float denominator = 4.0 * directNdotV * NdotL + 0.001; // avoid division by zero
             vec3 specular = numerator / denominator;
 
             // kS is the specular reflection component, kD is the diffuse component (energy conservation)

@@ -156,20 +156,35 @@ namespace GLTFLoader
             switch (filter)
             {
             case TINYGLTF_TEXTURE_FILTER_NEAREST:
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST:
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR:
                 return rmRenderer::Sampler::Filter::Nearest;
             case TINYGLTF_TEXTURE_FILTER_LINEAR:
-                return rmRenderer::Sampler::Filter::Linear;
-            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST:
-                return rmRenderer::Sampler::Filter::NearestMipmapNearest;
             case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST:
-                return rmRenderer::Sampler::Filter::LinearMipmapNearest;
-            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR:
-                return rmRenderer::Sampler::Filter::NearestMipmapLinear;
             case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR:
-                return rmRenderer::Sampler::Filter::LinearMipmapLinear;
+                return rmRenderer::Sampler::Filter::Linear;
             default:
-                LOG_ERROR("Unsupported texture filter: {}", filter);
-                return rmRenderer::Sampler::Filter::Linear; // Default to linear
+                LOG_WARN("Unsupported texture filter: {}, defaulting to Linear", filter);
+                return rmRenderer::Sampler::Filter::Linear; // Mipmap filters will be handled separately
+            }
+        };
+
+        auto switchMipmapModeEnum = [](int filter) -> rmRenderer::Sampler::MipmapMode
+        {
+            switch (filter)
+            {
+            case TINYGLTF_TEXTURE_FILTER_NEAREST:
+            case TINYGLTF_TEXTURE_FILTER_LINEAR:
+                return rmRenderer::Sampler::MipmapMode::None;
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST:
+            case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_NEAREST:
+                return rmRenderer::Sampler::MipmapMode::Nearest;
+            case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR:
+            case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR:
+                return rmRenderer::Sampler::MipmapMode::Linear;
+            default:
+                LOG_ERROR("Unsupported texture filter for mipmap mode: {}", filter);
+                return rmRenderer::Sampler::MipmapMode::None; // Default to no mipmaps
             }
         };
 
@@ -191,8 +206,8 @@ namespace GLTFLoader
 
         for (const auto &image : model.images)
         {
-            LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}, channels {}, bits per channel {}",
-                      image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
+            // LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}, channels {}, bits per channel {}",
+                    //   image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
 
             rmRenderer::Image img;
             img.name = image.name == "" ? image.uri : image.name; // Use name if available, otherwise use URI
@@ -210,6 +225,7 @@ namespace GLTFLoader
             LOG_TRACE("Caching GLTF Sampler {}", sampler.name.c_str());
 
             rmRenderer::Sampler s;
+            s.mipmapMode = switchMipmapModeEnum(sampler.minFilter);
             s.minFilter = switchFilterEnum(sampler.minFilter);
             s.magFilter = switchFilterEnum(sampler.magFilter);
             s.wrapS = switchWrapEnum(sampler.wrapS);

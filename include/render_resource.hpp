@@ -32,12 +32,23 @@ namespace rmRenderer
 
     struct Image
     {
+        enum class Format
+        {
+            RGBA8,
+            RGBA16F,
+            RGBA32F
+        } format;
+
         std::string name;
+        std::string uri; // used for debugging, not used for loading
+
         size_t width;
         size_t height;
         size_t componentCount;
         size_t bitsPerComponent;
+
         bool isSRGB; // Whether the image is in sRGB color space
+        bool isHDR;  // Whether the image is in HDR format
 
         std::vector<uint8_t> data;
     };
@@ -47,21 +58,24 @@ namespace rmRenderer
         enum class Filter
         {
             Nearest,
-            Linear,
-            NearestMipmapNearest,
-            LinearMipmapNearest,
-            NearestMipmapLinear,
-            LinearMipmapLinear
-        } minFilter,
-            magFilter;
+            Linear
+        } minFilter, magFilter;
 
         enum class WrapMode
         {
             Repeat,
             MirroredRepeat,
             ClampToEdge
-        } wrapS,
-            wrapT;
+        } wrapS, wrapT, wrapR;
+
+        enum class MipmapMode
+        {
+            None,
+            Nearest,
+            Linear
+        } mipmapMode;
+
+        float minLod, maxLod;
     };
 
     struct Vertex
@@ -95,11 +109,30 @@ namespace rmRenderer
     #pragma endregion
 
     #pragma region GPU Resources Abstraction
+    struct GPUImageDesc
+    {
+        uint32_t width;
+        uint32_t height;
+        uint32_t depth;
+
+        uint32_t mipLevels;
+        uint32_t arrayLayers;
+        
+        vk::Format format;
+        vk::ImageType imageType;
+        vk::ImageViewType viewType;
+        vk::ImageUsageFlags usage;
+        vk::ImageCreateFlags flags;
+    };
+
     struct GPUImage
     {
         vk::Image image;
         VmaAllocation allocation;
         vk::ImageView imageView;
+
+        // meta information for resource management
+        GPUImageDesc desc;
     };
 
     struct GPUSampler

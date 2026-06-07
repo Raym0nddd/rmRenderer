@@ -2,6 +2,7 @@
 
 #include "base_renderer.hpp"
 #include "camera.hpp"
+#include "IBL/ibl.hpp"
 
 namespace rmRenderer
 {
@@ -35,6 +36,7 @@ namespace rmRenderer
 
         void createDescriptorSetLayout();
         void createDescriptorSet();
+        bool createIBLDescriptorSet();
         void createGraphicsPipeline();
 
         vk::ShaderModule forward_vert;
@@ -50,11 +52,17 @@ namespace rmRenderer
         UBOHandle uboHandles[MaxFramesInFlight];
 
         vk::DescriptorSet globalDescriptorSet;
+        vk::DescriptorSet iblDescriptorSet;
 
         vk::DescriptorSetLayout globalDescriptorSetLayout;
         vk::DescriptorPool globalDescriptorPool;
         vk::DescriptorSetLayout uboDescriptorSetLayout;
         vk::DescriptorPool uboDescriptorPool;
+        vk::DescriptorSetLayout iblDescriptorSetLayout;
+        vk::DescriptorPool iblDescriptorPool;
+
+        IBL ibl;
+        IBLResource iblResource;
 
         vk::Pipeline pipeline_rect;
         vk::PipelineLayout pipelineLayout_rect;

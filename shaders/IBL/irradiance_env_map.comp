@@ -1,0 +1,73 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "./ibl_header.glsl"
+#include "../common/math.glsl"
+#include "../common/pbr.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform PushConstantsPrefilterEnvMap
+{
+    uint size;          // size of the environment map in one face (width and height, since it's square)
+    float roughness;
+    uint sampleCount;   // if > 0, using cosine-weighted hemisphere sampling; otherwise, using simple discrete integration
+};
+
+layout(set = 0, binding = 0) uniform samplerCube environmentMap;
+layout(set = 0, binding = 1) uniform writeonly imageCube irradianceEnvMap;
+
+vec3 diffuse(vec3 dir)
+{
+    // tangent space transform
+    vec3 up = abs(dir.y) < 0.999 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 right = normalize(cross(up, dir));
+    up = normalize(cross(dir, right));
+
+    vec3 irradiance = vec3(0.0);
+    if (sampleCount > 0)
+    {
+        // Cosine-weighted hemisphere sampling
+        for (uint i = 0u; i < sampleCount; ++i)
+        {
+            vec2 xi = Hammersley(i, sampleCount);
+            vec3 sampleDir = cosineSampleHemisphere(xi);
+            vec3 worldSampleDir = sampleDir.x * right + sampleDir.y * up + sampleDir.z * dir;
+            irradiance += texture(environmentMap, worldSampleDir).rgb * dot(worldSampleDir, dir);
+        }
+        irradiance *= 1 / float(sampleCount);
+    }
+    else
+    {
+        // Simple discrete integration
+        const uint SAMPLE_DELTA = 16u; // adjust this value to balance quality and performance
+        uint sampleCount = 0;
+        for (uint phi = 0u; phi < 360u; phi += SAMPLE_DELTA)
+        {
+            for (uint theta = 0u; theta < 180u; theta += SAMPLE_DELTA)
+            {
+                vec3 sampleDir = vec3(
+                    sin(radians(theta)) * cos(radians(phi)),
+                    cos(radians(theta)),
+                    sin(radians(theta)) * sin(radians(phi))
+                );
+                vec3 worldSampleDir = sampleDir.x * right + sampleDir.y * up + sampleDir.z * dir;
+                irradiance += texture(environmentMap, worldSampleDir).rgb * dot(worldSampleDir, dir) * sin(radians(theta));
+                sampleCount++;
+            }
+        }
+        irradiance *= PI / float(sampleCount);
+    }
+    return irradiance;
+}
+
+void main()
+{
+    vec2 uv = (gl_GlobalInvocationID.xy + 0.5) / float(size);
+    uint face = gl_GlobalInvocationID.z;
+
+    vec3 dir = uvToDir(face, uv);
+    vec3 irradiance = diffuse(dir);
+    imageStore(irradianceEnvMap, ivec3(gl_GlobalInvocationID.xy, face), vec4(irradiance, 1.0));
+}

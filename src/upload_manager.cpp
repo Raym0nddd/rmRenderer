@@ -1,6 +1,7 @@
 #include "vulkan_manager.hpp"
 #include "upload_manager.hpp"
 #include "macro.hpp"
+#include "util/image_util.hpp"
 
 #include <tuple>
 
@@ -60,11 +61,12 @@ namespace rmRenderer
         }
     }
 
+    // TODO: may split to image_util.cpp
     bool UploadManager::uploadAllImagesToGPU(
-        const std::vector<Image> &images, 
+        const std::vector<Image> &images,
         std::vector<GPUImage> &gpuImages)
     {
-        for (const auto& image : images)
+        for (const auto &image : images)
         {
             GPUImage gpuImage{};
             vk::ImageCreateInfo imageInfo{};
@@ -78,13 +80,13 @@ namespace rmRenderer
                 .setUsage(vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst)
                 .setSharingMode(vk::SharingMode::eExclusive)
                 .setInitialLayout(vk::ImageLayout::eUndefined);
-            
-            createImage(
-                allocator, 
-                image, 
-                vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst, 
+
+            ImageUtil::createImage(
+                allocator,
+                image,
+                vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
                 gpuImage.image,
-                imageInfo, 
+                imageInfo,
                 gpuImage.allocation);
 
             // transfer image data to GPU using staging buffer
@@ -107,17 +109,18 @@ namespace rmRenderer
 
             gpuImages.push_back(gpuImage);
 
-            LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
-                      image.name, image.width, image.height, vk::to_string(imageInfo.format).c_str(), imageDataSize);
+            // LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
+                    //   image.name, image.width, image.height, vk::to_string(imageInfo.format).c_str(), imageDataSize);
         }
         return true;
     }
 
+    // TODO: maybe split to sampler_util.cpp
     bool UploadManager::uploadAllSamplersToGPU(
-        const std::vector<Sampler> &samplers, 
+        const std::vector<Sampler> &samplers,
         std::vector<GPUSampler> &gpuSamplers)
     {
-        for (const auto& sampler : samplers)
+        for (const auto &sampler : samplers)
         {
             GPUSampler gpuSampler{};
             createSampler(sampler, gpuSampler);
@@ -127,8 +130,8 @@ namespace rmRenderer
     }
 
     void UploadManager::transferImageData(
-        const Image& image, 
-        const GPUImage& gpuImage,
+        const Image &image,
+        const GPUImage &gpuImage,
         vk::ImageLayout currentLayout,
         vk::ImageLayout targetLayout)
     {
@@ -136,6 +139,20 @@ namespace rmRenderer
         {
             LOG_ERROR("Invalid image data or GPU image resource!");
             return;
+        }
+
+        const size_t expectedImageDataSize =
+            image.width * image.height * image.componentCount * (image.bitsPerComponent / 8);
+        RM_ASSERT(
+            expectedImageDataSize == image.data.size(),
+            "Image data size mismatch: expected {} bytes, got {} bytes",
+            expectedImageDataSize,
+            image.data.size());
+
+        if (image.data.size() > stagingBufferSize)
+        {
+            resizeStagingBuffer(image.data.size());
+            LOG_TRACE("Resized staging buffer to {} bytes to accommodate image data", stagingBufferSize);
         }
 
         // copy image data using staging buffer
@@ -162,9 +179,9 @@ namespace rmRenderer
             .setImageSubresource({vk::ImageAspectFlagBits::eColor, 0, 0, 1})
             .setImageExtent({static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), 1});
         transferCommandBuffer.copyBufferToImage(
-            stagingBuffer.buffer, 
-            gpuImage.image, 
-            vk::ImageLayout::eTransferDstOptimal, 
+            stagingBuffer.buffer,
+            gpuImage.image,
+            vk::ImageLayout::eTransferDstOptimal,
             copyRegion);
 
         // turn layout into shader read only optimal for shader access
@@ -210,108 +227,53 @@ namespace rmRenderer
         VK_CHECK(res);
     }
 
-    void UploadManager::createImage(
-        VmaAllocator allocator,
-        const Image& image,
-        vk::ImageUsageFlags usage,
-        vk::Image &vkImage,
-        vk::ImageCreateInfo &imageInfo,
-        VmaAllocation &allocation)
-    {
-        auto selectImageFormat = [](const Image& image) -> vk::Format
-        {
-            if (image.bitsPerComponent != 8)
-            {
-                // FIXME: only support 8 bits per component for now, other formats can be added later
-                LOG_ERROR("Unsupported image format with bits per component: " + std::to_string(image.bitsPerComponent));
-                return vk::Format::eUndefined;
-            }
-
-            switch (image.componentCount)
-            {
-                case 1: return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-                case 3: return image.isSRGB ? vk::Format::eR8G8B8Srgb : vk::Format::eR8G8B8Unorm;
-                case 4: return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-                default:
-                    LOG_ERROR("Unsupported image format with component count: " + std::to_string(image.componentCount));
-                    return vk::Format::eUndefined;
-            }
-        };
-
-        imageInfo.setImageType(vk::ImageType::e2D)
-            .setExtent(vk::Extent3D{static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), 1})
-            .setMipLevels(1)
-            .setArrayLayers(1)
-            .setFormat(selectImageFormat(image))
-            .setTiling(vk::ImageTiling::eOptimal)
-            .setUsage(usage)
-            .setSharingMode(vk::SharingMode::eExclusive)
-            .setInitialLayout(vk::ImageLayout::eUndefined);
-        VmaAllocationCreateInfo allocInfo{};
-        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-
-        auto res = vmaCreateImage(
-            allocator,
-            reinterpret_cast<const VkImageCreateInfo *>(&imageInfo),
-            &allocInfo,
-            reinterpret_cast<VkImage *>(&vkImage),
-            &allocation,
-            nullptr);
-        VK_CHECK(res);        
-    }
-
     void UploadManager::createSampler(
-        const Sampler& sampler,
+        const Sampler &sampler,
         GPUSampler &gpuSampler)
     {
         auto convertFilter = [](Sampler::Filter filter) -> vk::Filter
         {
             switch (filter)
             {
-                case Sampler::Filter::Nearest: 
-                case Sampler::Filter::NearestMipmapNearest:
-                case Sampler::Filter::NearestMipmapLinear:
-                    return vk::Filter::eNearest;
-                case Sampler::Filter::Linear: 
-                case Sampler::Filter::LinearMipmapNearest:
-                case Sampler::Filter::LinearMipmapLinear:
-                    return vk::Filter::eLinear;
-                default:
-                    LOG_ERROR("Unsupported sampler filter!");
-                    return vk::Filter::eNearest;
+            case Sampler::Filter::Nearest:
+                return vk::Filter::eNearest;
+            case Sampler::Filter::Linear:
+                return vk::Filter::eLinear;
+            default:
+                LOG_ERROR("Unsupported sampler filter!");
+                return vk::Filter::eNearest;
             }
         };
-        auto convertMipmapMode = [](Sampler::Filter filter) -> vk::SamplerMipmapMode
+        auto convertMipmapMode = [](Sampler::MipmapMode mipmapMode) -> vk::SamplerMipmapMode
         {
-            switch (filter)
+            switch (mipmapMode)
             {
-                case Sampler::Filter::NearestMipmapNearest:
-                case Sampler::Filter::LinearMipmapNearest:
-                    return vk::SamplerMipmapMode::eNearest;
-                case Sampler::Filter::NearestMipmapLinear:
-                case Sampler::Filter::LinearMipmapLinear:
-                    return vk::SamplerMipmapMode::eLinear;
-                default:
-                    return vk::SamplerMipmapMode::eNearest; // default to nearest if no mipmap filter specified
+            case Sampler::MipmapMode::None:
+            case Sampler::MipmapMode::Nearest:
+                return vk::SamplerMipmapMode::eNearest;
+            case Sampler::MipmapMode::Linear:
+                return vk::SamplerMipmapMode::eLinear;
+            default:
+                LOG_ERROR("Unsupported sampler mipmap mode!");
+                return vk::SamplerMipmapMode::eNearest;
             }
         };
         auto convertWrapMode = [](Sampler::WrapMode wrapMode) -> vk::SamplerAddressMode
         {
             switch (wrapMode)
             {
-                case Sampler::WrapMode::Repeat:
-                    return vk::SamplerAddressMode::eRepeat;
-                case Sampler::WrapMode::MirroredRepeat:
-                    return vk::SamplerAddressMode::eMirroredRepeat;
-                case Sampler::WrapMode::ClampToEdge:
-                    return vk::SamplerAddressMode::eClampToEdge;
-                default:
-                    LOG_ERROR("Unsupported sampler wrap mode!");
-                    return vk::SamplerAddressMode::eRepeat;
+            case Sampler::WrapMode::Repeat:
+                return vk::SamplerAddressMode::eRepeat;
+            case Sampler::WrapMode::MirroredRepeat:
+                return vk::SamplerAddressMode::eMirroredRepeat;
+            case Sampler::WrapMode::ClampToEdge:
+                return vk::SamplerAddressMode::eClampToEdge;
+            default:
+                LOG_ERROR("Unsupported sampler wrap mode!");
+                return vk::SamplerAddressMode::eRepeat;
             }
         };
 
-        
         gpuSampler.samplerInfo.setMagFilter(convertFilter(sampler.magFilter))
             .setMinFilter(convertFilter(sampler.minFilter))
             .setAddressModeU(convertWrapMode(sampler.wrapS))
@@ -323,7 +285,7 @@ namespace rmRenderer
             .setUnnormalizedCoordinates(false)
             .setCompareEnable(false)
             .setCompareOp(vk::CompareOp::eAlways)
-            .setMipmapMode(convertMipmapMode(sampler.magFilter))
+            .setMipmapMode(convertMipmapMode(sampler.mipmapMode))
             .setMipLodBias(0.0f)
             .setMinLod(0.0f)
             .setMaxLod(0.0f);
@@ -356,7 +318,7 @@ namespace rmRenderer
         {
             vmaDestroyBuffer(allocator, stagingBuffer.buffer, stagingBuffer.allocation);
         }
-        
+
         createBuffer(
             allocator,
             newSize,
@@ -372,7 +334,7 @@ namespace rmRenderer
     {
         vk::CommandBufferBeginInfo beginInfo{};
         beginInfo.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
-        auto res = commandBuffer.begin(beginInfo);  // will automately reset
+        auto res = commandBuffer.begin(beginInfo); // will automately reset
         VK_CHECK(res);
     }
 

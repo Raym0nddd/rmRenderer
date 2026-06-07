@@ -41,14 +41,6 @@ namespace rmRenderer
             vk::Buffer &buffer,
             VmaAllocation &allocation);
 
-        static void createImage(
-            VmaAllocator allocator,
-            const Image& image,
-            vk::ImageUsageFlags usage,
-            vk::Image &vkImage,
-            vk::ImageCreateInfo &imageInfo,
-            VmaAllocation &allocation);
-        
         void createSampler(
             const Sampler& sampler,
             GPUSampler &gpuSampler);

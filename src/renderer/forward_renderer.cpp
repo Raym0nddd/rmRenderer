@@ -25,6 +25,7 @@ struct UBOData // std140 compliant
     alignas(16) glm::mat4 proj;
     alignas(16) uint32_t numLights;
     alignas(16) PointLight lights[MAX_LIGHTS];
+    alignas(16) uint32_t iblPrefilterMipLevels;
 };
 
 struct GlobalMaterialTableItem // std430 compliant
@@ -153,6 +154,10 @@ namespace rmRenderer
         // Uniform Buffer - global material table
         createGlobalMaterialTableBuffer();
 
+        // IBL resources
+        ibl.init("assets/studio_small_09_4k.exr");
+        RM_ASSERT(ibl.getIBLResource(iblResource), "Failed to get processed IBL resources!");
+
         // Uniform Buffer - frames in flight
         vk::DeviceSize ubSize = sizeof(UBOData);
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
@@ -234,6 +239,7 @@ namespace rmRenderer
 
         // descriptor set
         createDescriptorSet();
+        RM_ASSERT(createIBLDescriptorSet(), "Failed to create IBL descriptor set!");
 
         // Pipeline
         createGraphicsPipeline();
@@ -271,6 +277,7 @@ namespace rmRenderer
         uboData.cameraPos = camera.getPosition();
         uboData.view = camera.getViewMatrix();
         uboData.proj = camera.getProjectionMatrix();
+        uboData.iblPrefilterMipLevels = iblResource.prefilteredMapMipLevels;
         memcpy(uboHandles[currentFrame].mappedPtr, &uboData, sizeof(UBOData));
         swapchainExtent = VulkanManager::getInstance().getSwapchainExtent();
         // vmaFlushAllocation(allocator, uboHandles[currentFrame].ubAlloc, 0, sizeof(UBO));
@@ -350,6 +357,7 @@ namespace rmRenderer
 
         // 4. bind global tables descriptor set
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 1, globalDescriptorSet, {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 2, iblDescriptorSet, {});
 
         // 5. draw every renderable
         for (const Renderable &renderable : sceneRenderables)
@@ -442,6 +450,9 @@ namespace rmRenderer
         device.destroyDescriptorSetLayout(uboDescriptorSetLayout);
         device.destroyDescriptorPool(globalDescriptorPool);
         device.destroyDescriptorSetLayout(globalDescriptorSetLayout);
+        device.destroyDescriptorPool(iblDescriptorPool);
+        device.destroyDescriptorSetLayout(iblDescriptorSetLayout);
+        ibl.cleanup();
 
         // all temp GPU resources for loaded images and samplers will be released in UploadManager cleanup
         for (const auto &gpuImage : gpuImages)
@@ -532,25 +543,25 @@ namespace rmRenderer
             materialTable[i].emissiveTextureIndex = mat.emissiveTexture.imageIndex;
             materialTable[i].emissiveTextureSamplerIndex = mat.emissiveTexture.samplerIndex;
 
-            LOG_TRACE(R"(Material {}: baseColorFactor=({}, {}, {}), metallicFactor={}, roughnessFactor={}, 
-                baseColorTextureIndex={}, baseColorTextureSamplerIndex={}, 
-                metallicRoughnessTextureIndex={}, metallicRoughnessTextureSamplerIndex={}, 
-                normalTextureIndex={}, normalTextureSamplerIndex={}, 
-                emissiveTextureIndex={}, emissiveTextureSamplerIndex={})",
-                      i,
-                      materialTable[i].baseColorFactor.x,
-                      materialTable[i].baseColorFactor.y,
-                      materialTable[i].baseColorFactor.z,
-                      materialTable[i].metallicFactor,
-                      materialTable[i].roughnessFactor,
-                      materialTable[i].baseColorTextureIndex,
-                      materialTable[i].baseColorTextureSamplerIndex,
-                      materialTable[i].metallicRoughnessTextureIndex,
-                      materialTable[i].metallicRoughnessTextureSamplerIndex,
-                      materialTable[i].normalTextureIndex,
-                      materialTable[i].normalTextureSamplerIndex,
-                      materialTable[i].emissiveTextureIndex,
-                      materialTable[i].emissiveTextureSamplerIndex);
+            // LOG_TRACE(R"(Material {}: baseColorFactor=({}, {}, {}), metallicFactor={}, roughnessFactor={}, 
+            //     baseColorTextureIndex={}, baseColorTextureSamplerIndex={}, 
+            //     metallicRoughnessTextureIndex={}, metallicRoughnessTextureSamplerIndex={}, 
+            //     normalTextureIndex={}, normalTextureSamplerIndex={}, 
+            //     emissiveTextureIndex={}, emissiveTextureSamplerIndex={})",
+            //           i,
+            //           materialTable[i].baseColorFactor.x,
+            //           materialTable[i].baseColorFactor.y,
+            //           materialTable[i].baseColorFactor.z,
+            //           materialTable[i].metallicFactor,
+            //           materialTable[i].roughnessFactor,
+            //           materialTable[i].baseColorTextureIndex,
+            //           materialTable[i].baseColorTextureSamplerIndex,
+            //           materialTable[i].metallicRoughnessTextureIndex,
+            //           materialTable[i].metallicRoughnessTextureSamplerIndex,
+            //           materialTable[i].normalTextureIndex,
+            //           materialTable[i].normalTextureSamplerIndex,
+            //           materialTable[i].emissiveTextureIndex,
+            //           materialTable[i].emissiveTextureSamplerIndex);
         }
 
         vmaFlushAllocation(allocator, globalMaterialTableAlloc, 0, bufferSize);
@@ -613,6 +624,37 @@ namespace rmRenderer
         auto [res2, uboDescriptorSetLayout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res2);
         this->uboDescriptorSetLayout = uboDescriptorSetLayout;
+
+        // 3. IBL descriptor set layout for forward shading
+        vk::DescriptorSetLayoutBinding irradianceMapBinding{};
+        irradianceMapBinding.setBinding(0)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        vk::DescriptorSetLayoutBinding prefilterMapBinding{};
+        prefilterMapBinding.setBinding(1)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        vk::DescriptorSetLayoutBinding brdfLUTBinding{};
+        brdfLUTBinding.setBinding(2)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        std::array<vk::DescriptorSetLayoutBinding, 3> iblBindings = {
+            irradianceMapBinding,
+            prefilterMapBinding,
+            brdfLUTBinding,
+        };
+        vk::DescriptorSetLayoutCreateInfo iblLayoutInfo{};
+        iblLayoutInfo.setBindings(iblBindings);
+
+        auto [res3, iblDescriptorSetLayout] = device.createDescriptorSetLayout(iblLayoutInfo);
+        VK_CHECK(res3);
+        this->iblDescriptorSetLayout = iblDescriptorSetLayout;
     }
 
     void ForwardRenderer::createDescriptorSet()
@@ -663,8 +705,7 @@ namespace rmRenderer
         {
             vk::DescriptorImageInfo imageInfo{};
             imageInfo.setImageView(gpuImages[i].imageView)
-                .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
-                .setSampler(gpuSamplers[i].sampler); // combined image sampler
+                .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
             vk::WriteDescriptorSet descriptorWrite{};
             descriptorWrite.setDstSet(this->globalDescriptorSet)
                 .setDstBinding(1) // binding 1 for global texture table
@@ -727,6 +768,63 @@ namespace rmRenderer
         }
     }
 
+    bool ForwardRenderer::createIBLDescriptorSet()
+    {
+        if (!iblResource.irradianceMap.imageView ||
+            !iblResource.prefilteredMap.imageView ||
+            !iblResource.brdfLUT.imageView ||
+            !iblResource.cubeSampler ||
+            !iblResource.brdfLUTSampler)
+        {
+            LOG_ERROR("Invalid IBL resources for forward renderer descriptor set!");
+            return false;
+        }
+
+        vk::DescriptorPoolSize poolSize{};
+        poolSize.setType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(3);
+
+        vk::DescriptorPoolCreateInfo poolInfo{};
+        poolInfo.setPoolSizes(poolSize)
+            .setMaxSets(1);
+
+        auto [poolRes, descriptorPool] = device.createDescriptorPool(poolInfo);
+        VK_CHECK(poolRes);
+        iblDescriptorPool = descriptorPool;
+
+        vk::DescriptorSetAllocateInfo allocInfo{};
+        allocInfo.setDescriptorPool(iblDescriptorPool)
+            .setSetLayouts(iblDescriptorSetLayout)
+            .setDescriptorSetCount(1);
+
+        auto [allocRes, descriptorSets] = device.allocateDescriptorSets(allocInfo);
+        VK_CHECK(allocRes);
+        iblDescriptorSet = descriptorSets[0];
+
+        std::array<vk::DescriptorImageInfo, 3> imageInfos{};
+        imageInfos[0].setSampler(iblResource.cubeSampler)
+            .setImageView(iblResource.irradianceMap.imageView)
+            .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
+        imageInfos[1].setSampler(iblResource.cubeSampler)
+            .setImageView(iblResource.prefilteredMap.imageView)
+            .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
+        imageInfos[2].setSampler(iblResource.brdfLUTSampler)
+            .setImageView(iblResource.brdfLUT.imageView)
+            .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
+
+        std::array<vk::WriteDescriptorSet, 3> descriptorWrites{};
+        for (uint32_t i = 0; i < descriptorWrites.size(); ++i)
+        {
+            descriptorWrites[i].setDstSet(iblDescriptorSet)
+                .setDstBinding(i)
+                .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+                .setImageInfo(imageInfos[i]);
+        }
+
+        device.updateDescriptorSets(descriptorWrites, {});
+        return true;
+    }
+
     void ForwardRenderer::createGraphicsPipeline()
     {
         // shader modules
@@ -735,12 +833,16 @@ namespace rmRenderer
 
         // pipeline layout
         vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
-        vk::DescriptorSetLayout setLayouts[] = {uboDescriptorSetLayout, globalDescriptorSetLayout};
+        vk::DescriptorSetLayout setLayouts[] = {
+            uboDescriptorSetLayout,
+            globalDescriptorSetLayout,
+            iblDescriptorSetLayout,
+        };
         vk::PushConstantRange renderablePushConstantRange{};
         renderablePushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment)
             .setOffset(0)
             .setSize(sizeof(RenderablePushConstants));
-        pipelineLayoutInfo.setSetLayoutCount(2)
+        pipelineLayoutInfo.setSetLayoutCount(3)
             .setSetLayouts(setLayouts)
             .setPushConstantRangeCount(1)
             .setPPushConstantRanges(&renderablePushConstantRange);

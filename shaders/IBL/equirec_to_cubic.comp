@@ -1,0 +1,34 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "../common/math.glsl"
+#include "./ibl_header.glsl"
+
+// Compute shader to convert an equirectangular map to a cubemap
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D equirectangularMap;
+layout(set = 0, binding = 1) uniform writeonly imageCube cubemap;
+
+layout(push_constant) uniform PushConstants
+{
+    uint size; // handle size for each (x, y) of cubemap face
+};
+
+void main()
+{
+    uvec3 gid = gl_GlobalInvocationID;
+
+    uint x = gid.x;
+    uint y = gid.y;
+    uint face = gid.z;
+    if (x >= size || y >= size || face >= 6) 
+        return;
+
+    vec2 uv = vec2(x + 0.5, y + 0.5) / float(size);
+    vec3 dir = uvToDir(face, uv);
+    vec2 equirectUV = dirToUV(dir);
+    vec3 color = texture(equirectangularMap, equirectUV).rgb;
+    imageStore(cubemap, ivec3(x, y, face), vec4(color, 1.0));
+}

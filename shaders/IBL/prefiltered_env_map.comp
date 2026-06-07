@@ -1,0 +1,82 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "./ibl_header.glsl"
+#include "../common/math.glsl"
+#include "../common/pbr.glsl"
+
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(push_constant) uniform PushConstantsPrefilterEnvMap
+{
+    uint size;          // size of the prefiltered environment map in one face (width and height, since it's square)
+    float roughness;
+    uint sampleCount;   // if > 0, using cosine-weighted hemisphere sampling; otherwise, using simple discrete integration
+};
+
+layout(set = 0, binding = 0) uniform samplerCube environmentMap;
+layout(set = 0, binding = 1, rgba16f) writeonly uniform imageCube prefilteredEnvMap;
+
+// calculate certain mip level of prefiltered environment map, using importance sampling based on GGX distribution
+vec3 specular(vec3 N, float roughness)
+{
+    vec3 R = N;
+    vec3 V = R;
+
+    // CAREFUL: 
+    // calculate the solid angle that each texel covers in the original environment map
+    // each face has size*size texels, and there are 6 faces in a cube map
+    float sourceSize = float(textureSize(environmentMap, 0).x);
+    float solidAnglePerTexel = 4.0 * PI / (6.0 * sourceSize * sourceSize);
+    
+    vec3 specular = vec3(0.0);
+    float totalWeight = 0.0;
+
+    for (uint i = 0u; i < sampleCount; ++i)
+    {
+        vec2 xi = Hammersley(i, sampleCount);
+        vec3 H = ImportanceSampleGGX(xi, N, roughness);
+        vec3 L = normalize(2.0 * dot(V, H) * H - V);
+        float NdotL = max(dot(N, L), 0.0);
+
+        if (NdotL > 0.0)
+        {
+            float NdotH = max(dot(N, H), 0.0);
+            float VdotH = max(dot(V, H), 0.0);
+
+            // sample the environment map's mip level based on roughness and pdf
+            float D = DistributionGGX(N, H, roughness);
+            float pdf = D * NdotH / (4.0 * VdotH) + 0.0001;
+
+            // CAREFUL:
+            // 1. with pdf, we can calculate the expected sample count that are in the area of that sample
+            //  - N_wi = N_total * P(wi) = N_total * pdf(wi) * solidAnglePerSample
+            // 2. then we can assume that the area of each sample has only one sample, which means no overlap
+            //  - N_total * pdf(wi) * solidAnglePerSample = 1 => solidAnglePerSample = 1 / (N_total * pdf(wi))
+            float solidAnglePerSample = 1.0 / (float(sampleCount) * pdf + 0.0001);
+
+            // CAREFUL: 
+            // calculate one sample cover how much area in the original environment map
+            float mipLevel = (roughness == 0.0) ? 0.0 : 0.5 * log2(solidAnglePerSample / solidAnglePerTexel);
+
+            specular += textureLod(environmentMap, L, mipLevel).rgb * NdotL;
+            totalWeight += NdotL;
+        }
+
+    }
+
+    return totalWeight > 0.0 ? specular / totalWeight : vec3(0.0);
+}
+
+void main()
+{
+    if (gl_GlobalInvocationID.x >= size || gl_GlobalInvocationID.y >= size)
+        return;
+
+    vec2 uv = (gl_GlobalInvocationID.xy + 0.5) / float(size);
+    uint face = gl_GlobalInvocationID.z;
+
+    vec3 specular = specular(uvToDir(face, uv), roughness);
+    imageStore(prefilteredEnvMap, ivec3(gl_GlobalInvocationID.xy, face), vec4(specular, 1.0));
+}

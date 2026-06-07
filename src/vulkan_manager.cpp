@@ -623,6 +623,62 @@ namespace rmRenderer
         return graphicsQueue.submit(submitInfo, fence);
     }
 
+    // TODO: maybe abstract all immediate submit operations into a context class
+    void VulkanManager::immediateSubmit(QueueType queueType, std::function<void(vk::CommandBuffer cmd)> func)
+    {
+        vk::CommandPool cmdPool;
+        vk::Queue queue;
+        switch (queueType)
+        {
+        case QueueType::Graphics:
+        case QueueType::Compute: 
+            cmdPool = commandPool;
+            queue = graphicsQueue;
+            break;
+        case QueueType::Transfer:
+            cmdPool = transferCommandPool;
+            queue = transferQueue;
+            break;
+        default:
+            LOG_ERROR("invalid queue type");
+            return;
+        }
+
+        // 1.acllocate and begin command buffer
+        vk::CommandBufferAllocateInfo allocInfo{};
+        allocInfo.setCommandPool(cmdPool)
+            .setLevel(vk::CommandBufferLevel::ePrimary)
+            .setCommandBufferCount(1);
+
+        auto [res, commandBuffers] = device.allocateCommandBuffers(allocInfo);
+        VK_CHECK(res);
+        vk::CommandBuffer cmdBuffer = commandBuffers[0];
+        vk::CommandBufferBeginInfo beginInfo{};
+        beginInfo.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
+        res = cmdBuffer.begin(beginInfo);
+        VK_CHECK(res);
+
+        // 2.record commands
+        func(cmdBuffer);
+
+        // 3.end and submit
+        res = cmdBuffer.end();
+        VK_CHECK(res);
+        vk::FenceCreateInfo fenceInfo{};
+        auto [res1, fence] = device.createFence(fenceInfo);
+        VK_CHECK(res1);
+        vk::SubmitInfo submitInfo{};
+        submitInfo.setCommandBuffers(cmdBuffer);
+        res = queue.submit(submitInfo, fence);
+        VK_CHECK(res);
+
+        // 4.wait and cleanup
+        res = device.waitForFences(fence, VK_TRUE, std::numeric_limits<uint64_t>::max());
+        VK_CHECK(res);
+        device.freeCommandBuffers(cmdPool, cmdBuffer);
+        device.destroyFence(fence);
+    }
+
     bool VulkanManager::validateDepthFormat(vk::Format format) const
     {
         auto properties = physicalDevice.getFormatProperties(format);

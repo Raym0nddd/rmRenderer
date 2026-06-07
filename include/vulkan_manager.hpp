@@ -14,6 +14,14 @@
 
 namespace rmRenderer
 {
+    enum class QueueType
+    {
+        Graphics,
+        Present,
+        Transfer,
+        Compute,    // use graphics queue
+    };
+
     class VulkanManager : public Singleton<VulkanManager>
     {
     public:
@@ -50,6 +58,9 @@ namespace rmRenderer
         uint32_t swapImage(vk::Semaphore waitSemaphore);
         void presentImage(vk::PresentInfoKHR presentInfo);
         vk::Result submitCmd(vk::SubmitInfo submitInfo, vk::Fence fence);
+
+        // single time operations
+        void immediateSubmit(QueueType queueType, std::function<void(vk::CommandBuffer cmd)> func);
 
         bool validateDepthFormat(vk::Format format) const;
         vk::ShaderModule createShaderModule(const char *filePath, const char *entry = "main");
