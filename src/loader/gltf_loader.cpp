@@ -222,7 +222,7 @@ namespace GLTFLoader
 
         for (const auto &sampler : model.samplers)
         {
-            LOG_TRACE("Caching GLTF Sampler {}", sampler.name.c_str());
+            // LOG_TRACE("Caching GLTF Sampler {}", sampler.name.c_str());
 
             rmRenderer::Sampler s;
             s.mipmapMode = switchMipmapModeEnum(sampler.minFilter);
@@ -300,7 +300,7 @@ namespace GLTFLoader
         outMaterial.emissiveTexture.imageIndex = 0;
         outMaterial.emissiveTexture.samplerIndex = 0;
 
-        LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
+        // LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
         outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[2],

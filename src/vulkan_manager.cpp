@@ -46,13 +46,13 @@ namespace rmRenderer
 
         if (device)
         {
+            // execute callbacks before destroying device
+            executeCallbacks(onDeviceDestroyed);
+
             device.destroy();
             graphicsQueue = nullptr;
             presentQueue = nullptr;
             transferQueue = nullptr;
-
-            // execute callbacks
-            executeCallbacks(onDeviceDestroyed);
         }
 
         if (surface)

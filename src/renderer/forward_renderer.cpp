@@ -141,7 +141,8 @@ namespace rmRenderer
         camera = Camera(glm::radians(45.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 100.0f)
                      .setPosition(glm::vec3(0.0f, 0.0f, 2.0f))
                      .setTarget(glm::vec3(0.0f, 0.0f, 0.0f))
-                     .setUp(glm::vec3(0.0f, 1.0f, 0.0f));
+                     .setUp(glm::vec3(0.0f, 1.0f, 0.0f))
+                     .setMode(Camera::Mode::Orbit);
 
         // Mesh data
         std::vector<rmRenderer::Vertex> vertices;

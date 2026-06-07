@@ -2,6 +2,7 @@
 #include "macro.hpp"
 #include "vulkan_manager.hpp"
 #include "upload_manager.hpp"
+#include "mipmap/mipmap_generator.hpp"
 
 #include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
@@ -94,6 +95,8 @@ namespace rmRenderer
 
     bool App::cleanup()
     {
+        MipmapGenerator::getInstance().cleanup();
+
         UploadManager::getInstance().cleanup();
 
         // clean Vulkan resources first, as they may depend on the window
