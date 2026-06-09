@@ -41,6 +41,11 @@ namespace rmRenderer
         updateViewProjectionMatrix();
     }
 
+    Camera::~Camera()
+    {
+        unregisterScrollCallback();
+    }
+
     Camera& Camera::setPosition(const glm::vec3 &pos)
     {
         position = pos;
@@ -84,8 +89,20 @@ namespace rmRenderer
 
     Camera& Camera::setMode(Mode mode)
     {
+        const Mode previousMode = this->mode;
         this->mode = mode;
         isFirstMouseSample = true;
+        pendingScrollYOffset = 0.0f;
+
+        if (previousMode == Mode::Orbit && mode != Mode::Orbit)
+        {
+            GLFWwindow *window = VulkanManager::getInstance().getWindow();
+            if (window != nullptr && isCapturingMouse)
+            {
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            }
+            unregisterScrollCallback();
+        }
         isCapturingMouse = false;
 
         if (mode == Mode::Orbit)
@@ -303,6 +320,19 @@ namespace rmRenderer
 
         previousScrollCallback = glfwSetScrollCallback(window, cameraScrollCallback);
         scrollCallbackWindow = window;
+    }
+
+    void Camera::unregisterScrollCallback()
+    {
+        if (activeScrollCamera != this || scrollCallbackWindow == nullptr)
+        {
+            return;
+        }
+
+        glfwSetScrollCallback(scrollCallbackWindow, previousScrollCallback);
+        activeScrollCamera = nullptr;
+        scrollCallbackWindow = nullptr;
+        previousScrollCallback = nullptr;
     }
 
     void Camera::addScrollOffset(float yoffset)

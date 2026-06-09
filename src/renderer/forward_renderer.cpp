@@ -47,6 +47,12 @@ struct GlobalMaterialTableItem // std430 compliant
     uint32_t emissiveTextureSamplerIndex;
 };
 
+struct SkyboxPushConstants
+{
+    glm::mat4 invView;
+    glm::mat4 invProjection;
+};
+
 // temp storage for loaded meshes and materials, put them into SceneMgr later
 std::vector<rmRenderer::Renderable> sceneRenderables;
 std::vector<rmRenderer::Mesh> sceneMeshes;
@@ -240,10 +246,15 @@ namespace rmRenderer
 
         // descriptor set
         createDescriptorSet();
-        RM_ASSERT(createIBLDescriptorSet(), "Failed to create IBL descriptor set!");
+        
+        // IBL descriptor set
+        createIBLDescriptorSet();
 
         // Pipeline
         createGraphicsPipeline();
+
+        // skybox pipeline
+        createSkyboxPipeline();
     }
 
     void ForwardRenderer::recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex)
@@ -389,7 +400,28 @@ namespace rmRenderer
             }
         }
 
-        // 6. end dynamic rendering and set Present Barrier
+        // 6. skybox pipeline rendering
+        commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, skyboxPipeline);
+
+        SkyboxPushConstants skyboxPushConstants{};
+        skyboxPushConstants.invView = glm::inverse(camera.getViewMatrix());
+        skyboxPushConstants.invProjection = glm::inverse(camera.getProjectionMatrix());
+        commandBuffer.pushConstants(
+            skyboxPipelineLayout,
+            vk::ShaderStageFlagBits::eFragment,
+            0,
+            sizeof(SkyboxPushConstants),
+            &skyboxPushConstants);
+
+        commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            skyboxPipelineLayout,
+            0,
+            skyboxDescriptorSet,
+            {});
+        commandBuffer.draw(3, 1, 0, 0);
+
+        // 7. end dynamic rendering and set Present Barrier
         commandBuffer.endRendering();
         std::array<vk::ImageMemoryBarrier2, 1> postRenderBarriers{};
         postRenderBarriers[0].setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eNone).setDstAccessMask(vk::AccessFlagBits2::eNone).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR).setImage(swapchainImages[imageIndex]).setSubresourceRange(vk::ImageSubresourceRange{
@@ -444,6 +476,11 @@ namespace rmRenderer
 
         device.destroyShaderModule(forward_vert);
         device.destroyShaderModule(forward_frag);
+
+        device.destroyPipeline(skyboxPipeline);
+        device.destroyPipelineLayout(skyboxPipelineLayout);
+        device.destroyDescriptorPool(skyboxDescriptorPool);
+        device.destroyDescriptorSetLayout(skyboxDescriptorSetLayout);
 
         device.destroyPipeline(pipeline_rect);
         device.destroyPipelineLayout(pipelineLayout_rect);
@@ -946,6 +983,166 @@ namespace rmRenderer
         auto [res1, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(res1);
         this->pipeline_rect = pipeline;
+    }
+
+    void ForwardRenderer::createSkyboxPipeline()
+    {
+        // 1. create sky box descriptor set layout
+        vk::DescriptorSetLayoutBinding skyboxTextureBinding{};
+        skyboxTextureBinding.setBinding(0)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+
+        vk::DescriptorSetLayoutCreateInfo descriptorSetLayoutInfo{};
+        descriptorSetLayoutInfo.setBindings(skyboxTextureBinding);
+
+        auto [layoutRes, descriptorSetLayout] = device.createDescriptorSetLayout(descriptorSetLayoutInfo);
+        VK_CHECK(layoutRes);
+        skyboxDescriptorSetLayout = descriptorSetLayout;
+
+        // 2. create sky box decriptor pool and descriptor set, and write IBL resources
+        if (!iblResource.environmentCubemap.imageView || !iblResource.cubeSampler)
+        {
+            LOG_ERROR("Invalid IBL environment cubemap resources for skybox!");
+            return;
+        }
+
+        vk::DescriptorPoolSize poolSize{};
+        poolSize.setType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1);
+
+        vk::DescriptorPoolCreateInfo descriptorPoolInfo{};
+        descriptorPoolInfo.setPoolSizes(poolSize)
+            .setMaxSets(1);
+
+        auto [poolRes, descriptorPool] = device.createDescriptorPool(descriptorPoolInfo);
+        VK_CHECK(poolRes);
+        skyboxDescriptorPool = descriptorPool;
+
+        vk::DescriptorSetAllocateInfo allocInfo{};
+        allocInfo.setDescriptorPool(skyboxDescriptorPool)
+            .setSetLayouts(skyboxDescriptorSetLayout)
+            .setDescriptorSetCount(1);
+
+        auto [allocRes, descriptorSets] = device.allocateDescriptorSets(allocInfo);
+        VK_CHECK(allocRes);
+        skyboxDescriptorSet = descriptorSets[0];
+
+        vk::DescriptorImageInfo imageInfo{};    // write descriptor for sky box cubemap
+        imageInfo.setSampler(iblResource.cubeSampler)
+            .setImageView(iblResource.environmentCubemap.imageView)
+            .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
+
+        vk::WriteDescriptorSet descriptorWrite{};
+        descriptorWrite.setDstSet(skyboxDescriptorSet)
+            .setDstBinding(0)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setImageInfo(imageInfo);
+        device.updateDescriptorSets(descriptorWrite, {});
+
+        // 3. create sky box pipeline layout and pipeline
+        vk::PushConstantRange pushConstantRange{};
+        pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eFragment)
+            .setOffset(0)
+            .setSize(sizeof(SkyboxPushConstants));
+
+        vk::PipelineLayoutCreateInfo pipelineLayoutInfo{};
+        pipelineLayoutInfo.setSetLayouts(skyboxDescriptorSetLayout)
+            .setPushConstantRangeCount(1)
+            .setPPushConstantRanges(&pushConstantRange);
+
+        auto [pipelineLayoutRes, pipelineLayout] = device.createPipelineLayout(pipelineLayoutInfo);
+        VK_CHECK(pipelineLayoutRes);
+        skyboxPipelineLayout = pipelineLayout;
+
+        vk::ShaderModule skyboxVert = VulkanManager::getInstance().createShaderModule("shaders/fullscreen_triangle.vert");
+        vk::ShaderModule skyboxFrag = VulkanManager::getInstance().createShaderModule("shaders/sky_box.frag");
+
+        std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages{};
+        shaderStages[0].setStage(vk::ShaderStageFlagBits::eVertex)
+            .setModule(skyboxVert)
+            .setPName("main");
+        shaderStages[1].setStage(vk::ShaderStageFlagBits::eFragment)
+            .setModule(skyboxFrag)
+            .setPName("main");
+
+        vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
+
+        vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
+        inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList)
+            .setPrimitiveRestartEnable(false);
+
+        std::array<vk::DynamicState, 2> dynamicStates = {
+            vk::DynamicState::eViewport,
+            vk::DynamicState::eScissor,
+        };
+        vk::PipelineDynamicStateCreateInfo dynamicState{};
+        dynamicState.setDynamicStates(dynamicStates);
+
+        vk::PipelineViewportStateCreateInfo viewportState{};
+        viewportState.setViewportCount(1)
+            .setScissorCount(1);
+
+        vk::PipelineRasterizationStateCreateInfo rasterizer{};
+        rasterizer.setDepthClampEnable(false)
+            .setRasterizerDiscardEnable(false)
+            .setPolygonMode(vk::PolygonMode::eFill)
+            .setCullMode(vk::CullModeFlagBits::eNone)
+            .setFrontFace(vk::FrontFace::eCounterClockwise)
+            .setDepthBiasEnable(false)
+            .setLineWidth(1.0f);
+
+        vk::PipelineMultisampleStateCreateInfo multisampling{};
+        multisampling.setSampleShadingEnable(false)
+            .setRasterizationSamples(vk::SampleCountFlagBits::e1);
+
+        vk::PipelineDepthStencilStateCreateInfo depthStencil{};
+        depthStencil.setDepthTestEnable(true)
+            .setDepthWriteEnable(false)
+            .setDepthCompareOp(vk::CompareOp::eLessOrEqual)
+            .setDepthBoundsTestEnable(false)
+            .setStencilTestEnable(false);
+
+        vk::PipelineColorBlendAttachmentState colorBlendAttachment{};
+        colorBlendAttachment.setColorWriteMask(
+                                vk::ColorComponentFlagBits::eR |
+                                vk::ColorComponentFlagBits::eG |
+                                vk::ColorComponentFlagBits::eB |
+                                vk::ColorComponentFlagBits::eA)
+            .setBlendEnable(false);
+
+        vk::PipelineColorBlendStateCreateInfo colorBlending{};
+        colorBlending.setLogicOpEnable(false)
+            .setLogicOp(vk::LogicOp::eCopy)
+            .setAttachments(colorBlendAttachment)
+            .setBlendConstants({0.0f, 0.0f, 0.0f, 0.0f});
+
+        // dynamic rendering info
+        vk::PipelineRenderingCreateInfo renderingInfo{};
+        vk::Format swapchainImageFormat[] = {VulkanManager::getInstance().getSwapchainImageFormat()};
+        renderingInfo.setColorAttachmentFormats(swapchainImageFormat)
+            .setDepthAttachmentFormat(vk::Format::eD32Sfloat);
+
+        vk::GraphicsPipelineCreateInfo pipelineInfo{};
+        pipelineInfo.setStages(shaderStages)
+            .setPVertexInputState(&vertexInputInfo)
+            .setPInputAssemblyState(&inputAssembly)
+            .setPViewportState(&viewportState)
+            .setPRasterizationState(&rasterizer)
+            .setPMultisampleState(&multisampling)
+            .setPDepthStencilState(&depthStencil)
+            .setPColorBlendState(&colorBlending)
+            .setPDynamicState(&dynamicState)
+            .setLayout(skyboxPipelineLayout)
+            .setPNext(&renderingInfo);
+
+        auto [pipelineRes, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
+        VK_CHECK(pipelineRes);
+        skyboxPipeline = pipeline;
+
+        device.destroyShaderModule(skyboxVert);
+        device.destroyShaderModule(skyboxFrag);
     }
 
 } // namespace rmRenderer

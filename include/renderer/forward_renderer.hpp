@@ -39,6 +39,8 @@ namespace rmRenderer
         bool createIBLDescriptorSet();
         void createGraphicsPipeline();
 
+        void createSkyboxPipeline();
+
         vk::ShaderModule forward_vert;
         vk::ShaderModule forward_frag;
         Camera camera;
@@ -54,6 +56,7 @@ namespace rmRenderer
         vk::DescriptorSet globalDescriptorSet;
         vk::DescriptorSet iblDescriptorSet;
 
+        // TODO: tidy the massive amount of descriptor pool
         vk::DescriptorSetLayout globalDescriptorSetLayout;
         vk::DescriptorPool globalDescriptorPool;
         vk::DescriptorSetLayout uboDescriptorSetLayout;
@@ -63,6 +66,11 @@ namespace rmRenderer
 
         IBL ibl;
         IBLResource iblResource;
+        vk::DescriptorPool skyboxDescriptorPool;
+        vk::DescriptorSet skyboxDescriptorSet;
+        vk::DescriptorSetLayout skyboxDescriptorSetLayout;
+        vk::PipelineLayout skyboxPipelineLayout;
+        vk::Pipeline skyboxPipeline;
 
         vk::Pipeline pipeline_rect;
         vk::PipelineLayout pipelineLayout_rect;

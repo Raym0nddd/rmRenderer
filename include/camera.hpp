@@ -17,7 +17,7 @@ namespace rmRenderer
 
         Camera() = default;
         Camera(float fov, float aspectRatio, float nearPlane, float farPlane);
-        ~Camera() = default;
+        ~Camera();
 
         Camera& setPosition(const glm::vec3 &pos);
         Camera& setTarget(const glm::vec3 &target);
@@ -69,6 +69,7 @@ namespace rmRenderer
         static constexpr float MAX_ORBIT_DISTANCE = 1000.0f;
 
         using ScrollCallback = void (*)(GLFWwindow *window, double xoffset, double yoffset);
+        
         static Camera *activeScrollCamera;
         static GLFWwindow *scrollCallbackWindow;
         static ScrollCallback previousScrollCallback;
@@ -77,11 +78,14 @@ namespace rmRenderer
         void collectFreeInput(GLFWwindow *window, float deltaTime);
         void collectOrbitInput(GLFWwindow *window);
         void registerScrollCallback();
+        void unregisterScrollCallback();
         void addScrollOffset(float yoffset);
         void syncAnglesFromFront();
         void updateDirectionFromAngles();
         void updateOrbitPositionFromAngles();
         void updateViewProjectionMatrix();
+
+        // GLFW static callback
         static void cameraScrollCallback(GLFWwindow *window, double xoffset, double yoffset);
     };
 } // namespace rmRenderer
