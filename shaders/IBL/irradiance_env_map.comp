@@ -33,8 +33,8 @@ vec3 diffuse(vec3 dir)
         {
             vec2 xi = Hammersley(i, sampleCount);
             vec3 sampleDir = cosineSampleHemisphere(xi);
-            vec3 worldSampleDir = sampleDir.x * right + sampleDir.y * up + sampleDir.z * dir;
-            irradiance += texture(environmentMap, worldSampleDir).rgb * dot(worldSampleDir, dir);
+            vec3 worldSampleDir = normalize(sampleDir.x * right + sampleDir.y * up + sampleDir.z * dir);
+            irradiance += texture(environmentMap, worldSampleDir).rgb;
         }
         irradiance *= 1 / float(sampleCount);
     }

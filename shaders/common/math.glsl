@@ -24,7 +24,7 @@ vec2 Hammersley(uint i, uint N) {
 vec3 cosineSampleHemisphere(vec2 xi)
 {
 	float phi = 2.0 * PI * xi.x;
-	float cosTheta = 1.0 - xi.y;
+	float cosTheta = sqrt(1.0 - xi.y);
 	float sinTheta = sqrt(1.0 - cosTheta * cosTheta);
 	return vec3(cos(phi) * sinTheta, sin(phi) * sinTheta, cosTheta);
 }

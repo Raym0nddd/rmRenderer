@@ -114,12 +114,14 @@ void main()
     vec2 brdfLUTValue = texture(BRDFLUT, vec2(NdotV, roughness)).rg;
     vec3 specularIBL = prefilteredColor * (F_IBL * brdfLUTValue.x + brdfLUTValue.y);
 
-    vec3 ambient = kD * diffuseIBL + specularIBL;
+    vec3 ambient = kD * diffuseIBL * ao + specularIBL;
     
 
     // // DEBUG COLOR
-    // outColor = N == vec3(0.0) ? vec4(1.0, 0.0, 1.0, 1.0) : vec4(N * 0.5 + 0.5, 1.0);
+    // vec3 blenderLikeN = vec3(N.x, -N.z, N.y);
+    // outColor = vec4(blenderLikeN * 0.5 + 0.5, 1.0);
     // return;
+
 
     // Direct lighting
     vec3 Lo = vec3(0.0);
@@ -161,7 +163,7 @@ void main()
         }
     }
 
-    vec3 color = ambient * ao + Lo + emissive;
+    vec3 color = ambient + Lo + emissive;
 
     // HDR tonemapping (ACES Filmic)
     // TODO: maybe move this to a post-process shader?

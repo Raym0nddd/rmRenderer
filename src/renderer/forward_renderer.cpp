@@ -276,7 +276,7 @@ namespace rmRenderer
             .intensity = 100.0f,
             .color = glm::vec3(1.0f, 1.0f, 1.0f),   // blue
         };
-        uboData.numLights = 3;
+        uboData.numLights = 0;
 
         auto res = commandBuffer.reset();
         VK_CHECK(res);
