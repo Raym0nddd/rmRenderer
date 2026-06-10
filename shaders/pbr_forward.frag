@@ -169,8 +169,7 @@ void main()
     // TODO: maybe move this to a post-process shader?
     color = color / (color + vec3(1.0));
 
-    // if use swapchain format with sRGB support, we can skip gamma correction here
-    // color = pow(color, vec3(1.0/2.2)); // gamma correction
+    // The sRGB swapchain attachment performs the final linear -> sRGB gamma encoding.
 
     outColor = vec4(color, 1.0);
 }
