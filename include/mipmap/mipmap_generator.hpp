@@ -20,9 +20,6 @@ namespace rmRenderer
             Count
         };
 
-        MipmapGenerator() = default;
-        ~MipmapGenerator() = default;
-
         bool init();
         bool cleanup();
 
@@ -47,6 +44,11 @@ namespace rmRenderer
         }
 
     private:
+        friend class Singleton<MipmapGenerator>;
+
+        MipmapGenerator() = default;
+        ~MipmapGenerator() = default;
+
         struct PushConstantsGenerateMipmap
         {
             uint32_t srcWidth;
@@ -89,3 +91,4 @@ namespace rmRenderer
         }
     };
 } // namespace rmRenderer
+

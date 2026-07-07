@@ -25,9 +25,6 @@ namespace rmRenderer
     class VulkanManager : public Singleton<VulkanManager>
     {
     public:
-        VulkanManager() = default;
-        ~VulkanManager() = default;
-
         void init(GLFWwindow *window);
         void cleanup();
         void waitIdle();
@@ -66,6 +63,11 @@ namespace rmRenderer
         vk::ShaderModule createShaderModule(const char *filePath, const char *entry = "main");
 
     private:
+        friend class Singleton<VulkanManager>;
+
+        VulkanManager() = default;
+        ~VulkanManager() = default;
+
         // layers
         constexpr static auto DesiredValidationLayers = std::to_array({
 #ifndef NDEBUG
@@ -174,3 +176,4 @@ namespace rmRenderer
     };
 
 } // namespace rmRenderer
+

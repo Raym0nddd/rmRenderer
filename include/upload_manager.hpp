@@ -12,9 +12,6 @@ namespace rmRenderer
     class UploadManager : public Singleton<UploadManager>
     {
     public:
-        UploadManager() = default;
-        ~UploadManager() = default;
-
         void init();
         void cleanup();
 
@@ -52,6 +49,11 @@ namespace rmRenderer
             size_t size);
 
     private:
+        friend class Singleton<UploadManager>;
+
+        UploadManager() = default;
+        ~UploadManager() = default;
+
         void resizeStagingBuffer(size_t newSize);
         void startSingleTimeCommands(vk::CommandBuffer &commandBuffer);
         void endSingleTimeCommands(vk::CommandBuffer &commandBuffer);
@@ -72,3 +74,4 @@ namespace rmRenderer
         size_t stagingBufferSize = 0;   // in bytes
     };
 } // namespace rmRenderer
+

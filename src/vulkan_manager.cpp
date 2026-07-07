@@ -258,6 +258,7 @@ namespace rmRenderer
         vulkan12Features.setDescriptorIndexing(true)
             .setShaderSampledImageArrayNonUniformIndexing(true)
             .setDescriptorBindingPartiallyBound(true)
+            .setDescriptorBindingSampledImageUpdateAfterBind(true)
             .setDescriptorBindingVariableDescriptorCount(true)
             .setRuntimeDescriptorArray(true)
             .setBufferDeviceAddress(true)

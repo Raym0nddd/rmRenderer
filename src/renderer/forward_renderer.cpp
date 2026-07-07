@@ -3,14 +3,24 @@
 #include "renderer/forward_renderer.hpp"
 #include "loader/gltf_loader.hpp"
 #include "upload_manager.hpp"
-#include "light.hpp"
+#include "light/light_manager.hpp"
+#include "light/shadow_manager.hpp"
 
 #include <GLFW/glfw3.h>
 
-#define MAX_LIGHTS 16
-#define MAX_MATERIALS_TABLE_SIZE 32
-#define MAX_TEXTURE_TABLE_SIZE 32
+#include <algorithm>
+#include <array>
+#include <cstring>
+#include <utility>
+
+#define MAX_MATERIALS_TABLE_SIZE 64
+#define MAX_TEXTURE_TABLE_SIZE 128
 #define MAX_SAMPLER_TABLE_SIZE 32
+
+constexpr uint32_t MaterialTextureFlagBaseColor = 1u << 0;
+constexpr uint32_t MaterialTextureFlagMetallicRoughness = 1u << 1;
+constexpr uint32_t MaterialTextureFlagNormal = 1u << 2;
+constexpr uint32_t MaterialTextureFlagEmissive = 1u << 3;
 
 struct RenderablePushConstants
 {
@@ -23,29 +33,20 @@ struct UBOData // std140 compliant
     glm::vec3 cameraPos;
     alignas(16) glm::mat4 view;
     alignas(16) glm::mat4 proj;
-    alignas(16) uint32_t numLights;
-    alignas(16) PointLight lights[MAX_LIGHTS];
     alignas(16) uint32_t iblPrefilterMipLevels;
 };
 
-struct GlobalMaterialTableItem // std430 compliant
+struct alignas(16) GlobalMaterialTableItem // std430 compliant
 {
     glm::vec4 baseColorFactor; // RGBA
-    float metallicFactor;
-    float roughnessFactor;
-
-    uint32_t baseColorTextureIndex; // index into the global texture table, -1 if not used
-    uint32_t baseColorTextureSamplerIndex;
-
-    uint32_t metallicRoughnessTextureIndex;
-    uint32_t metallicRoughnessTextureSamplerIndex;
-
-    uint32_t normalTextureIndex;
-    uint32_t normalTextureSamplerIndex;
-
-    uint32_t emissiveTextureIndex;
-    uint32_t emissiveTextureSamplerIndex;
+    glm::vec4 materialFactors; // x: metallic, y: roughness
+    glm::uvec4 textureIndices0; // x: base color texture, y: base color sampler, z: metallic roughness texture, w: metallic roughness sampler
+    glm::uvec4 textureIndices1; // x: normal texture, y: normal sampler, z: emissive texture, w: emissive sampler
+    glm::uvec4 textureFlags; // x: material texture flags
 };
+
+static_assert(sizeof(GlobalMaterialTableItem) == 80, "GlobalMaterialTableItem must match GLSL std430 stride.");
+static_assert(alignof(GlobalMaterialTableItem) == 16, "GlobalMaterialTableItem must be 16-byte aligned.");
 
 struct SkyboxPushConstants
 {
@@ -62,6 +63,7 @@ std::vector<rmRenderer::Sampler> loadedSamplers;
 std::vector<rmRenderer::GPUImage> gpuImages;
 std::vector<rmRenderer::GPUSampler> gpuSamplers;
 std::vector<rmRenderer::GPUMesh> gpuMeshes;
+rmRenderer::Texture defaultWhiteTexture{-1, -1};
 struct PrimitiveDrawInfo
 {
     uint32_t vertexCount;
@@ -75,6 +77,56 @@ std::vector<std::vector<PrimitiveDrawInfo>> primitiveDrawInfos;
 RenderablePushConstants pushConstants{};
 UBOData uboData{};
 
+static bool hasTexture(const rmRenderer::Texture &texture)
+{
+    return texture.imageIndex >= 0;
+}
+
+static uint32_t resolveTextureIndex(const rmRenderer::Texture &texture, const rmRenderer::Texture &fallbackTexture)
+{
+    return static_cast<uint32_t>(texture.imageIndex >= 0 ? texture.imageIndex : fallbackTexture.imageIndex);
+}
+
+static uint32_t resolveSamplerIndex(const rmRenderer::Texture &texture, const rmRenderer::Texture &fallbackTexture)
+{
+    return static_cast<uint32_t>(texture.samplerIndex >= 0 ? texture.samplerIndex : fallbackTexture.samplerIndex);
+}
+
+// append a default 1x1 white texture to the last of the loaded resource
+static rmRenderer::Texture appendDefaultWhiteTexture(
+    std::vector<rmRenderer::Image> &images,
+    std::vector<rmRenderer::Sampler> &samplers)
+{
+    rmRenderer::Image image{};
+    image.format = rmRenderer::Image::Format::RGBA8;
+    image.name = "__default_white_1x1";
+    image.uri = "__generated";
+    image.width = 1;
+    image.height = 1;
+    image.componentCount = 4;
+    image.bitsPerComponent = 8;
+    image.isSRGB = false;
+    image.isHDR = false;
+    image.data = {255, 255, 255, 255};
+
+    rmRenderer::Sampler sampler{};
+    sampler.minFilter = rmRenderer::Sampler::Filter::Linear;
+    sampler.magFilter = rmRenderer::Sampler::Filter::Linear;
+    sampler.wrapS = rmRenderer::Sampler::WrapMode::Repeat;
+    sampler.wrapT = rmRenderer::Sampler::WrapMode::Repeat;
+    sampler.wrapR = rmRenderer::Sampler::WrapMode::Repeat;
+    sampler.mipmapMode = rmRenderer::Sampler::MipmapMode::None;
+    sampler.minLod = 0.0f;
+    sampler.maxLod = 0.0f;
+
+    rmRenderer::Texture texture{};
+    texture.imageIndex = static_cast<int>(images.size());
+    texture.samplerIndex = static_cast<int>(samplers.size());
+
+    images.push_back(std::move(image));
+    samplers.push_back(std::move(sampler));
+    return texture;
+}
 static bool setupPrimitiveDrawInfos(
     const std::vector<rmRenderer::Mesh> &meshes,
     std::vector<std::vector<PrimitiveDrawInfo>> &primitiveDrawInfos,
@@ -135,20 +187,24 @@ namespace rmRenderer
         // set up for basic vulkan objects
         Renderer::setup();
 
+        LightManager::getInstance().init();
+        ShadowManager::getInstance().init();
+
         GLTFLoader::LoadGLTFModel(
-            "assets/damaged_helmet_source_glb/scene.gltf",
+            "assets/sponza-atrium-3/source/Sponza.gltf",
             sceneRenderables,
             sceneMeshes, sceneMaterials,
             loadedImages, loadedSamplers);
+        defaultWhiteTexture = appendDefaultWhiteTexture(loadedImages, loadedSamplers);  // append a default white texture
         UploadManager::getInstance().uploadAllImagesToGPU(loadedImages, gpuImages);
         UploadManager::getInstance().uploadAllSamplersToGPU(loadedSamplers, gpuSamplers);
 
         auto extent = VulkanManager::getInstance().getSwapchainExtent();
-        camera = Camera(glm::radians(45.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 100.0f)
-                     .setPosition(glm::vec3(0.0f, 0.0f, 2.0f))
-                     .setTarget(glm::vec3(0.0f, 0.0f, 0.0f))
+        camera = Camera(glm::radians(60.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 80.0f)
+                     .setPosition(glm::vec3(0.0f, 5.0f, 18.0f))
+                     .setTarget(glm::vec3(0.0f, 4.0f, 0.0f))
                      .setUp(glm::vec3(0.0f, 1.0f, 0.0f))
-                     .setMode(Camera::Mode::Orbit);
+                     .setMode(Camera::Mode::Free);
 
         // Mesh data
         std::vector<rmRenderer::Vertex> vertices;
@@ -164,6 +220,9 @@ namespace rmRenderer
         // IBL resources
         ibl.init("assets/studio_small_09_4k.exr");
         RM_ASSERT(ibl.getIBLResource(iblResource), "Failed to get processed IBL resources!");
+
+        // testing lights and shadows
+        setupStaticLights();
 
         // Uniform Buffer - frames in flight
         vk::DeviceSize ubSize = sizeof(UBOData);
@@ -260,30 +319,33 @@ namespace rmRenderer
     void ForwardRenderer::recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex)
     {
         static vk::Extent2D swapchainExtent;
-        // test three lights
-        uboData.lights[0] = PointLight{
-            .position = glm::vec3(2.0f, 2.0f, 2.0f),
-            .intensity = 100.0f,
-            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // red
-        };
-        uboData.lights[1] = PointLight{
-            .position = glm::vec3(-2.0f, 2.0f, 2.0f),
-            .intensity = 100.0f,
-            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // green
-        };
-        uboData.lights[2] = PointLight{
-            .position = glm::vec3(0.0f, -2.0f, 2.0f),
-            .intensity = 100.0f,
-            .color = glm::vec3(1.0f, 1.0f, 1.0f),   // blue
-        };
-        uboData.numLights = 0;
-
         auto res = commandBuffer.reset();
         VK_CHECK(res);
 
         vk::CommandBufferBeginInfo beginInfo{};
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
+
+        // test light and shadow features
+        LightManager &lightManager = LightManager::getInstance();
+        ShadowManager &shadowManager = ShadowManager::getInstance();
+        shadowManager.updateShadowMatrices(
+            lightManager.getDirectionalLights(),
+            lightManager.getPointLights(),
+            lightManager.getSpotLights(),
+            camera);
+        shadowManager.recordShadowPasses(
+            commandBuffer,
+            lightManager.getDirectionalLights(),
+            lightManager.getPointLights(),
+            lightManager.getSpotLights(),
+            [this](
+                vk::CommandBuffer shadowCommandBuffer,
+                vk::PipelineLayout shadowPipelineLayout,
+                const glm::mat4 &lightViewProj)
+            {
+                recordShadowCasters(shadowCommandBuffer, shadowPipelineLayout, lightViewProj);
+            });
 
         // 0. update ubo data & swapchain extent of current frame
         uboData.cameraPos = camera.getPosition();
@@ -367,9 +429,11 @@ namespace rmRenderer
 
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_rect);
 
-        // 4. bind global tables descriptor set
+        // 4. bind global tables, IBL, light and shadow descriptor sets
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 1, globalDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 2, iblDescriptorSet, {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 3, lightManager.getDescriptorSet(), {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowManager.getDescriptorSet(), {});
 
         // 5. draw every renderable
         for (const Renderable &renderable : sceneRenderables)
@@ -484,6 +548,8 @@ namespace rmRenderer
 
         device.destroyPipeline(pipeline_rect);
         device.destroyPipelineLayout(pipelineLayout_rect);
+        ShadowManager::getInstance().cleanup();
+        LightManager::getInstance().cleanup();
         device.destroyDescriptorPool(uboDescriptorPool);
         device.destroyDescriptorSetLayout(uboDescriptorSetLayout);
         device.destroyDescriptorPool(globalDescriptorPool);
@@ -565,41 +631,35 @@ namespace rmRenderer
         auto res = vmaMapMemory(allocator, globalMaterialTableAlloc, &mappedPtr);
         VK_CHECK(res);
 
+        RM_ASSERT(sceneMaterials.size() <= MAX_MATERIALS_TABLE_SIZE, "Number of loaded materials exceeds the maximum size of global material table!");
+        RM_ASSERT(defaultWhiteTexture.imageIndex >= 0 && defaultWhiteTexture.samplerIndex >= 0, "Default white texture is not initialized!");
+
         GlobalMaterialTableItem *materialTable = reinterpret_cast<GlobalMaterialTableItem *>(mappedPtr);
+        std::fill_n(materialTable, MAX_MATERIALS_TABLE_SIZE, GlobalMaterialTableItem{});
         for (uint32_t i = 0; i < sceneMaterials.size(); i++)
         {
             const auto &mat = sceneMaterials[i];
-            materialTable[i].baseColorFactor = mat.baseColorFactor;
-            materialTable[i].metallicFactor = mat.metallicFactor;
-            materialTable[i].roughnessFactor = mat.roughnessFactor;
-            materialTable[i].baseColorTextureIndex = mat.baseColorTexture.imageIndex;
-            materialTable[i].baseColorTextureSamplerIndex = mat.baseColorTexture.samplerIndex;
-            materialTable[i].metallicRoughnessTextureIndex = mat.metallicRoughnessTexture.imageIndex;
-            materialTable[i].metallicRoughnessTextureSamplerIndex = mat.metallicRoughnessTexture.samplerIndex;
-            materialTable[i].normalTextureIndex = mat.normalTexture.imageIndex;
-            materialTable[i].normalTextureSamplerIndex = mat.normalTexture.samplerIndex;
-            materialTable[i].emissiveTextureIndex = mat.emissiveTexture.imageIndex;
-            materialTable[i].emissiveTextureSamplerIndex = mat.emissiveTexture.samplerIndex;
+            uint32_t textureFlags = 0;
+            textureFlags |= hasTexture(mat.baseColorTexture) ? MaterialTextureFlagBaseColor : 0u;
+            textureFlags |= hasTexture(mat.metallicRoughnessTexture) ? MaterialTextureFlagMetallicRoughness : 0u;
+            textureFlags |= hasTexture(mat.normalTexture) ? MaterialTextureFlagNormal : 0u;
+            textureFlags |= hasTexture(mat.emissiveTexture) ? MaterialTextureFlagEmissive : 0u;
 
-            // LOG_TRACE(R"(Material {}: baseColorFactor=({}, {}, {}), metallicFactor={}, roughnessFactor={}, 
-            //     baseColorTextureIndex={}, baseColorTextureSamplerIndex={}, 
-            //     metallicRoughnessTextureIndex={}, metallicRoughnessTextureSamplerIndex={}, 
-            //     normalTextureIndex={}, normalTextureSamplerIndex={}, 
-            //     emissiveTextureIndex={}, emissiveTextureSamplerIndex={})",
-            //           i,
-            //           materialTable[i].baseColorFactor.x,
-            //           materialTable[i].baseColorFactor.y,
-            //           materialTable[i].baseColorFactor.z,
-            //           materialTable[i].metallicFactor,
-            //           materialTable[i].roughnessFactor,
-            //           materialTable[i].baseColorTextureIndex,
-            //           materialTable[i].baseColorTextureSamplerIndex,
-            //           materialTable[i].metallicRoughnessTextureIndex,
-            //           materialTable[i].metallicRoughnessTextureSamplerIndex,
-            //           materialTable[i].normalTextureIndex,
-            //           materialTable[i].normalTextureSamplerIndex,
-            //           materialTable[i].emissiveTextureIndex,
-            //           materialTable[i].emissiveTextureSamplerIndex);
+            GlobalMaterialTableItem item{};
+            item.baseColorFactor = mat.baseColorFactor;
+            item.materialFactors = glm::vec4(mat.metallicFactor, mat.roughnessFactor, 0.0f, 0.0f);
+            item.textureIndices0 = glm::uvec4(
+                resolveTextureIndex(mat.baseColorTexture, defaultWhiteTexture),
+                resolveSamplerIndex(mat.baseColorTexture, defaultWhiteTexture),
+                resolveTextureIndex(mat.metallicRoughnessTexture, defaultWhiteTexture),
+                resolveSamplerIndex(mat.metallicRoughnessTexture, defaultWhiteTexture));
+            item.textureIndices1 = glm::uvec4(
+                resolveTextureIndex(mat.normalTexture, defaultWhiteTexture),
+                resolveSamplerIndex(mat.normalTexture, defaultWhiteTexture),
+                resolveTextureIndex(mat.emissiveTexture, defaultWhiteTexture),
+                resolveSamplerIndex(mat.emissiveTexture, defaultWhiteTexture));
+            item.textureFlags = glm::uvec4(textureFlags, 0u, 0u, 0u);
+            materialTable[i] = item;
         }
 
         vmaFlushAllocation(allocator, globalMaterialTableAlloc, 0, bufferSize);
@@ -875,12 +935,14 @@ namespace rmRenderer
             uboDescriptorSetLayout,
             globalDescriptorSetLayout,
             iblDescriptorSetLayout,
+            LightManager::getInstance().getDescriptorSetLayout(),
+            ShadowManager::getInstance().getDescriptorSetLayout(),
         };
         vk::PushConstantRange renderablePushConstantRange{};
         renderablePushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment)
             .setOffset(0)
             .setSize(sizeof(RenderablePushConstants));
-        pipelineLayoutInfo.setSetLayoutCount(3)
+        pipelineLayoutInfo.setSetLayoutCount(static_cast<uint32_t>(sizeof(setLayouts) / sizeof(setLayouts[0])))
             .setSetLayouts(setLayouts)
             .setPushConstantRangeCount(1)
             .setPPushConstantRanges(&renderablePushConstantRange);
@@ -983,6 +1045,95 @@ namespace rmRenderer
         auto [res1, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(res1);
         this->pipeline_rect = pipeline;
+    }
+
+    void ForwardRenderer::setupStaticLights()
+    {
+        LightManager &lightManager = LightManager::getInstance();
+        ShadowManager &shadowManager = ShadowManager::getInstance();
+
+        lightManager.clearAllLights();
+
+        DirectionalLight sunLight{};
+        sunLight.direction = glm::vec3(-0.35f, -1.0f, -0.25f);
+        sunLight.intensity = 4.0f;
+        sunLight.color = glm::vec3(1.0f, 0.96f, 0.88f);
+        sunLight.shadow.enabled = true;
+        sunLight.shadow.type = ShadowType::CSM;
+        sunLight.shadow.resolution = 2048;
+        sunLight.shadow.cascadeCount = MaxShadowCascades;
+        sunLight.shadow.depthBias = 0.0015f;
+        sunLight.shadow.normalBias = 0.01f;
+        lightManager.addDirectionalLight(sunLight);
+
+        PointLight pointLight{};
+        pointLight.position = glm::vec3(0.0f, 4.5f, 0.0f);
+        pointLight.intensity = 450.0f;
+        pointLight.color = glm::vec3(1.0f, 0.82f, 0.62f);
+        pointLight.range = 16.0f;
+        pointLight.shadow.enabled = true;
+        pointLight.shadow.type = ShadowType::ShadowCubemap;
+        pointLight.shadow.resolution = 1024;
+        pointLight.shadow.nearPlane = 0.1f;
+        pointLight.shadow.farPlane = pointLight.range;
+        pointLight.shadow.depthBias = 0.003f;
+        pointLight.shadow.normalBias = 0.02f;
+        lightManager.addPointLight(pointLight);
+
+        SpotLight spotLight{};
+        spotLight.position = glm::vec3(-4.5f, 8.5f, 3.0f);
+        spotLight.direction = glm::normalize(glm::vec3(0.45f, -1.0f, -0.25f));
+        spotLight.intensity = 650.0f;
+        spotLight.color = glm::vec3(0.78f, 0.88f, 1.0f);
+        spotLight.innerConeAngle = glm::radians(18.0f);
+        spotLight.outerConeAngle = glm::radians(30.0f);
+        spotLight.range = 24.0f;
+        spotLight.shadow.enabled = true;
+        spotLight.shadow.type = ShadowType::ShadowMap2D;
+        spotLight.shadow.resolution = 1024;
+        spotLight.shadow.nearPlane = 0.1f;
+        spotLight.shadow.farPlane = spotLight.range;
+        spotLight.shadow.depthBias = 0.002f;
+        spotLight.shadow.normalBias = 0.015f;
+        lightManager.addSpotLight(spotLight);
+
+        // upload light data to GPU and rebuild shadow data
+        shadowManager.rebuildShadowData(
+            lightManager.getMutableDirectionalLights(),
+            lightManager.getMutablePointLights(),
+            lightManager.getMutableSpotLights());
+        lightManager.rebuildGPUData();
+        lightManager.uploadGPUData();
+    }
+
+    // temp function to record shadow caster draw commands for all renderables in the scene
+    // should be removed after mesh-input pipeline is refactored
+    void ForwardRenderer::recordShadowCasters(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout shadowPipelineLayout,
+        const glm::mat4 &lightViewProj)
+    {
+        for (const Renderable &renderable : sceneRenderables)
+        {
+            const GPUMesh &gpuMesh = gpuMeshes[renderable.meshIndex];
+            commandBuffer.bindVertexBuffers(0, vertexBuffer, gpuMesh.vertexBufferOffset);
+            commandBuffer.bindIndexBuffer(indexBuffer, gpuMesh.indexBufferOffset, vk::IndexType::eUint32);
+
+            ShadowPassPushConstants shadowPushConstants{};
+            shadowPushConstants.model = renderable.transform;
+            shadowPushConstants.lightViewProj = lightViewProj;
+            commandBuffer.pushConstants(
+                shadowPipelineLayout,
+                vk::ShaderStageFlagBits::eVertex,
+                0,
+                sizeof(ShadowPassPushConstants),
+                &shadowPushConstants);
+
+            for (const PrimitiveDrawInfo &drawInfo : primitiveDrawInfos[renderable.meshIndex])
+            {
+                commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
+            }
+        }
     }
 
     void ForwardRenderer::createSkyboxPipeline()

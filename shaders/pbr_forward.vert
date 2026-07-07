@@ -12,10 +12,12 @@ layout(location = 2) out vec2 outTexCoord;
 layout(location = 3) out vec3 outTangent;
 layout(location = 4) out vec3 outBitangent;
 
-layout(set = 0, binding = 0) uniform UniformBufferObject {
+layout(set = 0, binding = 0) uniform UniformBufferObject
+{
     vec3 cameraPos;
     mat4 view;
     mat4 proj;
+    uint iblPrefilterMipLevels;
 } ubo;
 
 layout(push_constant) uniform RenderablePushConstants {

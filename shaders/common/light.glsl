@@ -1,50 +1,50 @@
 #ifndef COMMON_LIGHT_GLSL
 #define COMMON_LIGHT_GLSL
 
-// cpp defined
-// struct PointLight
-// {
-//     glm::vec3 position;
-//     float intensity;
-//     glm::vec3 color;
-//     float _padding;
-// };
-
-// struct DirectionalLight
-// {
-//     glm::vec3 direction;
-//     float intensity;
-//     glm::vec3 color;
-//     float _padding;
-// };
-
-// struct SpotLight
-// {
-//     glm::vec3 position;
-//     float intensity;
-//     glm::vec3 direction;
-//     float innerConeAngle;
-//     glm::vec3 color;
-//     float outerConeAngle;
-// };
-struct PointLight
-{
-    vec4 positionIntensity; // w component is intensity
-    vec4 color;
-};
-
 struct DirectionalLight
 {
-    vec4 directionIntensity; // w component is intensity
-    vec4 color;
+    vec4 directionIntensity;
+    vec4 colorShadow;
+    uvec4 shadowInfo;
+};
+
+struct PointLight
+{
+    vec4 positionIntensity;
+    vec4 colorRange;
+    uvec4 shadowInfo;
 };
 
 struct SpotLight
 {
-    vec4 positionIntensity; // w component is intensity
-    vec4 directionInnerCone; // w component is inner cone angle (in radians)
-    vec4 colorOuterCone; // w component is outer cone angle (in radians)
+    vec4 positionIntensity;
+    vec4 directionInnerCone;
+    vec4 colorOuterCone;
+    vec4 rangeShadow;
+    uvec4 shadowInfo;
 };
 
+// Shadow data structures
+struct CSMShadowData
+{
+    mat4 lightViewProj[4];
+    vec4 cascadeSplits;
+    vec4 bias;
+    uvec4 metadata;
+};
+
+struct PointShadowData
+{
+    mat4 lightViewProj[6];
+    vec4 positionFar;
+    vec4 bias;
+};
+
+struct SpotShadowData
+{
+    mat4 lightViewProj;
+    vec4 params;
+    vec4 bias;
+};
 
 #endif // COMMON_LIGHT_GLSL

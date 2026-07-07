@@ -1,34 +1,25 @@
 #ifndef COMMON_MATERIAL_GLSL
 #define COMMON_MATERIAL_GLSL
 
-// struct GlobalMaterialTableItem(cpp defined)
-// {
-//     glm::vec4 baseColorFactor; // RGBA
-//     float metallicFactor;
-//     float roughnessFactor;
-//     uint32_t baseColorTextureIndex; // index into the global texture table, -1 if not used
-//     uint32_t baseColorTextureSamplerIndex;
-//     uint32_t metallicRoughnessTextureIndex;
-//     uint32_t metallicRoughnessTextureSamplerIndex; 
-//     uint32_t normalTextureIndex; 
-//     uint32_t normalTextureSamplerIndex;
-//     uint32_t emissiveTextureIndex;
-//     uint32_t emissiveTextureSamplerIndex;
-// };
+const uint MATERIAL_TEXTURE_FLAG_BASE_COLOR = 1u << 0;
+const uint MATERIAL_TEXTURE_FLAG_METALLIC_ROUGHNESS = 1u << 1;
+const uint MATERIAL_TEXTURE_FLAG_NORMAL = 1u << 2;
+const uint MATERIAL_TEXTURE_FLAG_EMISSIVE = 1u << 3;
+
+// Must match GlobalMaterialTableItem in forward_renderer.cpp.
+// std430 array stride is 80 bytes: 5 * 16-byte fields.
 struct globalMaterialTableEntry
 {
     vec4 baseColorFactor; // RGBA
-    float metallicFactor;
-    float roughnessFactor;
-
-    int baseColorTextureIndex;
-    int baseColorTextureSamplerIndex;
-    int metallicRoughnessTextureIndex;
-    int metallicRoughnessTextureSamplerIndex;
-    int normalTextureIndex;
-    int normalTextureSamplerIndex;
-    int emissiveTextureIndex;
-    int emissiveTextureSamplerIndex;
+    vec4 materialFactors; // x: metallic, y: roughness
+    uvec4 textureIndices0; // x: base color texture, y: base color sampler, z: metallic roughness texture, w: metallic roughness sampler
+    uvec4 textureIndices1; // x: normal texture, y: normal sampler, z: emissive texture, w: emissive sampler
+    uvec4 textureFlags; // x: material texture flags
 };
+
+bool HasMaterialTexture(globalMaterialTableEntry material, uint flag)
+{
+    return (material.textureFlags.x & flag) != 0u;
+}
 
 #endif // COMMON_MATERIAL_GLSL

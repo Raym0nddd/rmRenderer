@@ -24,7 +24,7 @@ namespace GLTFLoader
         auto it = primitive.attributes.find(attributeName);
         if (it == primitive.attributes.end())
         {
-            LOG_WARN("GLTF Primitive is missing attribute: {}", attributeName.c_str());
+            LOG_TRACE("GLTF Primitive is missing attribute: {}", attributeName.c_str());
             return false;
         }
 
@@ -207,16 +207,20 @@ namespace GLTFLoader
         for (const auto &image : model.images)
         {
             // LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}, channels {}, bits per channel {}",
-                    //   image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
+            //   image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
 
             rmRenderer::Image img;
             img.name = image.name == "" ? image.uri : image.name; // Use name if available, otherwise use URI
+            img.uri = image.uri;
             img.width = image.width;
             img.height = image.height;
             img.componentCount = image.component;
             img.bitsPerComponent = image.bits;
-            img.isSRGB = (image.name.find("baseColor") != std::string::npos) || (image.uri.find("baseColor") != std::string::npos);
-            img.data = image.image; // Assuming the image data is already in RGBA8 format
+            img.isSRGB = false;
+            img.isHDR = image.bits > 8;
+            img.format = image.bits > 16 ? rmRenderer::Image::Format::RGBA32F : img.isHDR ? rmRenderer::Image::Format::RGBA16F
+                                                                                          : rmRenderer::Image::Format::RGBA8;
+            img.data = image.image; // tinygltf provides decoded pixel data
             outImages.push_back(std::move(img));
         }
 
@@ -236,6 +240,96 @@ namespace GLTFLoader
         return true;
     }
 
+    enum class GLTFTextureColorSpace
+    {
+        Unknown,
+        Linear,
+        SRGB,
+    };
+
+    // Mark the color space of a GLTF texture based on its usage in the material
+    static void MarkGLTFTextureColorSpace(
+        const tinygltf::Model &model,
+        int textureIndex,
+        GLTFTextureColorSpace requestedColorSpace,
+        const char *usageName,
+        std::vector<rmRenderer::Image> &images,
+        std::vector<GLTFTextureColorSpace> &imageColorSpaces)
+    {
+        // no texture assigned, nothing to do
+        if (textureIndex < 0)
+        {
+            return;
+        }
+
+        if (textureIndex >= static_cast<int>(model.textures.size()))
+        {
+            LOG_WARN("GLTF texture index {} for {} is out of range", textureIndex, usageName);
+            return;
+        }
+
+        const int sourceIndex = model.textures[textureIndex].source;
+        if (sourceIndex < 0 || sourceIndex >= static_cast<int>(images.size()))
+        {
+            LOG_WARN("GLTF image source index {} for {} is out of range", sourceIndex, usageName);
+            return;
+        }
+
+        GLTFTextureColorSpace &currentColorSpace = imageColorSpaces[sourceIndex];
+        if (currentColorSpace != GLTFTextureColorSpace::Unknown && currentColorSpace != requestedColorSpace)
+        {
+            LOG_WARN("GLTF image {} is used by both sRGB and linear material slots; keeping first color-space assignment", sourceIndex);
+            return;
+        }
+
+        currentColorSpace = requestedColorSpace;
+        images[sourceIndex].isSRGB = requestedColorSpace == GLTFTextureColorSpace::SRGB;
+    }
+
+    static void MarkGLTFMaterialTextureColorSpaces(
+        const tinygltf::Model &model,
+        std::vector<rmRenderer::Image> &images)
+    {
+        std::vector<GLTFTextureColorSpace> imageColorSpaces(images.size(), GLTFTextureColorSpace::Unknown);
+        for (const tinygltf::Material &material : model.materials)
+        {
+            MarkGLTFTextureColorSpace(
+                model,
+                material.pbrMetallicRoughness.baseColorTexture.index,
+                GLTFTextureColorSpace::SRGB,
+                "baseColorTexture",
+                images,
+                imageColorSpaces);
+            MarkGLTFTextureColorSpace(
+                model,
+                material.pbrMetallicRoughness.metallicRoughnessTexture.index,
+                GLTFTextureColorSpace::Linear,
+                "metallicRoughnessTexture",
+                images,
+                imageColorSpaces);
+            MarkGLTFTextureColorSpace(
+                model,
+                material.normalTexture.index,
+                GLTFTextureColorSpace::Linear,
+                "normalTexture",
+                images,
+                imageColorSpaces);
+            MarkGLTFTextureColorSpace(
+                model,
+                material.emissiveTexture.index,
+                GLTFTextureColorSpace::SRGB,
+                "emissiveTexture",
+                images,
+                imageColorSpaces);
+            MarkGLTFTextureColorSpace(
+                model,
+                material.occlusionTexture.index,
+                GLTFTextureColorSpace::Linear,
+                "occlusionTexture",
+                images,
+                imageColorSpaces);
+        }
+    }
     static void ProcessGLTFNode(
         const tinygltf::Model &model,
         int nodeIndex,
@@ -291,14 +385,14 @@ namespace GLTFLoader
         const tinygltf::Material &gltfMaterial,
         rmRenderer::PBRMaterial &outMaterial)
     {
-        outMaterial.baseColorTexture.imageIndex = 0;
-        outMaterial.baseColorTexture.samplerIndex = 0;
-        outMaterial.metallicRoughnessTexture.imageIndex = 0;
-        outMaterial.metallicRoughnessTexture.samplerIndex = 0;
-        outMaterial.normalTexture.imageIndex = 0;
-        outMaterial.normalTexture.samplerIndex = 0;
-        outMaterial.emissiveTexture.imageIndex = 0;
-        outMaterial.emissiveTexture.samplerIndex = 0;
+        outMaterial.baseColorTexture.imageIndex = -1;
+        outMaterial.baseColorTexture.samplerIndex = -1;
+        outMaterial.metallicRoughnessTexture.imageIndex = -1;
+        outMaterial.metallicRoughnessTexture.samplerIndex = -1;
+        outMaterial.normalTexture.imageIndex = -1;
+        outMaterial.normalTexture.samplerIndex = -1;
+        outMaterial.emissiveTexture.imageIndex = -1;
+        outMaterial.emissiveTexture.samplerIndex = -1;
 
         // LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
         outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
@@ -382,6 +476,7 @@ namespace GLTFLoader
 
         // 1. Process Materials
         CacheGLTFImagesSamplers(model, images, samplers); // Cache images and samplers first for later use in materials
+        MarkGLTFMaterialTextureColorSpaces(model, images);  // Mark the color space of images based on their usage in materials
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;

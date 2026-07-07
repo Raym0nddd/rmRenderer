@@ -39,6 +39,12 @@ namespace rmRenderer
         bool createIBLDescriptorSet();
         void createGraphicsPipeline();
 
+        void setupStaticLights();
+        void recordShadowCasters(
+            vk::CommandBuffer commandBuffer,
+            vk::PipelineLayout shadowPipelineLayout,
+            const glm::mat4 &lightViewProj);
+
         void createSkyboxPipeline();
 
         vk::ShaderModule forward_vert;
