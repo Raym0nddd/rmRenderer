@@ -97,6 +97,7 @@ static rmRenderer::Texture appendDefaultWhiteTexture(
     std::vector<rmRenderer::Image> &images,
     std::vector<rmRenderer::Sampler> &samplers)
 {
+    // default white texture
     rmRenderer::Image image{};
     image.format = rmRenderer::Image::Format::RGBA8;
     image.name = "__default_white_1x1";
@@ -109,15 +110,16 @@ static rmRenderer::Texture appendDefaultWhiteTexture(
     image.isHDR = false;
     image.data = {255, 255, 255, 255};
 
+    // default sampler
     rmRenderer::Sampler sampler{};
     sampler.minFilter = rmRenderer::Sampler::Filter::Linear;
     sampler.magFilter = rmRenderer::Sampler::Filter::Linear;
     sampler.wrapS = rmRenderer::Sampler::WrapMode::Repeat;
     sampler.wrapT = rmRenderer::Sampler::WrapMode::Repeat;
     sampler.wrapR = rmRenderer::Sampler::WrapMode::Repeat;
-    sampler.mipmapMode = rmRenderer::Sampler::MipmapMode::None;
+    sampler.mipmapMode = rmRenderer::Sampler::MipmapMode::Linear;
     sampler.minLod = 0.0f;
-    sampler.maxLod = 0.0f;
+    sampler.maxLod = rmRenderer::SamplerLodClampNone;
 
     rmRenderer::Texture texture{};
     texture.imageIndex = static_cast<int>(images.size());
@@ -196,8 +198,10 @@ namespace rmRenderer
             sceneMeshes, sceneMaterials,
             loadedImages, loadedSamplers);
         defaultWhiteTexture = appendDefaultWhiteTexture(loadedImages, loadedSamplers);  // append a default white texture
-        UploadManager::getInstance().uploadAllImagesToGPU(loadedImages, gpuImages);
-        UploadManager::getInstance().uploadAllSamplersToGPU(loadedSamplers, gpuSamplers);
+
+        // upload all images and samplers to GPU
+        RM_ASSERT(UploadManager::getInstance().uploadAllImagesToGPU(loadedImages, gpuImages), "Failed to upload images to GPU!");
+        RM_ASSERT(UploadManager::getInstance().uploadAllSamplersToGPU(loadedSamplers, gpuSamplers), "Failed to upload samplers to GPU!");
 
         auto extent = VulkanManager::getInstance().getSwapchainExtent();
         camera = Camera(glm::radians(60.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 80.0f)
@@ -326,7 +330,7 @@ namespace rmRenderer
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
 
-        // test light and shadow features
+        // updatel lighting data and record shadow passes
         LightManager &lightManager = LightManager::getInstance();
         ShadowManager &shadowManager = ShadowManager::getInstance();
         shadowManager.updateShadowMatrices(

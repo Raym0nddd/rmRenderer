@@ -146,15 +146,57 @@ namespace GLTFLoader
         return true;
     }
 
+    static rmRenderer::Image::Format SetGLTFImageFormat(int componentCount, int bitsPerComponent)
+    {
+        if (bitsPerComponent == 8)
+        {
+            switch (componentCount)
+            {
+            case 1:
+                return rmRenderer::Image::Format::R8;
+            case 2:
+                return rmRenderer::Image::Format::RG8;
+            case 3:
+                return rmRenderer::Image::Format::RGB8;
+            case 4:
+                return rmRenderer::Image::Format::RGBA8;
+            default:
+                break;
+            }
+        }
+
+        if (bitsPerComponent == 16)
+        {
+            switch (componentCount)
+            {
+            case 1:
+                return rmRenderer::Image::Format::R16;
+            case 2:
+                return rmRenderer::Image::Format::RG16;
+            case 3:
+                return rmRenderer::Image::Format::RGB16;
+            case 4:
+                return rmRenderer::Image::Format::RGBA16;
+            default:
+                break;
+            }
+        }
+
+        LOG_WARN("Unsupported GLTF image CPU format: components {}, bits per component {}", componentCount, bitsPerComponent);
+        return rmRenderer::Image::Format::Unknown;
+    }
+
     static bool CacheGLTFImagesSamplers(
         const tinygltf::Model &model,
         std::vector<rmRenderer::Image> &outImages,
         std::vector<rmRenderer::Sampler> &outSamplers)
     {
-        auto switchFilterEnum = [](int filter) -> rmRenderer::Sampler::Filter
+        auto switchFilterEnum = [](int filter, rmRenderer::Sampler::Filter defaultFilter) -> rmRenderer::Sampler::Filter
         {
             switch (filter)
             {
+            case -1:
+                return defaultFilter;
             case TINYGLTF_TEXTURE_FILTER_NEAREST:
             case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_NEAREST:
             case TINYGLTF_TEXTURE_FILTER_NEAREST_MIPMAP_LINEAR:
@@ -165,7 +207,7 @@ namespace GLTFLoader
                 return rmRenderer::Sampler::Filter::Linear;
             default:
                 LOG_WARN("Unsupported texture filter: {}, defaulting to Linear", filter);
-                return rmRenderer::Sampler::Filter::Linear; // Mipmap filters will be handled separately
+                return defaultFilter;
             }
         };
 
@@ -173,6 +215,8 @@ namespace GLTFLoader
         {
             switch (filter)
             {
+            case -1:
+                return rmRenderer::Sampler::MipmapMode::Linear;
             case TINYGLTF_TEXTURE_FILTER_NEAREST:
             case TINYGLTF_TEXTURE_FILTER_LINEAR:
                 return rmRenderer::Sampler::MipmapMode::None;
@@ -183,12 +227,12 @@ namespace GLTFLoader
             case TINYGLTF_TEXTURE_FILTER_LINEAR_MIPMAP_LINEAR:
                 return rmRenderer::Sampler::MipmapMode::Linear;
             default:
-                LOG_ERROR("Unsupported texture filter for mipmap mode: {}", filter);
-                return rmRenderer::Sampler::MipmapMode::None; // Default to no mipmaps
+                LOG_WARN("Unsupported texture filter for mipmap mode: {}, defaulting to Linear mipmap", filter);
+                return rmRenderer::Sampler::MipmapMode::Linear;
             }
         };
 
-        auto switchWrapEnum = [](int wrap) -> rmRenderer::Sampler::WrapMode
+        auto switchWrapEnum = [](int wrap, rmRenderer::Sampler::WrapMode defaultWrap) -> rmRenderer::Sampler::WrapMode
         {
             switch (wrap)
             {
@@ -199,8 +243,8 @@ namespace GLTFLoader
             case TINYGLTF_TEXTURE_WRAP_CLAMP_TO_EDGE:
                 return rmRenderer::Sampler::WrapMode::ClampToEdge;
             default:
-                LOG_ERROR("Unsupported texture wrap mode: {}", wrap);
-                return rmRenderer::Sampler::WrapMode::ClampToEdge; // Default to clamp to edge
+                LOG_WARN("Unsupported texture wrap mode: {}, using default wrap mode", wrap);
+                return defaultWrap;
             }
         };
 
@@ -218,8 +262,7 @@ namespace GLTFLoader
             img.bitsPerComponent = image.bits;
             img.isSRGB = false;
             img.isHDR = image.bits > 8;
-            img.format = image.bits > 16 ? rmRenderer::Image::Format::RGBA32F : img.isHDR ? rmRenderer::Image::Format::RGBA16F
-                                                                                          : rmRenderer::Image::Format::RGBA8;
+            img.format = SetGLTFImageFormat(image.component, image.bits);
             img.data = image.image; // tinygltf provides decoded pixel data
             outImages.push_back(std::move(img));
         }
@@ -230,10 +273,15 @@ namespace GLTFLoader
 
             rmRenderer::Sampler s;
             s.mipmapMode = switchMipmapModeEnum(sampler.minFilter);
-            s.minFilter = switchFilterEnum(sampler.minFilter);
-            s.magFilter = switchFilterEnum(sampler.magFilter);
-            s.wrapS = switchWrapEnum(sampler.wrapS);
-            s.wrapT = switchWrapEnum(sampler.wrapT);
+            s.minFilter = switchFilterEnum(sampler.minFilter, rmRenderer::Sampler::Filter::Linear);
+            s.magFilter = switchFilterEnum(sampler.magFilter, rmRenderer::Sampler::Filter::Linear);
+            s.wrapS = switchWrapEnum(sampler.wrapS, rmRenderer::Sampler::WrapMode::Repeat);
+            s.wrapT = switchWrapEnum(sampler.wrapT, rmRenderer::Sampler::WrapMode::Repeat);
+            s.wrapR = rmRenderer::Sampler::WrapMode::Repeat;
+            s.minLod = 0.0f;
+            s.maxLod = s.mipmapMode == rmRenderer::Sampler::MipmapMode::None
+                            ? 0.0f
+                            : rmRenderer::SamplerLodClampNone;
             outSamplers.push_back(std::move(s));
         }
 
@@ -330,6 +378,7 @@ namespace GLTFLoader
                 imageColorSpaces);
         }
     }
+
     static void ProcessGLTFNode(
         const tinygltf::Model &model,
         int nodeIndex,

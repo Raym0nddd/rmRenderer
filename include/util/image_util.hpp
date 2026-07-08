@@ -9,14 +9,6 @@ namespace rmRenderer::ImageUtil
 {
     void createImage(
         VmaAllocator allocator,
-        const Image &image,
-        vk::ImageUsageFlags usage,
-        vk::Image &vkImage,
-        vk::ImageCreateInfo &imageInfo,
-        VmaAllocation &allocation);
-
-    void createImage(
-        VmaAllocator allocator,
         const GPUImageDesc &gpuImageDesc,
         GPUImage &gpuImage);
 

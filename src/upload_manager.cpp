@@ -1,12 +1,31 @@
 #include "vulkan_manager.hpp"
 #include "upload_manager.hpp"
 #include "macro.hpp"
+#include "mipmap/mipmap_generator.hpp"
 #include "util/image_util.hpp"
 
 #include <tuple>
 
 namespace rmRenderer
 {
+    static bool SelectRendererVkFormat(const Image &image, vk::Format &format)
+    {
+        if (image.format != Image::Format::RGBA8 ||
+            image.componentCount != 4 ||
+            image.bitsPerComponent != 8)
+        {
+            LOG_ERROR(
+                "Unsupported image format for renderer upload: components {}, bits per component {}",
+                image.componentCount,
+                image.bitsPerComponent);
+            return false;
+        }
+
+        // currently only support RGBA8 format for renderer upload
+        format = image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
+        return true;
+    }
+
     void UploadManager::init()
     {
         device = VulkanManager::getInstance().getDevice();
@@ -61,7 +80,45 @@ namespace rmRenderer
         }
     }
 
-    // TODO: may split to image_util.cpp
+    bool UploadManager::uploadImageToGPU(
+        const Image &image,
+        GPUImage &gpuImage)
+    {
+        vk::Format imageFormat = vk::Format::eUndefined;
+        if (!SelectRendererVkFormat(image, imageFormat))
+        {
+            return false;
+        }
+
+        GPUImageDesc imageDesc{};
+        imageDesc.width = static_cast<uint32_t>(image.width);
+        imageDesc.height = static_cast<uint32_t>(image.height);
+        imageDesc.depth = 1;
+        imageDesc.mipLevels = MipmapGenerator::calculateMipLevels(imageDesc.width, imageDesc.height);
+        imageDesc.arrayLayers = 1;
+        imageDesc.format = imageFormat;
+        imageDesc.imageType = vk::ImageType::e2D;
+        imageDesc.viewType = vk::ImageViewType::e2D;
+        imageDesc.usage = vk::ImageUsageFlagBits::eSampled |
+                          vk::ImageUsageFlagBits::eTransferSrc |
+                          vk::ImageUsageFlagBits::eTransferDst;
+
+        ImageUtil::createImage(allocator, imageDesc, gpuImage);
+
+        // transfer image data to GPU using staging buffer
+        size_t imageDataSize = image.width * image.height * image.componentCount * (image.bitsPerComponent / 8);
+        if (imageDataSize > stagingBufferSize)
+        {
+            resizeStagingBuffer(imageDataSize);
+        }
+        transferImageData(image, gpuImage);
+        MipmapGenerator::getInstance().generateMipmaps(gpuImage);
+
+        // LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
+                //   image.name, image.width, image.height, vk::to_string(imageDesc.format).c_str(), imageDataSize);
+        return true;
+    }
+
     bool UploadManager::uploadAllImagesToGPU(
         const std::vector<Image> &images,
         std::vector<GPUImage> &gpuImages)
@@ -69,53 +126,16 @@ namespace rmRenderer
         for (const auto &image : images)
         {
             GPUImage gpuImage{};
-            vk::ImageCreateInfo imageInfo{};
-            imageInfo.setImageType(vk::ImageType::e2D)
-                .setFormat(image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm)
-                .setExtent({static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), 1})
-                .setMipLevels(1)
-                .setArrayLayers(1)
-                .setSamples(vk::SampleCountFlagBits::e1)
-                .setTiling(vk::ImageTiling::eOptimal)
-                .setUsage(vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst)
-                .setSharingMode(vk::SharingMode::eExclusive)
-                .setInitialLayout(vk::ImageLayout::eUndefined);
-
-            ImageUtil::createImage(
-                allocator,
-                image,
-                vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst,
-                gpuImage.image,
-                imageInfo,
-                gpuImage.allocation);
-
-            // transfer image data to GPU using staging buffer
-            size_t imageDataSize = image.width * image.height * image.componentCount * (image.bitsPerComponent / 8);
-            if (imageDataSize > stagingBufferSize)
+            if (!uploadImageToGPU(image, gpuImage))
             {
-                resizeStagingBuffer(imageDataSize);
+                return false;
             }
-            transferImageData(image, gpuImage);
-
-            // create image view for simplicity
-            vk::ImageViewCreateInfo viewInfo{};
-            viewInfo.setImage(gpuImage.image)
-                .setViewType(vk::ImageViewType::e2D)
-                .setFormat(imageInfo.format)
-                .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1});
-            auto [res, imageView] = device.createImageView(viewInfo);
-            VK_CHECK(res);
-            gpuImage.imageView = imageView;
 
             gpuImages.push_back(gpuImage);
-
-            // LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
-                    //   image.name, image.width, image.height, vk::to_string(imageInfo.format).c_str(), imageDataSize);
         }
         return true;
     }
 
-    // TODO: maybe split to sampler_util.cpp
     bool UploadManager::uploadAllSamplersToGPU(
         const std::vector<Sampler> &samplers,
         std::vector<GPUSampler> &gpuSamplers)
@@ -123,7 +143,10 @@ namespace rmRenderer
         for (const auto &sampler : samplers)
         {
             GPUSampler gpuSampler{};
-            createSampler(sampler, gpuSampler);
+            if (!uploadSamplerToGPU(sampler, gpuSampler))
+            {
+                return false;
+            }
             gpuSamplers.push_back(gpuSampler);
         }
         return true;
@@ -227,7 +250,7 @@ namespace rmRenderer
         VK_CHECK(res);
     }
 
-    void UploadManager::createSampler(
+    bool UploadManager::uploadSamplerToGPU(
         const Sampler &sampler,
         GPUSampler &gpuSampler)
     {
@@ -274,11 +297,12 @@ namespace rmRenderer
             }
         };
 
+        const float maxLod = sampler.mipmapMode == Sampler::MipmapMode::None ? 0.0f : sampler.maxLod;
         gpuSampler.samplerInfo.setMagFilter(convertFilter(sampler.magFilter))
             .setMinFilter(convertFilter(sampler.minFilter))
             .setAddressModeU(convertWrapMode(sampler.wrapS))
             .setAddressModeV(convertWrapMode(sampler.wrapT))
-            .setAddressModeW(convertWrapMode(sampler.wrapT)) // treat wrapT as wrapR for 2D sampler
+            .setAddressModeW(convertWrapMode(sampler.wrapR))
             .setAnisotropyEnable(false)
             .setMaxAnisotropy(1.0f)
             .setBorderColor(vk::BorderColor::eIntOpaqueBlack)
@@ -287,11 +311,12 @@ namespace rmRenderer
             .setCompareOp(vk::CompareOp::eAlways)
             .setMipmapMode(convertMipmapMode(sampler.mipmapMode))
             .setMipLodBias(0.0f)
-            .setMinLod(0.0f)
-            .setMaxLod(0.0f);
+            .setMinLod(sampler.minLod)
+            .setMaxLod(maxLod); // set maxLod to 0.0f if mipmapMode is None
         auto [res, vkSampler] = device.createSampler(gpuSampler.samplerInfo);
         VK_CHECK(res);
         gpuSampler.sampler = vkSampler;
+        return true;
     }
 
     void UploadManager::tryMapAndTransferBufferData(

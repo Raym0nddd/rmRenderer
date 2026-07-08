@@ -15,9 +15,15 @@ namespace rmRenderer
         void init();
         void cleanup();
 
+        bool uploadImageToGPU(
+            const Image &image,
+            GPUImage &gpuImage);
         bool uploadAllImagesToGPU(
             const std::vector<Image> &images, 
             std::vector<GPUImage> &gpuImages);
+        bool uploadSamplerToGPU(
+            const Sampler &sampler,
+            GPUSampler &gpuSampler);
         bool uploadAllSamplersToGPU(
             const std::vector<Sampler> &samplers, 
             std::vector<GPUSampler> &gpuSamplers);
@@ -37,10 +43,6 @@ namespace rmRenderer
             VmaMemoryUsage memoryUsage,
             vk::Buffer &buffer,
             VmaAllocation &allocation);
-
-        void createSampler(
-            const Sampler& sampler,
-            GPUSampler &gpuSampler);
 
         static void tryMapAndTransferBufferData(
             VmaAllocator allocator,

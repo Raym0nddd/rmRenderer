@@ -5,61 +5,6 @@
 
 namespace rmRenderer::ImageUtil
 {
-    // OBSOLETE!!!
-    // createImage with GPUImageDesc instead
-    void createImage(
-        VmaAllocator allocator,
-        const Image &image,
-        vk::ImageUsageFlags usage,
-        vk::Image &vkImage,
-        vk::ImageCreateInfo &imageInfo,
-        VmaAllocation &allocation)
-    {
-        auto selectImageFormat = [](const Image &image) -> vk::Format
-        {
-            if (image.bitsPerComponent != 8)
-            {
-                // FIXME: only support 8 bits per component for now, other formats can be added later
-                LOG_ERROR("Unsupported image format with bits per component: " + std::to_string(image.bitsPerComponent));
-                return vk::Format::eUndefined;
-            }
-
-            switch (image.componentCount)
-            {
-            case 1:
-                return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-            case 3:
-                return image.isSRGB ? vk::Format::eR8G8B8Srgb : vk::Format::eR8G8B8Unorm;
-            case 4:
-                return image.isSRGB ? vk::Format::eR8G8B8A8Srgb : vk::Format::eR8G8B8A8Unorm;
-            default:
-                LOG_ERROR("Unsupported image format with component count: " + std::to_string(image.componentCount));
-                return vk::Format::eUndefined;
-            }
-        };
-
-        imageInfo.setImageType(vk::ImageType::e2D)
-            .setExtent(vk::Extent3D{static_cast<uint32_t>(image.width), static_cast<uint32_t>(image.height), 1})
-            .setMipLevels(1)
-            .setArrayLayers(1)
-            .setFormat(selectImageFormat(image))
-            .setTiling(vk::ImageTiling::eOptimal)
-            .setUsage(usage)
-            .setSharingMode(vk::SharingMode::eExclusive)
-            .setInitialLayout(vk::ImageLayout::eUndefined);
-        VmaAllocationCreateInfo allocInfo{};
-        allocInfo.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-
-        auto res = vmaCreateImage(
-            allocator,
-            reinterpret_cast<const VkImageCreateInfo *>(&imageInfo),
-            &allocInfo,
-            reinterpret_cast<VkImage *>(&vkImage),
-            &allocation,
-            nullptr);
-        VK_CHECK(res);
-    }
-
     // create image & imageView with GPUImageDesc, more flexible and easier to use
     void createImage(
         VmaAllocator allocator,

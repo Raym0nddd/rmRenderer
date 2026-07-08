@@ -8,22 +8,23 @@
 
 namespace rmRenderer
 {
-    // TODO: currently only support generating mipmaps for cubemap images
-    // maybe optimized using SPD algorithm in the future
+    // Supports compute-based cubemap mipmap generation and transfer-blit Image2D mipmap generation.
+    // TODO: maybe optimize mipmap generation using SPD in the future.
     class MipmapGenerator : public Singleton<MipmapGenerator>
     {
     public:
         enum class MipmapType
         {
             Cubemap = 0,
-            Image2D, // TBD
+            Image2D,
             Count
         };
 
         bool init();
         bool cleanup();
 
-        // image usage must include eSampled and eStorage. Cubemap images must have 6 layers.
+        // Cubemap images must include eSampled and eStorage usage.
+        // Image2D mipmap generation uses transfer blits and requires eSampled, eTransferSrc and eTransferDst usage.
         void generateMipmaps(GPUImage &image);
         void generateMipmaps(
             GPUImage &image,
@@ -84,6 +85,17 @@ namespace rmRenderer
         bool createPipelineLayout();
         bool createPipeline();
         bool createSampler();
+
+        bool isCubemap(const GPUImage &image) const;
+        bool isImage2D(const GPUImage &image) const;
+        void generateCubemapMipmaps(
+            GPUImage &image,
+            vk::ImageLayout currentLayout,
+            vk::ImageLayout targetLayout);
+        void generateImage2DMipmaps(
+            GPUImage &image,
+            vk::ImageLayout currentLayout,
+            vk::ImageLayout targetLayout);
 
         uint32_t mipDimension(uint32_t baseDimension, uint32_t mipLevel)
         {

@@ -95,18 +95,43 @@ namespace rmRenderer
         if (image.desc.mipLevels <= 1)
             return;
 
-        // surpport cubemap mipmap generation first
-        if (image.desc.viewType != vk::ImageViewType::eCube ||
-            image.desc.arrayLayers != CubemapLayerCount)
+        if (isImage2D(image))
         {
-            LOG_ERROR("MipmapGenerator currently only supports cubemap images!");
+            generateImage2DMipmaps(image, currentLayout, targetLayout);
             return;
         }
 
+        if (isCubemap(image))
+        {
+            generateCubemapMipmaps(image, currentLayout, targetLayout);
+            return;
+        }
+
+        LOG_ERROR("Unsupported image type for mipmap generation!");
+    }
+
+    bool MipmapGenerator::isCubemap(const GPUImage &image) const
+    {
+        return image.desc.viewType == vk::ImageViewType::eCube &&
+               image.desc.arrayLayers == CubemapLayerCount;
+    }
+
+    bool MipmapGenerator::isImage2D(const GPUImage &image) const
+    {
+        return image.desc.imageType == vk::ImageType::e2D &&
+               image.desc.viewType == vk::ImageViewType::e2D &&
+               image.desc.arrayLayers == 1;
+    }
+
+    void MipmapGenerator::generateCubemapMipmaps(
+        GPUImage &image,
+        vk::ImageLayout currentLayout,
+        vk::ImageLayout targetLayout)
+    {
         if (!(image.desc.usage & vk::ImageUsageFlagBits::eSampled) ||
             !(image.desc.usage & vk::ImageUsageFlagBits::eStorage))
         {
-            LOG_ERROR("Mipmap image usage must include sampled and storage flags!");
+            LOG_ERROR("Cubemap mipmap image usage must include sampled and storage flags!");
             return;
         }
 
@@ -180,7 +205,7 @@ namespace rmRenderer
                     ImageUtil::cmdTransitionImageLayout(
                         cmd,
                         image,
-                        vk::ImageLayout::eUndefined,    // since we override the whole mip level, we can use undefined layout
+                        vk::ImageLayout::eUndefined,
                         vk::ImageLayout::eGeneral,
                         vk::PipelineStageFlagBits2::eAllCommands,
                         vk::AccessFlagBits2::eMemoryWrite,
@@ -276,6 +301,152 @@ namespace rmRenderer
         {
             device.destroyImageView(view);
         }
+    }
+
+    void MipmapGenerator::generateImage2DMipmaps(
+        GPUImage &image,
+        vk::ImageLayout currentLayout,
+        vk::ImageLayout targetLayout)
+    {
+        if (!(image.desc.usage & vk::ImageUsageFlagBits::eSampled) ||
+            !(image.desc.usage & vk::ImageUsageFlagBits::eTransferSrc) ||
+            !(image.desc.usage & vk::ImageUsageFlagBits::eTransferDst))
+        {
+            LOG_ERROR("Image2D mipmap image usage must include sampled, transfer src and transfer dst flags!");
+            return;
+        }
+
+        if (image.desc.width == 0 || image.desc.height == 0)
+        {
+            LOG_ERROR("Invalid Image2D size for mipmap generation!");
+            return;
+        }
+
+        if (currentLayout == vk::ImageLayout::eUndefined)
+        {
+            LOG_ERROR("Cannot generate Image2D mipmaps from an undefined base mip layout!");
+            return;
+        }
+
+        VulkanManager::getInstance().immediateSubmit(
+            QueueType::Transfer,
+            [&](vk::CommandBuffer cmd)
+            {
+                // 1. transition base mip level to transfer src optimal if needed
+                if (currentLayout != vk::ImageLayout::eTransferSrcOptimal)
+                {
+                    ImageUtil::cmdTransitionImageLayout(
+                        cmd,
+                        image,
+                        currentLayout,
+                        vk::ImageLayout::eTransferSrcOptimal,
+                        vk::PipelineStageFlagBits2::eAllCommands,
+                        vk::AccessFlagBits2::eMemoryRead | vk::AccessFlagBits2::eMemoryWrite,
+                        vk::PipelineStageFlagBits2::eTransfer,
+                        vk::AccessFlagBits2::eTransferRead,
+                        vk::ImageAspectFlagBits::eColor,
+                        0,
+                        1,
+                        0,
+                        1);
+                }
+
+                // 2. generate mipmaps for each level using transfer blits
+                for (uint32_t dstMipLevel = 1; dstMipLevel < image.desc.mipLevels; ++dstMipLevel)
+                {
+                    const uint32_t srcMipLevel = dstMipLevel - 1;
+                    const uint32_t srcWidth = mipDimension(image.desc.width, srcMipLevel);
+                    const uint32_t srcHeight = mipDimension(image.desc.height, srcMipLevel);
+                    const uint32_t dstWidth = mipDimension(image.desc.width, dstMipLevel);
+                    const uint32_t dstHeight = mipDimension(image.desc.height, dstMipLevel);
+
+                    ImageUtil::cmdTransitionImageLayout(
+                        cmd,
+                        image,
+                        vk::ImageLayout::eUndefined,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        vk::PipelineStageFlagBits2::eNone,
+                        vk::AccessFlagBits2::eNone,
+                        vk::PipelineStageFlagBits2::eTransfer,
+                        vk::AccessFlagBits2::eTransferWrite,
+                        vk::ImageAspectFlagBits::eColor,
+                        dstMipLevel,
+                        1,
+                        0,
+                        1);
+
+                    vk::ImageBlit blit{};
+                    blit.setSrcSubresource({vk::ImageAspectFlagBits::eColor, srcMipLevel, 0, 1})
+                        .setSrcOffsets({
+                            vk::Offset3D{0, 0, 0},
+                            vk::Offset3D{static_cast<int32_t>(srcWidth), static_cast<int32_t>(srcHeight), 1},
+                        })
+                        .setDstSubresource({vk::ImageAspectFlagBits::eColor, dstMipLevel, 0, 1})
+                        .setDstOffsets({
+                            vk::Offset3D{0, 0, 0},
+                            vk::Offset3D{static_cast<int32_t>(dstWidth), static_cast<int32_t>(dstHeight), 1},
+                        });
+
+                    cmd.blitImage(
+                        image.image,
+                        vk::ImageLayout::eTransferSrcOptimal,
+                        image.image,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        blit,
+                        vk::Filter::eLinear);
+
+                    // 3. transition src mip level to shader read-only optimal for sampling
+                    ImageUtil::cmdTransitionImageLayout(
+                        cmd,
+                        image,
+                        vk::ImageLayout::eTransferSrcOptimal,
+                        vk::ImageLayout::eShaderReadOnlyOptimal,
+                        vk::PipelineStageFlagBits2::eTransfer,
+                        vk::AccessFlagBits2::eTransferRead,
+                        vk::PipelineStageFlagBits2::eAllCommands,
+                        vk::AccessFlagBits2::eShaderSampledRead,
+                        vk::ImageAspectFlagBits::eColor,
+                        srcMipLevel,
+                        1,
+                        0,
+                        1);
+
+                    const bool isLastMip = dstMipLevel == image.desc.mipLevels - 1;
+                    ImageUtil::cmdTransitionImageLayout(
+                        cmd,
+                        image,
+                        vk::ImageLayout::eTransferDstOptimal,
+                        isLastMip ? vk::ImageLayout::eShaderReadOnlyOptimal : vk::ImageLayout::eTransferSrcOptimal,
+                        vk::PipelineStageFlagBits2::eTransfer,
+                        vk::AccessFlagBits2::eTransferWrite,
+                        isLastMip ? vk::PipelineStageFlagBits2::eAllCommands : vk::PipelineStageFlagBits2::eTransfer,
+                        isLastMip ? vk::AccessFlagBits2::eShaderSampledRead : vk::AccessFlagBits2::eTransferRead,
+                        vk::ImageAspectFlagBits::eColor,
+                        dstMipLevel,
+                        1,
+                        0,
+                        1);
+                }
+
+                // 4. transition the all mip level to the target layout if needed
+                if (targetLayout != vk::ImageLayout::eShaderReadOnlyOptimal)
+                {
+                    ImageUtil::cmdTransitionImageLayout(
+                        cmd,
+                        image,
+                        vk::ImageLayout::eShaderReadOnlyOptimal,
+                        targetLayout,
+                        vk::PipelineStageFlagBits2::eAllCommands,
+                        vk::AccessFlagBits2::eShaderSampledRead,
+                        vk::PipelineStageFlagBits2::eAllCommands,
+                        vk::AccessFlagBits2::eNone,
+                        vk::ImageAspectFlagBits::eColor,
+                        0,
+                        image.desc.mipLevels,
+                        0,
+                        1);
+                }
+            });
     }
 
     bool MipmapGenerator::ensureInitialized()

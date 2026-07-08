@@ -10,7 +10,7 @@
 namespace rmRenderer
 {
     #pragma region CPU Resources Abstraction
-    // TODO: only support RGBA8 format for now, other formats can be added later
+    // CPU-side texture reference loaded by asset loaders.
     struct Texture
     {
         int imageIndex;   // Index of the image in the GLTF model, used for caching
@@ -34,7 +34,15 @@ namespace rmRenderer
     {
         enum class Format
         {
+            Unknown,
+            R8,
+            RG8,
+            RGB8,
             RGBA8,
+            R16,
+            RG16,
+            RGB16,
+            RGBA16,
             RGBA16F,
             RGBA32F
         } format;
@@ -53,29 +61,42 @@ namespace rmRenderer
         std::vector<uint8_t> data;
     };
 
+    // CPU-side equivalent of Vulkan VK_LOD_CLAMP_NONE.
+    static constexpr float SamplerLodClampNone = VK_LOD_CLAMP_NONE;
+
     struct Sampler
     {
         enum class Filter
         {
             Nearest,
             Linear
-        } minFilter, magFilter;
+        };
+
+        Filter minFilter = Filter::Linear;
+        Filter magFilter = Filter::Linear;
 
         enum class WrapMode
         {
             Repeat,
             MirroredRepeat,
             ClampToEdge
-        } wrapS, wrapT, wrapR;
+        };
+
+        WrapMode wrapS = WrapMode::Repeat;
+        WrapMode wrapT = WrapMode::Repeat;
+        WrapMode wrapR = WrapMode::Repeat;
 
         enum class MipmapMode
         {
             None,
             Nearest,
             Linear
-        } mipmapMode;
+        };
 
-        float minLod, maxLod;
+        MipmapMode mipmapMode = MipmapMode::Linear;
+
+        float minLod = 0.0f;
+        float maxLod = SamplerLodClampNone;
     };
 
     struct Vertex
