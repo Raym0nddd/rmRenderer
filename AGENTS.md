@@ -38,6 +38,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - Use `TODO:` and `FIXME:` consistently.
 - Avoid adding new `#pragma region` blocks.
 - Keep formatting-only changes separate from functional changes when possible.
+- Function names should align with the function logic while remaining reasonably concise.
 
 ## Code Preferences
 

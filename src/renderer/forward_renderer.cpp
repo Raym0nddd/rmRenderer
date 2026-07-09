@@ -190,7 +190,7 @@ namespace rmRenderer
         Renderer::setup();
 
         LightManager::getInstance().init();
-        ShadowManager::getInstance().init();
+        ShadowManager::getInstance().init(MaxFramesInFlight);
 
         GLTFLoader::LoadGLTFModel(
             "assets/sponza-atrium-3/source/Sponza.gltf",
@@ -333,13 +333,15 @@ namespace rmRenderer
         // updatel lighting data and record shadow passes
         LightManager &lightManager = LightManager::getInstance();
         ShadowManager &shadowManager = ShadowManager::getInstance();
-        shadowManager.updateShadowMatrices(
+        shadowManager.updateFrameShadowData(
             lightManager.getDirectionalLights(),
             lightManager.getPointLights(),
             lightManager.getSpotLights(),
-            camera);
+            camera,
+            currentFrame);
         shadowManager.recordShadowPasses(
             commandBuffer,
+            currentFrame,
             lightManager.getDirectionalLights(),
             lightManager.getPointLights(),
             lightManager.getSpotLights(),
@@ -437,7 +439,7 @@ namespace rmRenderer
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 1, globalDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 2, iblDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 3, lightManager.getDescriptorSet(), {});
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowManager.getDescriptorSet(), {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowManager.getDescriptorSet(currentFrame), {});
 
         // 5. draw every renderable
         for (const Renderable &renderable : sceneRenderables)

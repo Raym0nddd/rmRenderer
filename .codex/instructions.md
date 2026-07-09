@@ -110,6 +110,14 @@
 - `#pragma region` / `#pragma endregion` 的缩进应在同一文件内保持一致；新增代码优先避免引入新的 region。
 - 格式化改动应尽量和功能改动分开提交或分步说明，避免掩盖 Vulkan 资源生命周期、descriptor、layout、shader 接口等实质改动。
 
+## 函数命名规范
+
+- 函数名应准确反映实际职责、数据范围和副作用，避免使用过宽的 `update*`、`upload*`、`Descriptor*` 等名称掩盖真实行为。
+- 涉及 descriptor 时，函数名应区分 descriptor set 创建、buffer binding 更新、image/sampler binding 更新；如果只更新某个 binding，应在名称中体现资源类型或 binding 语义。
+- 涉及多帧资源时，函数名或参数应体现 per-frame / all-frames 语义，例如当前帧上传与所有帧初始化上传应分开命名。
+- 涉及 Vulkan 资源生命周期时，`create`、`destroy`、`record`、`transition`、`upload`、`update` 等动词应和函数实际操作一致；如果函数会重建资源或刷新 descriptor，应在名称或调用点语义中可见。
+- 公共接口命名应比私有 helper 更严格，避免暴露容易误用的泛名；当函数只更新 settings、只更新矩阵、或同时更新并上传数据时，名称应覆盖完整职责。
+
 ## 代码偏好
 
 - 相比略长但职责清晰、数据流直接的函数，更不偏好拆分得过于细碎、需要频繁跳转才能理解上下文的函数。拆分函数应服务于真实复用、降低复杂度或明确边界，而不是为了追求形式上的短函数。

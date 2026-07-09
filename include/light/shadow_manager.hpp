@@ -22,7 +22,7 @@ namespace rmRenderer
     class ShadowManager : public Singleton<ShadowManager>
     {
     public:
-        void init();
+        void init(uint32_t frameCount);
         void cleanup();
 
         using ShadowCasterDrawCallback = std::function<void(
@@ -34,29 +34,30 @@ namespace rmRenderer
             std::vector<DirectionalLight> &directionalLights,
             std::vector<PointLight> &pointLights,
             std::vector<SpotLight> &spotLights);
-        void uploadGPUData();
-        void updateDescriptorSet();
+        void uploadShadowData(uint32_t frameIndex);
 
         void recordShadowPasses(
             vk::CommandBuffer commandBuffer,
+            uint32_t frameIndex,
             const std::vector<DirectionalLight> &directionalLights,
             const std::vector<PointLight> &pointLights,
             const std::vector<SpotLight> &spotLights,
             const ShadowCasterDrawCallback &drawCasters);
 
-        void updateShadowMatrices(
+        void updateFrameShadowData(
             const std::vector<DirectionalLight> &directionalLights,
             const std::vector<PointLight> &pointLights,
             const std::vector<SpotLight> &spotLights,
-            const Camera &camera);
+            const Camera &camera,
+            uint32_t frameIndex);
 
         uint32_t allocateDirectionalShadowSlot(const ShadowSettings &settings);
         uint32_t allocatePointShadowSlot(const ShadowSettings &settings);
         uint32_t allocateSpotShadowSlot(const ShadowSettings &settings);
 
-        void updateDirectionalShadowSlot(uint32_t slot, const ShadowSettings &settings);
-        void updatePointShadowSlot(uint32_t slot, const ShadowSettings &settings);
-        void updateSpotShadowSlot(uint32_t slot, const ShadowSettings &settings);
+        void updateDirectionalShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
+        void updatePointShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
+        void updateSpotShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
 
         void releaseDirectionalShadowSlot(uint32_t slot);
         void releasePointShadowSlot(uint32_t slot);
@@ -71,10 +72,10 @@ namespace rmRenderer
         vk::Extent2D getSpotShadowExtent(uint32_t slot) const;
 
         const GPUShadowData &getGPUShadowData() const { return gpuShadowData; }
-        const GPUBuffer &getShadowDataBuffer() const { return shadowDataBuffer; }
+        const GPUBuffer &getShadowDataBuffer(uint32_t frameIndex) const;
 
         vk::DescriptorSetLayout getDescriptorSetLayout() const { return descriptorSetLayout; }
-        vk::DescriptorSet getDescriptorSet() const { return descriptorSet; }
+        vk::DescriptorSet getDescriptorSet(uint32_t frameIndex) const;
 
         vk::PipelineLayout getShadowPipelineLayout() const { return shadowPipelineLayout; }
         vk::Pipeline getShadowPipeline() const { return shadowPipeline; }
@@ -92,30 +93,33 @@ namespace rmRenderer
             Spot,
         };
 
-        void createShadowDataBuffer();
+        void createShadowDataBuffers();
         void createDescriptorSetLayout();
-        void createDescriptorSet();
+        void createDescriptorSets();
+        void updateShadowDataBufferDescriptors();
         void createShadowPipelineLayout();
         void createShadowPipeline();
         void destroyGPUResources();
+        void uploadShadowDataToAllFrames();
 
         vk::Pipeline createDepthOnlyShadowPipeline(const char *vertexShaderPath);
 
         uint32_t allocateShadowSlot(ShadowSlotKind kind, ShadowSettings settings);
-        void updateShadowSlot(ShadowSlotKind kind, uint32_t slot, ShadowSettings settings);
+        void updateShadowSlotSettings(ShadowSlotKind kind, uint32_t slot, ShadowSettings settings);
         void releaseShadowSlot(ShadowSlotKind kind, uint32_t slot);
 
         ShadowMapSlot *getMutableShadowSlot(ShadowSlotKind kind, uint32_t slot);
         const ShadowMapSlot *getShadowSlot(ShadowSlotKind kind, uint32_t slot) const;
         uint32_t getShadowSlotCapacity(ShadowSlotKind kind) const;
-        uint32_t getShadowDescriptorBinding(ShadowSlotKind kind) const;
+        uint32_t getShadowMapDescriptorBinding(ShadowSlotKind kind) const;
         uint32_t getShadowLayerCount(ShadowSlotKind kind) const;
         vk::ImageViewType getShadowSampledViewType(ShadowSlotKind kind) const;
         vk::ImageCreateFlags getShadowImageCreateFlags(ShadowSlotKind kind) const;
 
         bool createShadowMapResource(ShadowSlotKind kind, const ShadowSettings &settings, GPUShadowMapResource &resource);
         void destroyShadowMapResource(GPUShadowMapResource &resource);
-        void updateShadowMapDescriptor(ShadowSlotKind kind, uint32_t slot, const GPUShadowMapResource &resource);
+        void updateShadowMapImageDescriptors(ShadowSlotKind kind, uint32_t slot, const GPUShadowMapResource &resource);
+        bool hasFrameResources(uint32_t frameIndex) const;
 
         void recordDirectionalShadowPasses(
             vk::CommandBuffer commandBuffer,
@@ -152,8 +156,9 @@ namespace rmRenderer
         glm::mat4 calculateSpotLightViewProj(const SpotLight &light) const;
 
         GPUShadowData gpuShadowData{};
-        GPUBuffer shadowDataBuffer{};
-        void *mappedShadowData = nullptr;
+        uint32_t framesInFlight = 0;
+        std::vector<GPUBuffer> shadowDataBuffers;
+        std::vector<void *> mappedShadowData;
 
         std::array<ShadowMapSlot, MaxDirectionalLights> directionalShadowSlots{};
         std::array<ShadowMapSlot, MaxPointLights> pointShadowSlots{};
@@ -163,7 +168,7 @@ namespace rmRenderer
         VmaAllocator allocator = nullptr;
         vk::DescriptorSetLayout descriptorSetLayout = nullptr;
         vk::DescriptorPool descriptorPool = nullptr;
-        vk::DescriptorSet descriptorSet = nullptr;
+        std::vector<vk::DescriptorSet> descriptorSets;
 
         vk::PipelineLayout shadowPipelineLayout = nullptr;
         vk::Pipeline shadowPipeline = nullptr;
