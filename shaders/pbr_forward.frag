@@ -314,8 +314,8 @@ void main()
 
     // DEBUG: raw baseColor texture after Vulkan sRGB decode. If the material has no baseColor texture,
     // show baseColorFactor so missing-texture materials are still identifiable.
-    outColor = vec4(HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_BASE_COLOR) ? baseColorTexel.rgb : material.baseColorFactor.rgb, 1.0);
-    return;
+    // outColor = vec4(HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_BASE_COLOR) ? baseColorTexel.rgb : material.baseColorFactor.rgb, 1.0);
+    // return;
 
     vec4 albedo = baseColorTexel * material.baseColorFactor;
     float roughness = max(material.materialFactors.y, 0.04);

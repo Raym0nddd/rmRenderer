@@ -6,6 +6,8 @@ Before working in this repository, read and follow:
 
 - `.codex/instructions.md`
 
+Read `.codex/instructions.md` explicitly as UTF-8. On Windows PowerShell 5.1, use `Get-Content -Encoding UTF8`; otherwise UTF-8 without BOM may be decoded with the local ANSI/GBK code page and appear garbled.
+
 If that file is unavailable or unreadable, continue with the rules in this file and mention the issue briefly.
 
 ## Communication
