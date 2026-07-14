@@ -29,6 +29,12 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - At the end of code changes, state that build was not run.
 - If a change has obvious compile or runtime risk, point out the risk and the suggested check.
 
+## Code Understanding Check
+
+- Do not start a post-change code understanding check automatically.
+- Start it only when the user explicitly requests a code understanding check or asks to be questioned about a code change.
+- Follow the detailed “代码修改理解检查” rules in `.codex/instructions.md`.
+
 ## Code Style
 
 - C++ and GLSL/Shader code use Allman braces by default.
