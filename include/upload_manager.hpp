@@ -67,12 +67,8 @@ namespace rmRenderer
         vk::CommandBuffer transferCommandBuffer;
         vk::Fence transferFence;
 
-        // temporary storage for loaded images and samplers, put them into SceneMgr later
-        inline static std::vector<Image> loadedImages;
-        inline static std::vector<Sampler> loadedSamplers;
-        
         // Staging Buffer
-        GPUBuffer stagingBuffer;
+        GPUBuffer stagingBuffer{};
         size_t stagingBufferSize = 0;   // in bytes
     };
 } // namespace rmRenderer

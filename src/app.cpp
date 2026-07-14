@@ -3,12 +3,19 @@
 #include "vulkan_manager.hpp"
 #include "upload_manager.hpp"
 #include "mipmap/mipmap_generator.hpp"
+#include "loader/gltf_loader.hpp"
 
 #include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
 
+#include <stdexcept>
+#include <utility>
+
 namespace rmRenderer
 {
+    App::App() = default;
+    App::~App() = default;
+
     void App::init(AppInitInfo initInfo)
     {
         initLogger();
@@ -17,6 +24,12 @@ namespace rmRenderer
             isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
             initVulkan();
             UploadManager::getInstance().init();
+
+            // Initialize the render scene and renderer
+            if (!initRenderScene() || !initRenderer())
+            {
+                throw std::runtime_error("Failed to initialize render scene or renderer.");
+            }
         }
         catch (const std::exception &e)
         {
@@ -27,9 +40,6 @@ namespace rmRenderer
 
     void App::run()
     {
-        auto renderer = std::make_unique<ForwardRenderer>();
-        renderer->setup();
-
         try
         {
             while (glfwWindowShouldClose(window) == GLFW_FALSE)
@@ -43,8 +53,40 @@ namespace rmRenderer
             LOG_ERROR("Application run failed: {}", e.what());
             throw; // rethrow to allow cleanup in main
         }
+    }
 
-        renderer->cleanup();
+    bool App::initRenderScene()
+    {
+        VulkanManager &vulkanManager = VulkanManager::getInstance();
+        renderScene.init(
+            vulkanManager.getDevice(),
+            vulkanManager.getAllocator(),
+            UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+
+        // load test scene here
+        RenderAssetData assetData{};
+        if (!GLTFLoader::LoadGLTFModel(
+                "assets/sponza-atrium-3/source/Sponza.gltf",
+                assetData))
+        {
+            return false;
+        }
+
+        if (!renderScene.addRenderAsset(std::move(assetData)))
+        {
+            return false;
+        }
+
+        // upload all pending resources to the GPU
+        return renderScene.uploadPendingResources();
+    }
+
+    bool App::initRenderer()
+    {
+        renderer = std::make_unique<ForwardRenderer>(renderScene.getRenderInput());
+        renderer->setup();
+        return true;
     }
 
     bool App::initLogger()
@@ -95,7 +137,19 @@ namespace rmRenderer
 
     bool App::cleanup()
     {
+        if (renderer)
+        {
+            renderer->cleanup();
+            renderer.reset();
+        }
+
         MipmapGenerator::getInstance().cleanup();
+
+        if (isRenderSceneInitialized)
+        {
+            renderScene.cleanup();
+            isRenderSceneInitialized = false;
+        }
 
         UploadManager::getInstance().cleanup();
 

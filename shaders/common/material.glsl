@@ -6,7 +6,7 @@ const uint MATERIAL_TEXTURE_FLAG_METALLIC_ROUGHNESS = 1u << 1;
 const uint MATERIAL_TEXTURE_FLAG_NORMAL = 1u << 2;
 const uint MATERIAL_TEXTURE_FLAG_EMISSIVE = 1u << 3;
 
-// Must match GlobalMaterialTableItem in forward_renderer.cpp.
+// Must match GlobalMaterialTableItem in render_scene.cpp.
 // std430 array stride is 80 bytes: 5 * 16-byte fields.
 struct globalMaterialTableEntry
 {

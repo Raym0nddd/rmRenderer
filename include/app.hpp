@@ -4,9 +4,14 @@
 #include <GLFW/glfw3.h>
 
 #include "rmRenderer.hpp"
+#include "render_scene.hpp"
+
+#include <memory>
 
 namespace rmRenderer
 {
+    class Renderer;
+
     class App
     {
     public:
@@ -17,8 +22,8 @@ namespace rmRenderer
             const char *title = "rmRenderer-Vulkan";
         };
 
-        App() = default;
-        ~App() = default;
+        App();
+        ~App();
 
         void init(AppInitInfo initInfo);
         void run();
@@ -28,8 +33,14 @@ namespace rmRenderer
         bool initLogger();
         bool initWindow(int width = 800, int height = 600, const char *title = "rmRenderer-Vulkan");
         bool initVulkan();
+        bool initRenderScene();
+        bool initRenderer();
 
         bool isWindowInitialized = false;
+        bool isRenderSceneInitialized = false;
         GLFWwindow *window = nullptr;
+
+        RenderScene renderScene;
+        std::unique_ptr<Renderer> renderer;
     };
 } // namespace rmRenderer

@@ -20,6 +20,8 @@ The project is currently centered on a forward renderer with glTF loading, PBR m
   - cubemap shadows for point lights
   - 2D shadow maps for spot lights
 - Runtime mipmap generation utilities.
+- `RenderScene` ownership for imported mesh/material/image/sampler data and reusable GPU render inputs.
+- Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
 
 ## Near-Term Milestones
 
@@ -27,15 +29,15 @@ The project is currently centered on a forward renderer with glTF loading, PBR m
 
 Goal: make mesh input easier to reuse across future render passes and scene management.
 
-Current data flow is still mostly renderer-local:
+The mesh input flow now uses an application-owned render scene:
 
 ```text
-glTF loader
-    -> CPU scene renderables / meshes / materials / images / samplers
-    -> flattened vertex and index buffers
-    -> GPU mesh buffers
-    -> per-primitive draw info
-    -> ForwardRenderer draw and shadow pass recording
+glTF loader / GeometryFactory
+    -> RenderAssetData / MeshData
+    -> App-owned RenderScene
+    -> shared GPU vertex/index buffers and material/image/sampler resources
+    -> RenderSceneInput
+    -> ForwardRenderer forward and shadow recording
 ```
 
 Target direction:
@@ -47,10 +49,10 @@ Target direction:
 
 Expected checkpoints:
 
-- [ ] Define a clearer CPU-side scene/renderable input boundary.
-- [ ] Move primitive draw-info generation out of `forward_renderer.cpp`.
-- [ ] Make mesh upload output reusable by multiple passes.
-- [ ] Keep shadow caster recording on the same renderable/mesh metadata instead of duplicating assumptions.
+- [x] Define a clearer CPU-side scene/renderable input boundary.
+- [x] Move primitive draw-info generation out of `forward_renderer.cpp`.
+- [x] Make mesh upload output reusable by multiple passes.
+- [x] Keep shadow caster recording on the same renderable/mesh metadata instead of duplicating assumptions.
 
 ### 2. Material Table And Image Handling Cleanup
 

@@ -1,26 +1,14 @@
 #include "vulkan_manager.hpp"
 #include "macro.hpp"
 #include "renderer/forward_renderer.hpp"
-#include "loader/gltf_loader.hpp"
 #include "upload_manager.hpp"
 #include "light/light_manager.hpp"
 #include "light/shadow_manager.hpp"
 
 #include <GLFW/glfw3.h>
 
-#include <algorithm>
 #include <array>
 #include <cstring>
-#include <utility>
-
-#define MAX_MATERIALS_TABLE_SIZE 64
-#define MAX_TEXTURE_TABLE_SIZE 128
-#define MAX_SAMPLER_TABLE_SIZE 32
-
-constexpr uint32_t MaterialTextureFlagBaseColor = 1u << 0;
-constexpr uint32_t MaterialTextureFlagMetallicRoughness = 1u << 1;
-constexpr uint32_t MaterialTextureFlagNormal = 1u << 2;
-constexpr uint32_t MaterialTextureFlagEmissive = 1u << 3;
 
 struct RenderablePushConstants
 {
@@ -36,151 +24,14 @@ struct UBOData // std140 compliant
     alignas(16) uint32_t iblPrefilterMipLevels;
 };
 
-struct alignas(16) GlobalMaterialTableItem // std430 compliant
-{
-    glm::vec4 baseColorFactor; // RGBA
-    glm::vec4 materialFactors; // x: metallic, y: roughness
-    glm::uvec4 textureIndices0; // x: base color texture, y: base color sampler, z: metallic roughness texture, w: metallic roughness sampler
-    glm::uvec4 textureIndices1; // x: normal texture, y: normal sampler, z: emissive texture, w: emissive sampler
-    glm::uvec4 textureFlags; // x: material texture flags
-};
-
-static_assert(sizeof(GlobalMaterialTableItem) == 80, "GlobalMaterialTableItem must match GLSL std430 stride.");
-static_assert(alignof(GlobalMaterialTableItem) == 16, "GlobalMaterialTableItem must be 16-byte aligned.");
-
 struct SkyboxPushConstants
 {
     glm::mat4 invView;
     glm::mat4 invProjection;
 };
 
-// temp storage for loaded meshes and materials, put them into SceneMgr later
-std::vector<rmRenderer::Renderable> sceneRenderables;
-std::vector<rmRenderer::Mesh> sceneMeshes;
-std::vector<rmRenderer::PBRMaterial> sceneMaterials;
-std::vector<rmRenderer::Image> loadedImages;
-std::vector<rmRenderer::Sampler> loadedSamplers;
-std::vector<rmRenderer::GPUImage> gpuImages;
-std::vector<rmRenderer::GPUSampler> gpuSamplers;
-std::vector<rmRenderer::GPUMesh> gpuMeshes;
-rmRenderer::Texture defaultWhiteTexture{-1, -1};
-struct PrimitiveDrawInfo
-{
-    uint32_t vertexCount;
-    uint32_t indexCount;
-    uint32_t vertexOffset;
-    uint32_t indexOffset;
-    uint32_t materialIndex;
-};
-std::vector<std::vector<PrimitiveDrawInfo>> primitiveDrawInfos;
-
 RenderablePushConstants pushConstants{};
 UBOData uboData{};
-
-static bool hasTexture(const rmRenderer::Texture &texture)
-{
-    return texture.imageIndex >= 0;
-}
-
-static uint32_t resolveTextureIndex(const rmRenderer::Texture &texture, const rmRenderer::Texture &fallbackTexture)
-{
-    return static_cast<uint32_t>(texture.imageIndex >= 0 ? texture.imageIndex : fallbackTexture.imageIndex);
-}
-
-static uint32_t resolveSamplerIndex(const rmRenderer::Texture &texture, const rmRenderer::Texture &fallbackTexture)
-{
-    return static_cast<uint32_t>(texture.samplerIndex >= 0 ? texture.samplerIndex : fallbackTexture.samplerIndex);
-}
-
-// append a default 1x1 white texture to the last of the loaded resource
-static rmRenderer::Texture appendDefaultWhiteTexture(
-    std::vector<rmRenderer::Image> &images,
-    std::vector<rmRenderer::Sampler> &samplers)
-{
-    // default white texture
-    rmRenderer::Image image{};
-    image.format = rmRenderer::Image::Format::RGBA8;
-    image.name = "__default_white_1x1";
-    image.uri = "__generated";
-    image.width = 1;
-    image.height = 1;
-    image.componentCount = 4;
-    image.bitsPerComponent = 8;
-    image.isSRGB = false;
-    image.isHDR = false;
-    image.data = {255, 255, 255, 255};
-
-    // default sampler
-    rmRenderer::Sampler sampler{};
-    sampler.minFilter = rmRenderer::Sampler::Filter::Linear;
-    sampler.magFilter = rmRenderer::Sampler::Filter::Linear;
-    sampler.wrapS = rmRenderer::Sampler::WrapMode::Repeat;
-    sampler.wrapT = rmRenderer::Sampler::WrapMode::Repeat;
-    sampler.wrapR = rmRenderer::Sampler::WrapMode::Repeat;
-    sampler.mipmapMode = rmRenderer::Sampler::MipmapMode::Linear;
-    sampler.minLod = 0.0f;
-    sampler.maxLod = rmRenderer::SamplerLodClampNone;
-
-    rmRenderer::Texture texture{};
-    texture.imageIndex = static_cast<int>(images.size());
-    texture.samplerIndex = static_cast<int>(samplers.size());
-
-    images.push_back(std::move(image));
-    samplers.push_back(std::move(sampler));
-    return texture;
-}
-static bool setupPrimitiveDrawInfos(
-    const std::vector<rmRenderer::Mesh> &meshes,
-    std::vector<std::vector<PrimitiveDrawInfo>> &primitiveDrawInfos,
-    std::vector<rmRenderer::Vertex> &vertices,
-    std::vector<uint32_t> &indices)
-{
-    primitiveDrawInfos.clear();
-    vertices.clear();
-    indices.clear();
-
-    int vertexOffset = 0;
-    int indexOffset = 0;
-    int primitiveOffset = 0;
-    for (const auto &mesh : meshes)
-    {
-        int meshVertexCount = 0;
-        int meshIndexCount = 0;
-        int primitiveCount = 0;
-
-        std::vector<PrimitiveDrawInfo> primitiveDrawInfosForMesh;
-        rmRenderer::GPUMesh gpuMesh{};
-        gpuMesh.vertexBufferOffset = vertexOffset * sizeof(rmRenderer::Vertex);
-        gpuMesh.indexBufferOffset = indexOffset * sizeof(uint32_t);
-
-        for (const auto &primitive : mesh.primitives)
-        {
-            // buffer data
-            vertices.insert(vertices.end(), primitive.vertices.begin(), primitive.vertices.end());
-            indices.insert(indices.end(), primitive.indices.begin(), primitive.indices.end());
-
-            PrimitiveDrawInfo drawInfo{};
-            drawInfo.vertexCount = static_cast<uint32_t>(primitive.vertices.size());
-            drawInfo.indexCount = static_cast<uint32_t>(primitive.indices.size());
-            drawInfo.vertexOffset = static_cast<uint32_t>(meshVertexCount);
-            drawInfo.indexOffset = static_cast<uint32_t>(meshIndexCount);
-            drawInfo.materialIndex = std::max(0, primitive.materialIndex); // use the actual material index from the glTF primitive
-            primitiveDrawInfosForMesh.push_back(drawInfo);
-
-            vertexOffset += primitive.vertices.size();
-            indexOffset += primitive.indices.size();
-            meshVertexCount += primitive.vertices.size();
-            meshIndexCount += primitive.indices.size();
-            primitiveCount++;
-        }
-
-        primitiveDrawInfos.push_back(primitiveDrawInfosForMesh);
-        gpuMesh.vertexCount = meshVertexCount;
-        gpuMesh.indexCount = meshIndexCount;
-        gpuMeshes.push_back(gpuMesh);
-    }
-    return true;
-}
 
 namespace rmRenderer
 {
@@ -192,16 +43,9 @@ namespace rmRenderer
         LightManager::getInstance().init();
         ShadowManager::getInstance().init(MaxFramesInFlight);
 
-        GLTFLoader::LoadGLTFModel(
-            "assets/sponza-atrium-3/source/Sponza.gltf",
-            sceneRenderables,
-            sceneMeshes, sceneMaterials,
-            loadedImages, loadedSamplers);
-        defaultWhiteTexture = appendDefaultWhiteTexture(loadedImages, loadedSamplers);  // append a default white texture
-
-        // upload all images and samplers to GPU
-        RM_ASSERT(UploadManager::getInstance().uploadAllImagesToGPU(loadedImages, gpuImages), "Failed to upload images to GPU!");
-        RM_ASSERT(UploadManager::getInstance().uploadAllSamplersToGPU(loadedSamplers, gpuSamplers), "Failed to upload samplers to GPU!");
+        RM_ASSERT(renderSceneInput.vertexBuffer, "ForwardRenderer requires a valid scene vertex buffer.");
+        RM_ASSERT(renderSceneInput.indexBuffer, "ForwardRenderer requires a valid scene index buffer.");
+        RM_ASSERT(renderSceneInput.materialTableBuffer, "ForwardRenderer requires a valid scene material table buffer.");
 
         auto extent = VulkanManager::getInstance().getSwapchainExtent();
         camera = Camera(glm::radians(60.0f), static_cast<float>(extent.width) / extent.height, 0.1f, 80.0f)
@@ -209,17 +53,6 @@ namespace rmRenderer
                      .setTarget(glm::vec3(0.0f, 4.0f, 0.0f))
                      .setUp(glm::vec3(0.0f, 1.0f, 0.0f))
                      .setMode(Camera::Mode::Free);
-
-        // Mesh data
-        std::vector<rmRenderer::Vertex> vertices;
-        std::vector<uint32_t> indices;
-        setupPrimitiveDrawInfos(sceneMeshes, primitiveDrawInfos, vertices, indices);
-
-        // Upload to Vertex Buffer & Index Buffer
-        uploadAllMeshes(vertices, indices, gpuMeshes);
-
-        // Uniform Buffer - global material table
-        createGlobalMaterialTableBuffer();
 
         // IBL resources
         ibl.init("assets/studio_small_09_4k.exr");
@@ -330,7 +163,7 @@ namespace rmRenderer
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
 
-        // updatel lighting data and record shadow passes
+        // 0. updatel lighting data and record shadow passes
         LightManager &lightManager = LightManager::getInstance();
         ShadowManager &shadowManager = ShadowManager::getInstance();
         shadowManager.updateFrameShadowData(
@@ -353,7 +186,7 @@ namespace rmRenderer
                 recordShadowCasters(shadowCommandBuffer, shadowPipelineLayout, lightViewProj);
             });
 
-        // 0. update ubo data & swapchain extent of current frame
+        // 1. update ubo data & swapchain extent of current frame
         uboData.cameraPos = camera.getPosition();
         uboData.view = camera.getViewMatrix();
         uboData.proj = camera.getProjectionMatrix();
@@ -362,7 +195,7 @@ namespace rmRenderer
         swapchainExtent = VulkanManager::getInstance().getSwapchainExtent();
         // vmaFlushAllocation(allocator, uboHandles[currentFrame].ubAlloc, 0, sizeof(UBO));
 
-        // 1. barrier before rendering (color and depth attachment)
+        // 2. barrier before rendering (color and depth attachment)
         std::array<vk::ImageMemoryBarrier2, 2> preRenderBarriers{};
         preRenderBarriers[0]
             .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
@@ -399,7 +232,7 @@ namespace rmRenderer
             .setImageMemoryBarrierCount(static_cast<uint32_t>(preRenderBarriers.size()));
         commandBuffer.pipelineBarrier2(depPreRender);
 
-        // 2. start dynamic rendering
+        // 3. start dynamic rendering
         vk::RenderingAttachmentInfo colorAttachment{};
         colorAttachment.setImageView(swapchainImageViews[imageIndex])
             .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
@@ -419,7 +252,7 @@ namespace rmRenderer
             .setPDepthAttachment(&depthAttachment);
         commandBuffer.beginRendering(renderingInfo);
 
-        // 3. set dynamic state and bind pipeline, vertex/index buffers, descriptor sets
+        // 4. set dynamic state and bind pipeline, vertex/index buffers, descriptor sets
         vk::Viewport viewport{};
         viewport.setX(0.0f)
             .setY(0.0f)
@@ -434,43 +267,68 @@ namespace rmRenderer
         commandBuffer.setScissor(0, scissor);
 
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_rect);
+        commandBuffer.bindVertexBuffers(0, renderSceneInput.vertexBuffer, vk::DeviceSize{0});
+        commandBuffer.bindIndexBuffer(renderSceneInput.indexBuffer, 0, renderSceneInput.indexType);
 
-        // 4. bind global tables, IBL, light and shadow descriptor sets
+        // 5. bind global tables, IBL, light and shadow descriptor sets
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 1, globalDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 2, iblDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 3, lightManager.getDescriptorSet(), {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowManager.getDescriptorSet(currentFrame), {});
 
-        // 5. draw every renderable
-        for (const Renderable &renderable : sceneRenderables)
+        // 6. draw every visible renderable with LOD 0 until LOD selection is introduced
+        for (const Renderable &renderable : renderSceneInput.renderables)
         {
-            // 5.1 bind ubo descriptor set for current frame
+            if (!renderable.visible || renderable.mesh >= renderSceneInput.meshes.size())
+            {
+                continue;
+            }
+
+            const Mesh &mesh = renderSceneInput.meshes[renderable.mesh];
+            if (mesh.lodCount == 0 || mesh.firstLod >= renderSceneInput.meshLods.size())
+            {
+                continue;
+            }
+            const MeshLod &lod = renderSceneInput.meshLods[mesh.firstLod];
+
+            // 6.1 bind ubo descriptor set for current frame
             commandBuffer.bindDescriptorSets(
                 vk::PipelineBindPoint::eGraphics, 
                 pipelineLayout_rect, 0, 
                 uboHandles[currentFrame].descriptorSet, 
                 {});
 
-            // 5.1 bind vertex buffer and index buffer
-            const GPUMesh& gpuMesh = gpuMeshes[renderable.meshIndex]; 
-            commandBuffer.bindVertexBuffers(0, vertexBuffer, gpuMesh.vertexBufferOffset);   // TODO: maybe move offset to drawIndex?
-            commandBuffer.bindIndexBuffer(indexBuffer, gpuMesh.indexBufferOffset, vk::IndexType::eUint32);
-            pushConstants.model = renderable.transform;
-            // 5.2.draw every primitive in the scene, for now we don't do any sorting or batching
-            for (const auto &drawInfo : primitiveDrawInfos[renderable.meshIndex])
+            pushConstants.model = renderable.worldTransform;
+            for (uint32_t submeshOffset = 0; submeshOffset < lod.submeshCount; ++submeshOffset)
             {
-                pushConstants.materialIndex = drawInfo.materialIndex;
+                const uint32_t submeshIndex = lod.firstSubmesh + submeshOffset;
+                if (submeshIndex >= renderSceneInput.submeshes.size())
+                {
+                    continue;
+                }
+
+                const Submesh &submesh = renderSceneInput.submeshes[submeshIndex];
+
+                // 6.2 push constants for current renderable and submesh
+                pushConstants.materialIndex = submesh.materialIndex;
                 commandBuffer.pushConstants(
                     pipelineLayout_rect, 
                     vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment, 
                     0, 
                     sizeof(RenderablePushConstants), 
                     &pushConstants);
-                commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
+
+                // 6.3 draw indexed for current submesh
+                commandBuffer.drawIndexed(
+                    submesh.indexCount,
+                    1,
+                    submesh.firstIndex,
+                    submesh.vertexOffset,
+                    0);
             }
         }
 
-        // 6. skybox pipeline rendering
+        // 7. skybox pipeline rendering
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, skyboxPipeline);
 
         SkyboxPushConstants skyboxPushConstants{};
@@ -491,7 +349,7 @@ namespace rmRenderer
             {});
         commandBuffer.draw(3, 1, 0, 0);
 
-        // 7. end dynamic rendering and set Present Barrier
+        // 8. end dynamic rendering and set Present Barrier
         commandBuffer.endRendering();
         std::array<vk::ImageMemoryBarrier2, 1> postRenderBarriers{};
         postRenderBarriers[0].setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eNone).setDstAccessMask(vk::AccessFlagBits2::eNone).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR).setImage(swapchainImages[imageIndex]).setSubresourceRange(vk::ImageSubresourceRange{
@@ -528,10 +386,6 @@ namespace rmRenderer
     {
         VulkanManager::getInstance().waitIdle();
 
-        vmaDestroyBuffer(allocator, vertexBuffer, vbAlloc);
-        vmaDestroyBuffer(allocator, indexBuffer, ibAlloc);
-        vmaDestroyBuffer(allocator, globalMaterialTableBuffer, globalMaterialTableAlloc);
-
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
             vmaUnmapMemory(allocator, uboHandles[i].ubAlloc);
@@ -564,112 +418,11 @@ namespace rmRenderer
         device.destroyDescriptorSetLayout(iblDescriptorSetLayout);
         ibl.cleanup();
 
-        // all temp GPU resources for loaded images and samplers will be released in UploadManager cleanup
-        for (const auto &gpuImage : gpuImages)
-        {
-            if (gpuImage.imageView)
-                device.destroyImageView(gpuImage.imageView);
-            if (gpuImage.image && gpuImage.allocation)
-                vmaDestroyImage(allocator, gpuImage.image, gpuImage.allocation);
-        }
-
-        for (const auto &gpuSampler : gpuSamplers)
-        {
-            if (gpuSampler.sampler)
-                device.destroySampler(gpuSampler.sampler);
-        }
-
         // unregister callbacks
         VulkanManager::getInstance().unregisterCreateSwapchainCallback(createDepthRescoureCallbackId);
         VulkanManager::getInstance().unregisterDestroySwapchainCallback(destroyDepthResourceCallbackId);
 
         Renderer::cleanup();
-    }
-
-    void ForwardRenderer::uploadAllMeshes(
-        const std::vector<Vertex> &vertices,
-        const std::vector<uint32_t> &indices,
-        std::vector<GPUMesh> &gpuMeshes)
-    {
-        vk::DeviceSize vbSize = sizeof(Vertex) * vertices.size(),
-                       ibSize = sizeof(uint32_t) * indices.size();
-
-        UploadManager::createBuffer(allocator, vbSize,
-                                    vk::BufferUsageFlagBits::eVertexBuffer,
-                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                                    VMA_MEMORY_USAGE_AUTO, vertexBuffer, vbAlloc);
-
-        UploadManager::createBuffer(allocator, ibSize,
-                                    vk::BufferUsageFlagBits::eIndexBuffer,
-                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                                    VMA_MEMORY_USAGE_AUTO, indexBuffer, ibAlloc);
-
-        UploadManager::tryMapAndTransferBufferData(allocator, vbAlloc, vertices.data(), vbSize);
-        UploadManager::tryMapAndTransferBufferData(allocator, ibAlloc, indices.data(), ibSize);
-
-        // all meshes use one vertex buffer and index buffer, set the buffer handles and offsets for each mesh
-        for (auto &mesh : gpuMeshes)
-        {
-            mesh.vertexBuffer.buffer = vertexBuffer;
-            mesh.vertexBuffer.allocation = vbAlloc;
-            mesh.indexBuffer.buffer = indexBuffer;
-            mesh.indexBuffer.allocation = ibAlloc;
-        }
-    }
-
-    void ForwardRenderer::createGlobalMaterialTableBuffer()
-    {
-        // create global material table buffer
-        vk::DeviceSize bufferSize = sizeof(GlobalMaterialTableItem) * MAX_MATERIALS_TABLE_SIZE;
-        UploadManager::createBuffer(allocator, bufferSize,
-                                    vk::BufferUsageFlagBits::eStorageBuffer,
-                                    VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                                        VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                                    VMA_MEMORY_USAGE_AUTO, globalMaterialTableBuffer, globalMaterialTableAlloc);
-
-        // map and write data to the buffer
-        void *mappedPtr;
-        auto res = vmaMapMemory(allocator, globalMaterialTableAlloc, &mappedPtr);
-        VK_CHECK(res);
-
-        RM_ASSERT(sceneMaterials.size() <= MAX_MATERIALS_TABLE_SIZE, "Number of loaded materials exceeds the maximum size of global material table!");
-        RM_ASSERT(defaultWhiteTexture.imageIndex >= 0 && defaultWhiteTexture.samplerIndex >= 0, "Default white texture is not initialized!");
-
-        GlobalMaterialTableItem *materialTable = reinterpret_cast<GlobalMaterialTableItem *>(mappedPtr);
-        std::fill_n(materialTable, MAX_MATERIALS_TABLE_SIZE, GlobalMaterialTableItem{});
-        for (uint32_t i = 0; i < sceneMaterials.size(); i++)
-        {
-            const auto &mat = sceneMaterials[i];
-            uint32_t textureFlags = 0;
-            textureFlags |= hasTexture(mat.baseColorTexture) ? MaterialTextureFlagBaseColor : 0u;
-            textureFlags |= hasTexture(mat.metallicRoughnessTexture) ? MaterialTextureFlagMetallicRoughness : 0u;
-            textureFlags |= hasTexture(mat.normalTexture) ? MaterialTextureFlagNormal : 0u;
-            textureFlags |= hasTexture(mat.emissiveTexture) ? MaterialTextureFlagEmissive : 0u;
-
-            GlobalMaterialTableItem item{};
-            item.baseColorFactor = mat.baseColorFactor;
-            item.materialFactors = glm::vec4(mat.metallicFactor, mat.roughnessFactor, 0.0f, 0.0f);
-            item.textureIndices0 = glm::uvec4(
-                resolveTextureIndex(mat.baseColorTexture, defaultWhiteTexture),
-                resolveSamplerIndex(mat.baseColorTexture, defaultWhiteTexture),
-                resolveTextureIndex(mat.metallicRoughnessTexture, defaultWhiteTexture),
-                resolveSamplerIndex(mat.metallicRoughnessTexture, defaultWhiteTexture));
-            item.textureIndices1 = glm::uvec4(
-                resolveTextureIndex(mat.normalTexture, defaultWhiteTexture),
-                resolveSamplerIndex(mat.normalTexture, defaultWhiteTexture),
-                resolveTextureIndex(mat.emissiveTexture, defaultWhiteTexture),
-                resolveSamplerIndex(mat.emissiveTexture, defaultWhiteTexture));
-            item.textureFlags = glm::uvec4(textureFlags, 0u, 0u, 0u);
-            materialTable[i] = item;
-        }
-
-        vmaFlushAllocation(allocator, globalMaterialTableAlloc, 0, bufferSize);
-        vmaUnmapMemory(allocator, globalMaterialTableAlloc);
     }
 
     void ForwardRenderer::createDescriptorSetLayout()
@@ -692,14 +445,14 @@ namespace rmRenderer
         vk::DescriptorSetLayoutBinding textureTableLayoutBinding{};
         textureTableLayoutBinding.setBinding(1)
             .setDescriptorType(vk::DescriptorType::eSampledImage)
-            .setDescriptorCount(MAX_TEXTURE_TABLE_SIZE)
+            .setDescriptorCount(MaxTextureTableSize)
             .setStageFlags(vk::ShaderStageFlagBits::eFragment);
 
         // 1.3. for global sampler table
         vk::DescriptorSetLayoutBinding samplerTableLayoutBinding{};
         samplerTableLayoutBinding.setBinding(2)
             .setDescriptorType(vk::DescriptorType::eSampler)
-            .setDescriptorCount(MAX_SAMPLER_TABLE_SIZE)
+            .setDescriptorCount(MaxSamplerTableSize)
             .setStageFlags(vk::ShaderStageFlagBits::eFragment);
 
         std::vector<vk::DescriptorSetLayoutBinding> bindings = {
@@ -770,10 +523,10 @@ namespace rmRenderer
                                      .setDescriptorCount(1)); // global material table
         globalPoolSize.push_back(vk::DescriptorPoolSize{}
                                      .setType(vk::DescriptorType::eSampledImage)
-                                     .setDescriptorCount(MAX_TEXTURE_TABLE_SIZE)); // global texture table
+                                     .setDescriptorCount(MaxTextureTableSize)); // global texture table
         globalPoolSize.push_back(vk::DescriptorPoolSize{}
                                      .setType(vk::DescriptorType::eSampler)
-                                     .setDescriptorCount(MAX_SAMPLER_TABLE_SIZE)); // global sampler table
+                                     .setDescriptorCount(MaxSamplerTableSize)); // global sampler table
 
         vk::DescriptorPoolCreateInfo globalPoolInfo{};
         globalPoolInfo.setPoolSizes(globalPoolSize)
@@ -792,9 +545,9 @@ namespace rmRenderer
 
         // 1.1 write global material table
         vk::DescriptorBufferInfo bufferInfo{};
-        bufferInfo.setBuffer(globalMaterialTableBuffer)
+        bufferInfo.setBuffer(renderSceneInput.materialTableBuffer)
             .setOffset(0)
-            .setRange(sizeof(GlobalMaterialTableItem) * MAX_MATERIALS_TABLE_SIZE);
+            .setRange(renderSceneInput.materialTableBufferSize);
         vk::WriteDescriptorSet descriptorWrite{};
         descriptorWrite.setDstSet(this->globalDescriptorSet)
             .setDstBinding(0) // binding 0 for global material table
@@ -804,11 +557,11 @@ namespace rmRenderer
         device.updateDescriptorSets(descriptorWrite, {});
 
         // 1.2 write global texture table
-        RM_ASSERT(gpuImages.size() <= MAX_TEXTURE_TABLE_SIZE, "Number of loaded textures exceeds the maximum size of global texture table!");
-        for (uint32_t i = 0; i < gpuImages.size(); i++)
+        RM_ASSERT(renderSceneInput.images.size() <= MaxTextureTableSize, "Scene textures exceed the global texture table capacity.");
+        for (uint32_t i = 0; i < renderSceneInput.images.size(); i++)
         {
             vk::DescriptorImageInfo imageInfo{};
-            imageInfo.setImageView(gpuImages[i].imageView)
+            imageInfo.setImageView(renderSceneInput.images[i].imageView)
                 .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
             vk::WriteDescriptorSet descriptorWrite{};
             descriptorWrite.setDstSet(this->globalDescriptorSet)
@@ -820,11 +573,11 @@ namespace rmRenderer
         }
 
         // 1.3 write global sampler table
-        RM_ASSERT(gpuSamplers.size() <= MAX_SAMPLER_TABLE_SIZE, "Number of loaded samplers exceeds the maximum size of global sampler table!");
+        RM_ASSERT(renderSceneInput.samplers.size() <= MaxSamplerTableSize, "Scene samplers exceed the global sampler table capacity.");
         vk::DescriptorImageInfo samplerInfo{};
-        for (uint32_t i = 0; i < gpuSamplers.size(); i++)
+        for (uint32_t i = 0; i < renderSceneInput.samplers.size(); i++)
         {
-            samplerInfo.setSampler(gpuSamplers[i].sampler);
+            samplerInfo.setSampler(renderSceneInput.samplers[i].sampler);
             vk::WriteDescriptorSet descriptorWrite{};
             descriptorWrite.setDstSet(this->globalDescriptorSet)
                 .setDstBinding(2) // binding 2 for global sampler table
@@ -1112,21 +865,30 @@ namespace rmRenderer
         lightManager.uploadGPUData();
     }
 
-    // temp function to record shadow caster draw commands for all renderables in the scene
-    // should be removed after mesh-input pipeline is refactored
     void ForwardRenderer::recordShadowCasters(
         vk::CommandBuffer commandBuffer,
         vk::PipelineLayout shadowPipelineLayout,
         const glm::mat4 &lightViewProj)
     {
-        for (const Renderable &renderable : sceneRenderables)
+        commandBuffer.bindVertexBuffers(0, renderSceneInput.vertexBuffer, vk::DeviceSize{0});
+        commandBuffer.bindIndexBuffer(renderSceneInput.indexBuffer, 0, renderSceneInput.indexType);
+
+        for (const Renderable &renderable : renderSceneInput.renderables)
         {
-            const GPUMesh &gpuMesh = gpuMeshes[renderable.meshIndex];
-            commandBuffer.bindVertexBuffers(0, vertexBuffer, gpuMesh.vertexBufferOffset);
-            commandBuffer.bindIndexBuffer(indexBuffer, gpuMesh.indexBufferOffset, vk::IndexType::eUint32);
+            if (!renderable.visible || !renderable.castsShadow || renderable.mesh >= renderSceneInput.meshes.size())
+            {
+                continue;
+            }
+
+            const Mesh &mesh = renderSceneInput.meshes[renderable.mesh];
+            if (mesh.lodCount == 0 || mesh.firstLod >= renderSceneInput.meshLods.size())
+            {
+                continue;
+            }
+            const MeshLod &lod = renderSceneInput.meshLods[mesh.firstLod];
 
             ShadowPassPushConstants shadowPushConstants{};
-            shadowPushConstants.model = renderable.transform;
+            shadowPushConstants.model = renderable.worldTransform;
             shadowPushConstants.lightViewProj = lightViewProj;
             commandBuffer.pushConstants(
                 shadowPipelineLayout,
@@ -1135,9 +897,20 @@ namespace rmRenderer
                 sizeof(ShadowPassPushConstants),
                 &shadowPushConstants);
 
-            for (const PrimitiveDrawInfo &drawInfo : primitiveDrawInfos[renderable.meshIndex])
+            for (uint32_t submeshOffset = 0; submeshOffset < lod.submeshCount; ++submeshOffset)
             {
-                commandBuffer.drawIndexed(drawInfo.indexCount, 1, drawInfo.indexOffset, drawInfo.vertexOffset, 0);
+                const uint32_t submeshIndex = lod.firstSubmesh + submeshOffset;
+                if (submeshIndex >= renderSceneInput.submeshes.size())
+                {
+                    continue;
+                }
+                const Submesh &submesh = renderSceneInput.submeshes[submeshIndex];
+                commandBuffer.drawIndexed(
+                    submesh.indexCount,
+                    1,
+                    submesh.firstIndex,
+                    submesh.vertexOffset,
+                    0);
             }
         }
     }

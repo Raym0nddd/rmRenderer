@@ -3,15 +3,17 @@
 #include "base_renderer.hpp"
 #include "camera.hpp"
 #include "IBL/ibl.hpp"
+#include "render_scene.hpp"
 
 namespace rmRenderer
 {
-    struct Vertex;
-    struct GPUMesh;
     class ForwardRenderer : public Renderer
     {
     public:
-        ForwardRenderer() = default;
+        explicit ForwardRenderer(RenderSceneInput renderSceneInput)
+            : renderSceneInput(renderSceneInput)
+        {
+        }
         ~ForwardRenderer() override = default;
 
         void setup() override;
@@ -27,12 +29,6 @@ namespace rmRenderer
             vk::DescriptorSet descriptorSet;
             void *mappedPtr = nullptr;
         };
-
-        void uploadAllMeshes(
-            const std::vector<Vertex> &vertices,
-            const std::vector<uint32_t> &indices,
-            std::vector<GPUMesh> &gpuMeshes);
-        void createGlobalMaterialTableBuffer();
 
         void createDescriptorSetLayout();
         void createDescriptorSet();
@@ -51,18 +47,14 @@ namespace rmRenderer
         vk::ShaderModule forward_frag;
         Camera camera;
 
-        vk::Buffer vertexBuffer, indexBuffer;
-        VmaAllocation vbAlloc, ibAlloc;
-
-        vk::Buffer globalMaterialTableBuffer;
-        VmaAllocation globalMaterialTableAlloc;
+        RenderSceneInput renderSceneInput;
 
         UBOHandle uboHandles[MaxFramesInFlight];
 
         vk::DescriptorSet globalDescriptorSet;
         vk::DescriptorSet iblDescriptorSet;
 
-        // TODO: tidy the massive amount of descriptor pool
+        // TODO: tidy the descriptor pool
         vk::DescriptorSetLayout globalDescriptorSetLayout;
         vk::DescriptorPool globalDescriptorPool;
         vk::DescriptorSetLayout uboDescriptorSetLayout;

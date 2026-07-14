@@ -7,9 +7,10 @@
 // #define STB_IMAGE_WRITE_IMPLEMENTATION
 // #endif
 
-#include "upload_manager.hpp"
 #include "loader/gltf_loader.hpp"
 #include "macro.hpp"
+
+#include <utility>
 
 namespace GLTFLoader
 {
@@ -383,7 +384,7 @@ namespace GLTFLoader
         const tinygltf::Model &model,
         int nodeIndex,
         const glm::mat4 &parentTransform,
-        std::vector<rmRenderer::Renderable> &outRenderables)
+        std::vector<rmRenderer::RenderableData> &outRenderables)
     {
         const tinygltf::Node &node = model.nodes[nodeIndex];
 
@@ -416,9 +417,9 @@ namespace GLTFLoader
         // If this node has a mesh, create a renderable for it
         if (node.mesh >= 0)
         {
-            rmRenderer::Renderable renderable;
+            rmRenderer::RenderableData renderable{};
             renderable.meshIndex = node.mesh;
-            renderable.transform = globalTransform;
+            renderable.worldTransform = globalTransform;
             outRenderables.push_back(renderable);
         }
 
@@ -480,11 +481,7 @@ namespace GLTFLoader
 
     bool LoadGLTFModel(
         const std::filesystem::path &filepath,
-        std::vector<rmRenderer::Renderable> &renderables,
-        std::vector<rmRenderer::Mesh> &meshes,
-        std::vector<rmRenderer::PBRMaterial> &materials,
-        std::vector<rmRenderer::Image> &images,
-        std::vector<rmRenderer::Sampler> &samplers)
+        rmRenderer::RenderAssetData &outAssetData)
     {
         tinygltf::Model model;
         tinygltf::TinyGLTF loader;
@@ -515,23 +512,25 @@ namespace GLTFLoader
             return false;
         }
 
+        outAssetData = {};
+
         // 0. Process scene graph to extract renderables
         const tinygltf::Scene &scene = model.scenes[model.defaultScene >= 0 ? model.defaultScene : 0];
         for (int nodeIndex : scene.nodes)
         {
             LOG_TRACE("Processing GLTF Node {} from Scene {}", nodeIndex, scene.name.c_str());
-            ProcessGLTFNode(model, nodeIndex, glm::mat4(1.0f), renderables);
+            ProcessGLTFNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables);
         }
 
         // 1. Process Materials
-        CacheGLTFImagesSamplers(model, images, samplers); // Cache images and samplers first for later use in materials
-        MarkGLTFMaterialTextureColorSpaces(model, images);  // Mark the color space of images based on their usage in materials
+        CacheGLTFImagesSamplers(model, outAssetData.images, outAssetData.samplers);
+        MarkGLTFMaterialTextureColorSpaces(model, outAssetData.images);
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;
             if (LoadGLTFPBRMaterial(model, gltfMaterial, material))
             {
-                materials.push_back(material);
+                outAssetData.materials.push_back(material);
             }
         }
 
@@ -539,17 +538,62 @@ namespace GLTFLoader
         for (const auto &gltfMesh : model.meshes)
         {
             LOG_TRACE("Processing GLTF Mesh: {}", gltfMesh.name.c_str());
-            rmRenderer::Mesh mesh;
+            rmRenderer::MeshData mesh{};
+            rmRenderer::MeshLodData lod{};  // only one LOD for now, glTF doesn't have LODs
+
             for (const auto &primitive : gltfMesh.primitives)
             {
-                rmRenderer::MeshPrimitive meshPrimitive;
-                LoadGLTFPrimitiveVertices(model, primitive, meshPrimitive.vertices);
-                LoadGLTFPrimitiveIndices(model, primitive, meshPrimitive.indices);
-                meshPrimitive.materialIndex = primitive.material; // material index, -1 if not used
+                if (primitive.mode != TINYGLTF_MODE_TRIANGLES)
+                {
+                    LOG_ERROR("Only triangle-list glTF primitives are supported.");
+                    return false;
+                }
 
-                mesh.primitives.push_back(meshPrimitive);
+                std::vector<rmRenderer::Vertex> primitiveVertices;
+                std::vector<uint32_t> primitiveIndices;
+                if (!LoadGLTFPrimitiveVertices(model, primitive, primitiveVertices))
+                {
+                    return false;
+                }
+
+                if (!LoadGLTFPrimitiveIndices(model, primitive, primitiveIndices) && primitive.indices >= 0)
+                {
+                    return false;
+                }
+
+                if (primitiveIndices.empty())
+                {
+                    primitiveIndices.resize(primitiveVertices.size());
+                    for (uint32_t index = 0; index < primitiveIndices.size(); ++index)
+                    {
+                        primitiveIndices[index] = index;
+                    }
+                }
+
+                // Create a submesh for this primitive
+                rmRenderer::SubmeshData submesh{};
+                submesh.firstIndex = static_cast<uint32_t>(lod.indices.size());
+                submesh.indexCount = static_cast<uint32_t>(primitiveIndices.size());
+                submesh.vertexOffset = static_cast<int32_t>(lod.vertices.size());
+                submesh.vertexCount = static_cast<uint32_t>(primitiveVertices.size());
+                submesh.materialIndex = primitive.material;
+                for (const rmRenderer::Vertex &vertex : primitiveVertices)
+                {
+                    // update aabb for this submesh
+                    submesh.localBounds.expand(vertex.position);
+                }
+
+                // Append vertices and indices to the LOD
+                lod.vertices.insert(lod.vertices.end(), primitiveVertices.begin(), primitiveVertices.end());
+                lod.indices.insert(lod.indices.end(), primitiveIndices.begin(), primitiveIndices.end());
+                lod.localBounds.expand(submesh.localBounds);
+                lod.submeshes.push_back(submesh);
             }
-            meshes.push_back(mesh);
+
+            // Finalize the mesh and add it to the asset data
+            mesh.localBounds = lod.localBounds;
+            mesh.lods.push_back(std::move(lod));
+            outAssetData.meshes.push_back(std::move(mesh));
         }
 
         return true;
