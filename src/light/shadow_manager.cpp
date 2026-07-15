@@ -1492,11 +1492,10 @@ namespace rmRenderer
             glm::mat4 lightProjection = glm::ortho(
                 minBounds.x,
                 maxBounds.x,
+                maxBounds.y,    // Flip Y for Vulkan
                 minBounds.y,
-                maxBounds.y,
                 zNear,
                 zFar);
-            lightProjection[1][1] *= -1.0f; // flip Y for Vulkan
             result[cascadeIndex] = lightProjection * lightView;
 
             cascadeNear = cascadeFar;

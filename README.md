@@ -113,6 +113,39 @@ Expected checkpoints:
 - [ ] Document render target ownership and image layout transitions between passes.
 - [ ] Prepare simple pass dependency metadata as a stepping stone toward a small RDG.
 
+### 4. Debug Naming And Vulkan Query Infrastructure
+
+Goal: make GPU resources and render passes easier to identify in validation output and graphics debuggers, while establishing a small, lifecycle-aware foundation for Vulkan queries and GPU timing.
+
+The intended debug and query flow is:
+
+```text
+resource / view / pass creation
+    -> assign a stable semantic debug name
+    -> emit pass-level command buffer debug labels
+    -> reset and record per-frame query ranges
+    -> resolve available query results without stalling the frame
+    -> expose readable diagnostics and GPU timing data
+```
+
+Target direction:
+
+- Centralize `VK_EXT_debug_utils` object naming behind a small helper that becomes a no-op when debug utilities are unavailable.
+- Assign names to owned `vk::Image` objects and every relevant `vk::ImageView`, including swapchain, depth, shadow, IBL, mip-level, and layer/face views; use names that preserve resource purpose and subresource identity.
+- Give each render pass a stable debug name and use it to delimit command recording with debug labels, so forward, skybox, shadow, mipmap, IBL, and later post-process work is recognizable in GPU captures.
+- Define the first query abstraction around explicit query-pool ownership, per-frame allocation/reset, command-buffer recording, result availability, and destruction. Prefer a small manager only where shared pool lifetime and range allocation justify it; otherwise keep focused utility functions.
+- Start with timestamp queries for pass-level GPU timing, then leave clear extension points for occlusion and pipeline-statistics queries without forcing all query types through one oversized interface.
+- Keep query result collection asynchronous or availability-aware so diagnostics do not introduce an unconditional CPU/GPU stall.
+
+Expected checkpoints:
+
+- [ ] Add a common helper for assigning Vulkan object debug names.
+- [ ] Name images and image views consistently at their creation sites, including derived subresource views.
+- [ ] Add stable pass debug names and command-buffer debug label scopes.
+- [ ] Define query-pool ownership, per-frame reset/reuse, range allocation, and non-blocking readback responsibilities.
+- [ ] Implement an initial timestamp-query path for measuring pass-level GPU duration.
+- [ ] Document required device features/capabilities and lifecycle rules before adding occlusion or pipeline-statistics queries.
+
 ## Mid-Term Rendering Features
 
 ### Post Process Pass
@@ -156,19 +189,6 @@ These items depend on a cleaner scene, resource, and pass structure first:
 - [ ] SSSR.
 - [ ] Multi-threaded rendering.
 - [ ] Ray tracing pipeline.
-
-## Suggested Milestone Order
-
-1. Clean mesh input and draw metadata ownership.
-2. Extract material table and default texture/image handling.
-3. Refactor `drawFrame` and encapsulate pipeline/pass ownership.
-4. Introduce explicit scene/resource boundaries.
-5. Add HDR color target and post-process pass.
-6. Add FXAA, then prepare TAA prerequisites.
-7. Add SSAO/GTAO after depth and normal inputs are stable.
-8. Add transparent rendering and evaluate OIT.
-9. Start GPU-driven and clustered rendering work.
-10. Explore SSSR, multi-threaded rendering, and ray tracing.
 
 ## Notes
 
