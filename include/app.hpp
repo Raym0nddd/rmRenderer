@@ -37,7 +37,10 @@ namespace rmRenderer
         bool initVulkan();
         bool initLighting();
         bool initRenderer();
+
+        // Test scenes
         bool setupTestSceneSponzaAtrium();
+        bool setupTestSceneSimpleHelmet();
 
         bool isWindowInitialized = false;
         bool isRenderSceneInitialized = false;
