@@ -218,7 +218,8 @@ namespace rmRenderer
                 VMA_ALLOCATION_CREATE_MAPPED_BIT,
             VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
             lightDataBuffer.buffer,
-            lightDataBuffer.allocation);
+            lightDataBuffer.allocation,
+            "Lighting.LightDataBuffer");
 
         auto res = vmaMapMemory(allocator, lightDataBuffer.allocation, &mappedLightData);
         VK_CHECK(res);
@@ -244,6 +245,9 @@ namespace rmRenderer
         auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res);
         descriptorSetLayout = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorSetLayout,
+            "Lighting.DescriptorSetLayout");
     }
 
     void LightingResources::createDescriptorSet()
@@ -265,6 +269,9 @@ namespace rmRenderer
         auto [poolRes, pool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolRes);
         descriptorPool = pool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorPool,
+            "Lighting.DescriptorPool");
 
         // 2. Allocate descriptor set
         vk::DescriptorSetAllocateInfo allocInfo{};
@@ -275,6 +282,9 @@ namespace rmRenderer
         auto [allocRes, descriptorSets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
         descriptorSet = descriptorSets[0];
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorSet,
+            "Lighting.DescriptorSet");
 
         // 3. Update descriptor set with the light data buffer
         vk::DescriptorBufferInfo bufferInfo{};

@@ -42,7 +42,8 @@ namespace rmRenderer
             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
             VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
             stagingBuffer.buffer,
-            stagingBuffer.allocation);
+            stagingBuffer.allocation,
+            "Upload.StagingBuffer");
 
         // create command buffer for transfer operations
         vk::CommandBufferAllocateInfo allocInfo{};
@@ -52,11 +53,15 @@ namespace rmRenderer
         auto [res, commandBuffer] = device.allocateCommandBuffers(allocInfo);
         VK_CHECK(res);
         transferCommandBuffer = commandBuffer[0];
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            transferCommandBuffer,
+            "Upload.TransferCommandBuffer");
 
         vk::FenceCreateInfo fenceInfo{};
         auto [res1, fence] = device.createFence(fenceInfo);
         VK_CHECK(res1);
         transferFence = fence;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(transferFence, "Upload.TransferFence");
     }
 
     void UploadManager::cleanup()
@@ -103,7 +108,8 @@ namespace rmRenderer
                           vk::ImageUsageFlagBits::eTransferSrc |
                           vk::ImageUsageFlagBits::eTransferDst;
 
-        ImageUtil::createImage(allocator, imageDesc, gpuImage);
+        const std::string imageName = image.name.empty() ? "Upload.Image.Unnamed" : "Upload.Image." + image.name;
+        ImageUtil::createImage(allocator, imageDesc, gpuImage, imageName);
 
         // transfer image data to GPU using staging buffer
         size_t imageDataSize = image.width * image.height * image.componentCount * (image.bitsPerComponent / 8);
@@ -239,7 +245,8 @@ namespace rmRenderer
         VmaAllocationCreateFlags flags,
         VmaMemoryUsage memoryUsage,
         vk::Buffer &buffer,
-        VmaAllocation &allocation)
+        VmaAllocation &allocation,
+        std::string_view debugName)
     {
         vk::BufferCreateInfo bufferInfo{};
         bufferInfo.setSize(size)
@@ -256,6 +263,7 @@ namespace rmRenderer
             &allocation,
             nullptr);
         VK_CHECK(res);
+        VulkanManager::getInstance().getDebugUtils().setObjectName(buffer, debugName);
     }
 
     bool UploadManager::uploadSamplerToGPU(
@@ -324,6 +332,7 @@ namespace rmRenderer
         auto [res, vkSampler] = device.createSampler(gpuSampler.samplerInfo);
         VK_CHECK(res);
         gpuSampler.sampler = vkSampler;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(vkSampler, "Upload.Sampler");
         return true;
     }
 
@@ -362,7 +371,8 @@ namespace rmRenderer
             VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
             VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
             stagingBuffer.buffer,
-            stagingBuffer.allocation);
+            stagingBuffer.allocation,
+            "Upload.StagingBuffer");
         stagingBufferSize = newSize;
     }
 

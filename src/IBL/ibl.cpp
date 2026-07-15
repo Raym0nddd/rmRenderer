@@ -15,6 +15,16 @@
 #include <cctype>
 #include <vector>
 
+namespace
+{
+    constexpr std::array<const char *, 4> IBLMapNames = {
+        "Environment",
+        "Irradiance",
+        "Prefiltered",
+        "BRDFLUT",
+    };
+}
+
 namespace rmRenderer
 {
     void IBL::init(std::filesystem::path equirectangularImagePath)
@@ -104,7 +114,11 @@ namespace rmRenderer
         environmentCubemapDesc.viewType = vk::ImageViewType::eCube;
         environmentCubemapDesc.usage = iblMapUsage;
         environmentCubemapDesc.flags = cubemapFlags;
-        ImageUtil::createImage(allocator, environmentCubemapDesc, iblResource.environmentCubemap);
+        ImageUtil::createImage(
+            allocator,
+            environmentCubemapDesc,
+            iblResource.environmentCubemap,
+            "IBL.Environment");
 
         GPUImageDesc irradianceMapDesc{};
         irradianceMapDesc.width = irradianceMapSize;
@@ -117,7 +131,11 @@ namespace rmRenderer
         irradianceMapDesc.viewType = vk::ImageViewType::eCube;
         irradianceMapDesc.usage = iblMapUsage;
         irradianceMapDesc.flags = cubemapFlags;
-        ImageUtil::createImage(allocator, irradianceMapDesc, iblResource.irradianceMap);
+        ImageUtil::createImage(
+            allocator,
+            irradianceMapDesc,
+            iblResource.irradianceMap,
+            "IBL.Irradiance");
 
         GPUImageDesc prefilteredMapDesc{};
         prefilteredMapDesc.width = prefilteredMapSize;
@@ -130,7 +148,11 @@ namespace rmRenderer
         prefilteredMapDesc.viewType = vk::ImageViewType::eCube;
         prefilteredMapDesc.usage = iblMapUsage;
         prefilteredMapDesc.flags = cubemapFlags;
-        ImageUtil::createImage(allocator, prefilteredMapDesc, iblResource.prefilteredMap);
+        ImageUtil::createImage(
+            allocator,
+            prefilteredMapDesc,
+            iblResource.prefilteredMap,
+            "IBL.Prefiltered");
 
         GPUImageDesc brdfLUTDesc{};
         brdfLUTDesc.width = brdfLUTSize;
@@ -143,7 +165,11 @@ namespace rmRenderer
         brdfLUTDesc.viewType = vk::ImageViewType::e2D;
         brdfLUTDesc.usage = iblMapUsage;
         brdfLUTDesc.flags = {};
-        ImageUtil::createImage(allocator, brdfLUTDesc, iblResource.brdfLUT);
+        ImageUtil::createImage(
+            allocator,
+            brdfLUTDesc,
+            iblResource.brdfLUT,
+            "IBL.BRDFLUT");
 
         vk::SamplerCreateInfo equirectSamplerInfo{};
         equirectSamplerInfo.setMagFilter(vk::Filter::eLinear)
@@ -155,6 +181,9 @@ namespace rmRenderer
         auto [equirectSamplerRes, equirectSampler] = device.createSampler(equirectSamplerInfo);
         VK_CHECK(equirectSamplerRes);
         equirectangularSampler = equirectSampler;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            equirectangularSampler,
+            "IBL.EquirectangularSampler");
 
         vk::SamplerCreateInfo cubeSamplerInfo{};
         cubeSamplerInfo.setMagFilter(vk::Filter::eLinear)
@@ -168,6 +197,9 @@ namespace rmRenderer
         auto [cubeSamplerRes, cubeSampler] = device.createSampler(cubeSamplerInfo);
         VK_CHECK(cubeSamplerRes);
         iblResource.cubeSampler = cubeSampler;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            cubeSampler,
+            "IBL.CubeSampler");
 
         vk::SamplerCreateInfo brdfSamplerInfo{};
         brdfSamplerInfo.setMagFilter(vk::Filter::eLinear)
@@ -179,6 +211,9 @@ namespace rmRenderer
         auto [brdfSamplerRes, brdfSampler] = device.createSampler(brdfSamplerInfo);
         VK_CHECK(brdfSamplerRes);
         iblResource.brdfLUTSampler = brdfSampler;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            brdfSampler,
+            "IBL.BRDFLUTSampler");
 
         return true;
     }
@@ -217,6 +252,10 @@ namespace rmRenderer
             auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
             VK_CHECK(res);
             descriptorSetLayout[toIndex(type)] = layout;
+            const uint32_t mapIndex = toIndex(type);
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                layout,
+                std::string("IBL.") + IBLMapNames[mapIndex] + ".DescriptorSetLayout");
         }
 
         // 2. BRDF LUT only needs storage image binding
@@ -226,6 +265,9 @@ namespace rmRenderer
         auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res);
         descriptorSetLayout[toIndex(IBLMapType::BRDFLUT)] = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            layout,
+            "IBL.BRDFLUT.DescriptorSetLayout");
 
         return true;
     }
@@ -252,6 +294,9 @@ namespace rmRenderer
         auto [poolRes, pool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolRes);
         descriptorPool = pool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorPool,
+            "IBL.DescriptorPool");
 
         const vk::DescriptorSetLayout mainSetLayouts[] = {
             descriptorSetLayout[toIndex(IBLMapType::EnvironmentCubemap)],
@@ -271,6 +316,10 @@ namespace rmRenderer
         descriptorSet[toIndex(IBLMapType::IrradianceMap)] = sets[1];
         descriptorSet[toIndex(IBLMapType::PrefilteredMap)] = nullptr;
         descriptorSet[toIndex(IBLMapType::BRDFLUT)] = sets[2];
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::EnvironmentCubemap)], "IBL.Environment.DescriptorSet");
+        debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::IrradianceMap)], "IBL.Irradiance.DescriptorSet");
+        debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::BRDFLUT)], "IBL.BRDFLUT.DescriptorSet");
 
         // 1.1 write IBL resource into descriptors
         for (uint32_t i = 0; i < IBLMapTypeCount; ++i)
@@ -348,6 +397,9 @@ namespace rmRenderer
             auto [viewRes, view] = device.createImageView(viewInfo);
             VK_CHECK(viewRes);
             prefilteredMapMipViews.push_back(view);
+            debugUtils.setObjectName(
+                view,
+                "IBL.Prefiltered.MipView[" + std::to_string(mipLevel) + "]");
         }
 
         vk::DescriptorPoolSize prefilteredPoolSizes[] = {
@@ -366,6 +418,9 @@ namespace rmRenderer
         auto [prefilteredPoolRes, createdPrefilteredPool] = device.createDescriptorPool(prefilteredPoolInfo);
         VK_CHECK(prefilteredPoolRes);
         prefilteredMapDescriptorPool = createdPrefilteredPool;
+        debugUtils.setObjectName(
+            prefilteredMapDescriptorPool,
+            "IBL.Prefiltered.DescriptorPool");
 
         std::vector<vk::DescriptorSetLayout> prefilteredSetLayouts(
             prefilteredMapMipLevels,
@@ -379,6 +434,12 @@ namespace rmRenderer
         auto [prefilteredAllocRes, createdPrefilteredSets] = device.allocateDescriptorSets(prefilteredAllocInfo);
         VK_CHECK(prefilteredAllocRes);
         prefilteredMapDescriptorSets = createdPrefilteredSets;
+        for (uint32_t mipLevel = 0; mipLevel < prefilteredMapMipLevels; ++mipLevel)
+        {
+            debugUtils.setObjectName(
+                prefilteredMapDescriptorSets[mipLevel],
+                "IBL.Prefiltered.DescriptorSet[" + std::to_string(mipLevel) + "]");
+        }
 
         // 2.1 write IBL resource into prefiltered map descriptors
         for (uint32_t mipLevel = 0; mipLevel < prefilteredMapMipLevels; ++mipLevel)
@@ -432,6 +493,9 @@ namespace rmRenderer
             auto [res, layout] = device.createPipelineLayout(layoutInfo);
             VK_CHECK(res);
             pipelineLayout[i] = layout;
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                layout,
+                std::string("IBL.") + IBLMapNames[i] + ".PipelineLayout");
         }
 
         return true;
@@ -464,6 +528,9 @@ namespace rmRenderer
             VK_CHECK(res);
 
             pipeline[i] = createdPipeline;
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                createdPipeline,
+                std::string("IBL.") + IBLMapNames[i] + ".Pipeline");
             device.destroyShaderModule(shaderModule);
         }
 
@@ -552,7 +619,11 @@ namespace rmRenderer
         desc.usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst;
         desc.flags = {};
 
-        ImageUtil::createImage(allocator, desc, equirectangularGPUImage);
+        ImageUtil::createImage(
+            allocator,
+            desc,
+            equirectangularGPUImage,
+            "IBL.EquirectangularSource");
         UploadManager::getInstance().transferImageData(
             image,
             equirectangularGPUImage,
@@ -591,6 +662,12 @@ namespace rmRenderer
             QueueType::Compute,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "IBL.EquirectToCubemap",
+                    DebugLabelColor::IBL);
+
                 // 1. transition cubemap to general layout for writing
                 ImageUtil::cmdTransitionImageLayout(
                     cmd,
@@ -664,6 +741,12 @@ namespace rmRenderer
             QueueType::Compute,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "IBL.Irradiance",
+                    DebugLabelColor::IBL);
+
                 // 1. transition irradiance map to general layout for writing
                 ImageUtil::cmdTransitionImageLayout(
                     cmd,
@@ -749,6 +832,12 @@ namespace rmRenderer
             QueueType::Compute,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "IBL.Prefiltered",
+                    DebugLabelColor::IBL);
+
                 cmd.bindPipeline(
                     vk::PipelineBindPoint::eCompute,
                     pipeline[mapIndex]);
@@ -758,6 +847,14 @@ namespace rmRenderer
 
                 for (uint32_t mipLevel = 0; mipLevel < prefilteredMapMipLevels; ++mipLevel)
                 {
+                    const std::string mipLabelName =
+                        "IBL.Prefiltered.Mip[" + std::to_string(mipLevel) + "]";
+                    ScopedDebugLabel mipLabel(
+                        VulkanManager::getInstance().getDebugUtils(),
+                        cmd,
+                        mipLabelName,
+                        DebugLabelColor::IBL);
+
                     const uint32_t mipSize = std::max(1u, prefilteredMapSize >> mipLevel);
 
                     ImageUtil::cmdTransitionImageLayout(
@@ -839,6 +936,12 @@ namespace rmRenderer
             QueueType::Compute,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "IBL.BRDFLUT",
+                    DebugLabelColor::IBL);
+
                 ImageUtil::cmdTransitionImageLayout(
                     cmd,
                     iblResource.brdfLUT,

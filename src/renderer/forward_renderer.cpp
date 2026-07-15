@@ -59,12 +59,17 @@ namespace rmRenderer
         vk::DeviceSize ubSize = sizeof(UBOData);
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
-            UploadManager::createBuffer(allocator, ubSize,
-                                        vk::BufferUsageFlagBits::eUniformBuffer,
-                                        VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                                            VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
-                                            VMA_ALLOCATION_CREATE_MAPPED_BIT,
-                                        VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE, uboHandles[i].buffer, uboHandles[i].ubAlloc);
+            UploadManager::createBuffer(
+                allocator,
+                ubSize,
+                vk::BufferUsageFlagBits::eUniformBuffer,
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
+                    VMA_ALLOCATION_CREATE_HOST_ACCESS_ALLOW_TRANSFER_INSTEAD_BIT |
+                    VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+                uboHandles[i].buffer,
+                uboHandles[i].ubAlloc,
+                "Forward.UBO[" + std::to_string(i) + "]");
 
             // map the uniform buffer once and keep it mapped for the entire duration of the program
             auto res = vmaMapMemory(allocator, uboHandles[i].ubAlloc, &uboHandles[i].mappedPtr);
@@ -104,6 +109,9 @@ namespace rmRenderer
                 &depthImageAlloc,
                 nullptr);
             VK_CHECK(res);
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                depthImage,
+                "Forward.Depth.Image");
 
             vk::ImageViewCreateInfo viewInfo{};
             viewInfo.setImage(depthImage)
@@ -119,6 +127,9 @@ namespace rmRenderer
             auto [res1, depthImageView] = device.createImageView(viewInfo);
             VK_CHECK(res1);
             this->depthImageView = depthImageView;
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                depthImageView,
+                "Forward.Depth.View");
         };
         auto cleanupDepthResources = [&]()
         {
@@ -158,6 +169,11 @@ namespace rmRenderer
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
 
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        const std::string frameLabelName =
+            "Frame[" + std::to_string(currentFrame) + "].SwapchainImage[" + std::to_string(imageIndex) + "]";
+        debugUtils.beginCommandLabel(commandBuffer, frameLabelName, DebugLabelColor::Frame);
+
         // 0. Update per-frame shadow data and record shadow passes.
         shadowResources.updateFrameShadowData(
             lightResources.getDirectionalLights(),
@@ -165,6 +181,7 @@ namespace rmRenderer
             lightResources.getSpotLights(),
             camera,
             currentFrame);
+        debugUtils.beginCommandLabel(commandBuffer, "Shadow.All", DebugLabelColor::Shadow);
         shadowResources.recordShadowPasses(
             commandBuffer,
             currentFrame,
@@ -178,6 +195,7 @@ namespace rmRenderer
             {
                 recordShadowCasters(shadowCommandBuffer, shadowPipelineLayout, lightViewProj);
             });
+        debugUtils.endCommandLabel(commandBuffer);
 
         // 1. update ubo data & swapchain extent of current frame
         uboData.cameraPos = camera.getPosition();
@@ -243,6 +261,7 @@ namespace rmRenderer
             .setLayerCount(1)
             .setColorAttachments(colorAttachment)
             .setPDepthAttachment(&depthAttachment);
+        debugUtils.beginCommandLabel(commandBuffer, "Forward.Main", DebugLabelColor::Forward);
         commandBuffer.beginRendering(renderingInfo);
 
         // 4. set dynamic state and bind pipeline, vertex/index buffers, descriptor sets
@@ -259,6 +278,7 @@ namespace rmRenderer
             .setExtent({swapchainExtent.width, swapchainExtent.height});
         commandBuffer.setScissor(0, scissor);
 
+        debugUtils.beginCommandLabel(commandBuffer, "Forward.Opaque", DebugLabelColor::Forward);
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline_rect);
         commandBuffer.bindVertexBuffers(0, renderSceneInput.vertexBuffer, vk::DeviceSize{0});
         commandBuffer.bindIndexBuffer(renderSceneInput.indexBuffer, 0, renderSceneInput.indexType);
@@ -320,8 +340,10 @@ namespace rmRenderer
                     0);
             }
         }
+        debugUtils.endCommandLabel(commandBuffer);
 
         // 7. skybox pipeline rendering
+        debugUtils.beginCommandLabel(commandBuffer, "Forward.Skybox", DebugLabelColor::Skybox);
         commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, skyboxPipeline);
 
         SkyboxPushConstants skyboxPushConstants{};
@@ -341,9 +363,11 @@ namespace rmRenderer
             skyboxDescriptorSet,
             {});
         commandBuffer.draw(3, 1, 0, 0);
+        debugUtils.endCommandLabel(commandBuffer);
 
         // 8. end dynamic rendering and set Present Barrier
         commandBuffer.endRendering();
+        debugUtils.endCommandLabel(commandBuffer);
         std::array<vk::ImageMemoryBarrier2, 1> postRenderBarriers{};
         postRenderBarriers[0].setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput).setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite).setDstStageMask(vk::PipelineStageFlagBits2::eNone).setDstAccessMask(vk::AccessFlagBits2::eNone).setOldLayout(vk::ImageLayout::eColorAttachmentOptimal).setNewLayout(vk::ImageLayout::ePresentSrcKHR).setImage(swapchainImages[imageIndex]).setSubresourceRange(vk::ImageSubresourceRange{
             vk::ImageAspectFlagBits::eColor,
@@ -356,6 +380,7 @@ namespace rmRenderer
         depPostRender.setImageMemoryBarriers(postRenderBarriers)
             .setImageMemoryBarrierCount(static_cast<uint32_t>(postRenderBarriers.size()));
         commandBuffer.pipelineBarrier2(depPostRender);
+        debugUtils.endCommandLabel(commandBuffer);
 
         res = commandBuffer.end();
         VK_CHECK(res);
@@ -457,6 +482,9 @@ namespace rmRenderer
         auto [res1, globalDescriptorSetLayout] = device.createDescriptorSetLayout(globalLayoutInfo);
         VK_CHECK(res1);
         this->globalDescriptorSetLayout = globalDescriptorSetLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            globalDescriptorSetLayout,
+            "Forward.Global.DescriptorSetLayout");
 
         // 2. for per-frame UBO( camera, lights, etc. )
         vk::DescriptorSetLayoutBinding uboLayoutBinding{};
@@ -472,6 +500,9 @@ namespace rmRenderer
         auto [res2, uboDescriptorSetLayout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res2);
         this->uboDescriptorSetLayout = uboDescriptorSetLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            uboDescriptorSetLayout,
+            "Forward.UBO.DescriptorSetLayout");
 
         // 3. IBL descriptor set layout for forward shading
         vk::DescriptorSetLayoutBinding irradianceMapBinding{};
@@ -503,6 +534,9 @@ namespace rmRenderer
         auto [res3, iblDescriptorSetLayout] = device.createDescriptorSetLayout(iblLayoutInfo);
         VK_CHECK(res3);
         this->iblDescriptorSetLayout = iblDescriptorSetLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            iblDescriptorSetLayout,
+            "Forward.IBL.DescriptorSetLayout");
     }
 
     void ForwardRenderer::createDescriptorSet()
@@ -525,6 +559,9 @@ namespace rmRenderer
         auto [res3, globalDescriptorPool] = device.createDescriptorPool(globalPoolInfo);
         VK_CHECK(res3);
         this->globalDescriptorPool = globalDescriptorPool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            globalDescriptorPool,
+            "Forward.Global.DescriptorPool");
 
         vk::DescriptorSetAllocateInfo allocInfoGlobal{};
         allocInfoGlobal.setDescriptorPool(globalDescriptorPool)
@@ -533,6 +570,9 @@ namespace rmRenderer
         auto [res4, globalDescriptorSet] = device.allocateDescriptorSets(allocInfoGlobal);
         VK_CHECK(res4);
         this->globalDescriptorSet = globalDescriptorSet[0];
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            this->globalDescriptorSet,
+            "Forward.Global.DescriptorSet");
 
         // 1.1 write global material table
         vk::DescriptorBufferInfo bufferInfo{};
@@ -590,6 +630,9 @@ namespace rmRenderer
         auto [res5, uboDescriptorPool] = device.createDescriptorPool(uboPoolInfo);
         VK_CHECK(res5);
         this->uboDescriptorPool = uboDescriptorPool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            uboDescriptorPool,
+            "Forward.UBO.DescriptorPool");
 
         std::vector<vk::DescriptorSetLayout> setLayouts(MaxFramesInFlight, uboDescriptorSetLayout);
         vk::DescriptorSetAllocateInfo allocInfoDS{};
@@ -601,6 +644,9 @@ namespace rmRenderer
         for (uint32_t i = 0; i < MaxFramesInFlight; ++i)
         {
             uboHandles[i].descriptorSet = descriptorSets[i];
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                descriptorSets[i],
+                "Forward.UBO.DescriptorSet[" + std::to_string(i) + "]");
 
             vk::DescriptorBufferInfo bufferInfo{};
             bufferInfo.setBuffer(uboHandles[i].buffer)
@@ -639,6 +685,9 @@ namespace rmRenderer
         auto [poolRes, descriptorPool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolRes);
         iblDescriptorPool = descriptorPool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            iblDescriptorPool,
+            "Forward.IBL.DescriptorPool");
 
         vk::DescriptorSetAllocateInfo allocInfo{};
         allocInfo.setDescriptorPool(iblDescriptorPool)
@@ -648,6 +697,9 @@ namespace rmRenderer
         auto [allocRes, descriptorSets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
         iblDescriptorSet = descriptorSets[0];
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            iblDescriptorSet,
+            "Forward.IBL.DescriptorSet");
 
         std::array<vk::DescriptorImageInfo, 3> imageInfos{};
         imageInfos[0].setSampler(iblResource.cubeSampler)
@@ -700,6 +752,9 @@ namespace rmRenderer
         auto [res, pipelineLayout] = device.createPipelineLayout(pipelineLayoutInfo);
         VK_CHECK(res);
         this->pipelineLayout_rect = pipelineLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            pipelineLayout_rect,
+            "Forward.PipelineLayout");
 
         // pipeline
         std::vector<vk::PipelineShaderStageCreateInfo> shaderStages(2);
@@ -795,6 +850,9 @@ namespace rmRenderer
         auto [res1, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(res1);
         this->pipeline_rect = pipeline;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            pipeline_rect,
+            "Forward.Pipeline");
     }
 
     void ForwardRenderer::recordShadowCasters(
@@ -862,6 +920,9 @@ namespace rmRenderer
         auto [layoutRes, descriptorSetLayout] = device.createDescriptorSetLayout(descriptorSetLayoutInfo);
         VK_CHECK(layoutRes);
         skyboxDescriptorSetLayout = descriptorSetLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            skyboxDescriptorSetLayout,
+            "Forward.Skybox.DescriptorSetLayout");
 
         // 2. create sky box decriptor pool and descriptor set, and write IBL resources
         if (!iblResource.environmentCubemap.imageView || !iblResource.cubeSampler)
@@ -881,6 +942,9 @@ namespace rmRenderer
         auto [poolRes, descriptorPool] = device.createDescriptorPool(descriptorPoolInfo);
         VK_CHECK(poolRes);
         skyboxDescriptorPool = descriptorPool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            skyboxDescriptorPool,
+            "Forward.Skybox.DescriptorPool");
 
         vk::DescriptorSetAllocateInfo allocInfo{};
         allocInfo.setDescriptorPool(skyboxDescriptorPool)
@@ -890,6 +954,9 @@ namespace rmRenderer
         auto [allocRes, descriptorSets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
         skyboxDescriptorSet = descriptorSets[0];
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            skyboxDescriptorSet,
+            "Forward.Skybox.DescriptorSet");
 
         vk::DescriptorImageInfo imageInfo{};    // write descriptor for sky box cubemap
         imageInfo.setSampler(iblResource.cubeSampler)
@@ -917,6 +984,9 @@ namespace rmRenderer
         auto [pipelineLayoutRes, pipelineLayout] = device.createPipelineLayout(pipelineLayoutInfo);
         VK_CHECK(pipelineLayoutRes);
         skyboxPipelineLayout = pipelineLayout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            skyboxPipelineLayout,
+            "Forward.Skybox.PipelineLayout");
 
         vk::ShaderModule skyboxVert = VulkanManager::getInstance().createShaderModule("shaders/fullscreen_triangle.vert");
         vk::ShaderModule skyboxFrag = VulkanManager::getInstance().createShaderModule("shaders/sky_box.frag");
@@ -1002,6 +1072,9 @@ namespace rmRenderer
         auto [pipelineRes, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(pipelineRes);
         skyboxPipeline = pipeline;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            skyboxPipeline,
+            "Forward.Skybox.Pipeline");
 
         device.destroyShaderModule(skyboxVert);
         device.destroyShaderModule(skyboxFrag);

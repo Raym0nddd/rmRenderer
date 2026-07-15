@@ -9,7 +9,8 @@ namespace rmRenderer::ImageUtil
     void createImage(
         VmaAllocator allocator,
         const GPUImageDesc &gpuImageDesc,
-        GPUImage &gpuImage)
+        GPUImage &gpuImage,
+        std::string_view debugName)
     {
         vk::ImageCreateInfo imageInfo{};
         imageInfo.setImageType(gpuImageDesc.imageType)
@@ -54,6 +55,13 @@ namespace rmRenderer::ImageUtil
 
         gpuImage.imageView = imageView;
         gpuImage.desc = gpuImageDesc;
+
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        debugUtils.setObjectName(gpuImage.image, debugName);
+        if (!debugName.empty())
+        {
+            debugUtils.setObjectName(gpuImage.imageView, std::string(debugName) + ".View");
+        }
     }
 
     void destroyImage(

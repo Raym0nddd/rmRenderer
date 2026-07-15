@@ -7,6 +7,7 @@
 
 #include <array>
 #include <functional>
+#include <string_view>
 #include <vector>
 
 namespace rmRenderer
@@ -116,7 +117,11 @@ namespace rmRenderer
         vk::ImageViewType getShadowSampledViewType(ShadowSlotKind kind) const;
         vk::ImageCreateFlags getShadowImageCreateFlags(ShadowSlotKind kind) const;
 
-        bool createShadowMapResource(ShadowSlotKind kind, const ShadowSettings &settings, GPUShadowMapResource &resource);
+        bool createShadowMapResource(
+            ShadowSlotKind kind,
+            uint32_t slotIndex,
+            const ShadowSettings &settings,
+            GPUShadowMapResource &resource);
         void destroyShadowMapResource(GPUShadowMapResource &resource);
         void updateShadowMapImageDescriptors(ShadowSlotKind kind, uint32_t slot, const GPUShadowMapResource &resource);
         bool hasFrameResources(uint32_t frameIndex) const;
@@ -141,6 +146,7 @@ namespace rmRenderer
             vk::Extent2D extent,
             const ShadowSettings &settings,
             const glm::mat4 &lightViewProj,
+            std::string_view debugLabel,
             const ShadowCasterDrawCallback &drawCasters);
         void transitionShadowLayer(
             vk::CommandBuffer commandBuffer,

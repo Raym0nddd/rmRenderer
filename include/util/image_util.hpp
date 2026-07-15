@@ -4,13 +4,15 @@
 #include "render_resource.hpp"
 
 #include <vma/vk_mem_alloc.h>
+#include <string_view>
 
 namespace rmRenderer::ImageUtil
 {
     void createImage(
         VmaAllocator allocator,
         const GPUImageDesc &gpuImageDesc,
-        GPUImage &gpuImage);
+        GPUImage &gpuImage,
+        std::string_view debugName = {});
 
     void destroyImage(
         vk::Device device,

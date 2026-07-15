@@ -50,6 +50,7 @@ namespace rmRenderer
             // execute callbacks before destroying device
             executeCallbacks(onDeviceDestroyed);
 
+            debugUtils.cleanup();
             device.destroy();
             graphicsQueue = nullptr;
             presentQueue = nullptr;
@@ -122,9 +123,30 @@ namespace rmRenderer
         {
             enabledLayers.push_back(layer);
         }
-        for (const char *extension : DesiredInstanceExtensions)
+
+        constexpr bool wantsDebugUtilsExtension =
+            RMRENDERER_ENABLE_VULKAN_DEBUG_UTILS || RMRENDERER_ENABLE_ASSERTS;
+        if (wantsDebugUtilsExtension)
         {
-            enabledExtensions.push_back(extension);
+            // check if VK_EXT_debug_utils is available
+            const auto [extensionRes, availableExtensions] = vk::enumerateInstanceExtensionProperties();
+            VK_CHECK(extensionRes);
+            debugUtilsExtensionEnabled = std::any_of(
+                availableExtensions.begin(),
+                availableExtensions.end(),
+                [](const vk::ExtensionProperties &extension)
+                {
+                    return std::string_view(extension.extensionName.data()) == VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+                });
+
+            if (debugUtilsExtensionEnabled)
+            {
+                enabledExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+            }
+            else
+            {
+                LOG_WARN("VK_EXT_debug_utils is unavailable; validation messages, object names and command labels are limited.");
+            }
         }
 
         vk::ApplicationInfo appInfo{};
@@ -147,7 +169,10 @@ namespace rmRenderer
         LOG_INFO("Vulkan instance created successfully");
 
 #ifndef NDEBUG
-        createDebugMessenger();
+        if (debugUtilsExtensionEnabled)
+        {
+            createDebugMessenger();
+        }
 #endif
     }
 
@@ -290,9 +315,23 @@ namespace rmRenderer
         this->device = device;
         VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
 
+        debugUtils.init(
+            device,
+            debugUtilsExtensionEnabled && RMRENDERER_ENABLE_VULKAN_DEBUG_UTILS);
+        debugUtils.setObjectName(device, "Vulkan.Device");
+
         graphicsQueue = device.getQueue(indices.graphicsFamily.value(), 0);
         presentQueue = device.getQueue(indices.presentFamily.value(), 0);
         transferQueue = device.getQueue(indices.transferFamily.value(), 0);
+        debugUtils.setObjectName(graphicsQueue, "Queue.Graphics");
+        if (presentQueue != graphicsQueue)
+        {
+            debugUtils.setObjectName(presentQueue, "Queue.Present");
+        }
+        if (transferQueue != graphicsQueue && transferQueue != presentQueue)
+        {
+            debugUtils.setObjectName(transferQueue, "Queue.Transfer");
+        }
 
         if (!device)
         {
@@ -437,6 +476,7 @@ namespace rmRenderer
         auto [res, swapchain] = device.createSwapchainKHR(createInfo);
         VK_CHECK(res);
         this->swapchain = swapchain;
+        debugUtils.setObjectName(swapchain, "Swapchain");
 
         auto [res2, swapchainImages] = device.getSwapchainImagesKHR(swapchain);
         VK_CHECK(res2);
@@ -452,12 +492,17 @@ namespace rmRenderer
                 0,
                 1,
             });
-        for (const auto &image : swapchainImages)
+        for (size_t imageIndex = 0; imageIndex < swapchainImages.size(); ++imageIndex)
         {
+            const vk::Image image = swapchainImages[imageIndex];
+            const std::string imageName = "Swapchain.Image[" + std::to_string(imageIndex) + "]";
+            debugUtils.setObjectName(image, imageName);
+
             viewInfo.setImage(image);
             auto [res, imageView] = device.createImageView(viewInfo);
             VK_CHECK(res);
             swapchainImageViews.push_back(imageView);
+            debugUtils.setObjectName(imageView, imageName + ".View");
         }
 
         swapchainImageFormat = surfaceFormat.format;
@@ -520,6 +565,7 @@ namespace rmRenderer
         auto [res, commandPool] = device.createCommandPool(poolInfo);
         VK_CHECK(res);
         this->commandPool = commandPool;
+        debugUtils.setObjectName(commandPool, "CommandPool.Graphics");
 
         // transfer command pool with transient flag
         vk::CommandPoolCreateInfo transferPoolInfo{};
@@ -529,6 +575,7 @@ namespace rmRenderer
         auto [res2, transferCommandPool] = device.createCommandPool(transferPoolInfo);
         VK_CHECK(res2);
         this->transferCommandPool = transferCommandPool;
+        debugUtils.setObjectName(transferCommandPool, "CommandPool.Transfer");
     }
 
     void VulkanManager::createDebugMessenger()
@@ -747,6 +794,7 @@ namespace rmRenderer
         auto [res, commandBuffers] = device.allocateCommandBuffers(allocInfo);
         VK_CHECK(res);
         vk::CommandBuffer cmdBuffer = commandBuffers[0];
+        debugUtils.setObjectName(cmdBuffer, "Immediate.CommandBuffer");
         vk::CommandBufferBeginInfo beginInfo{};
         beginInfo.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
         res = cmdBuffer.begin(beginInfo);
@@ -761,6 +809,7 @@ namespace rmRenderer
         vk::FenceCreateInfo fenceInfo{};
         auto [res1, fence] = device.createFence(fenceInfo);
         VK_CHECK(res1);
+        debugUtils.setObjectName(fence, "Immediate.Fence");
         vk::SubmitInfo submitInfo{};
         submitInfo.setCommandBuffers(cmdBuffer);
         res = queue.submit(submitInfo, fence);
@@ -865,6 +914,7 @@ namespace rmRenderer
 
         auto [res, shaderModule] = device.createShaderModule(createInfo);
         VK_CHECK(res);
+        debugUtils.setObjectName(shaderModule, std::string("Shader.") + filePath);
 
         return shaderModule;
     }

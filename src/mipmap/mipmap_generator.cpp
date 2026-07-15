@@ -155,6 +155,9 @@ namespace rmRenderer
             auto [res, view] = device.createImageView(viewInfo);
             VK_CHECK(res);
             mipViews.push_back(view);
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                view,
+                "Mipmap.Cubemap.MipView[" + std::to_string(mipLevel) + "]");
         }
 
         const uint32_t mipPassCount = image.desc.mipLevels - 1;
@@ -172,12 +175,26 @@ namespace rmRenderer
             QueueType::Compute,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "Mipmap.Cubemap",
+                    DebugLabelColor::Mipmap);
+
                 // 2. execute compute shader to generate mipmaps for each level
                 cmd.bindPipeline(vk::PipelineBindPoint::eCompute, pipelineCubemap);
 
                 vk::ImageLayout srcMipLayout = currentLayout;
                 for (uint32_t dstMipLevel = 1; dstMipLevel < image.desc.mipLevels; ++dstMipLevel)
                 {
+                    const std::string mipLabelName =
+                        "Mipmap.Cubemap.Mip[" + std::to_string(dstMipLevel) + "]";
+                    ScopedDebugLabel mipLabel(
+                        VulkanManager::getInstance().getDebugUtils(),
+                        cmd,
+                        mipLabelName,
+                        DebugLabelColor::Mipmap);
+
                     const uint32_t srcMipLevel = dstMipLevel - 1;
                     const uint32_t srcWidth = mipDimension(image.desc.width, srcMipLevel);
                     const uint32_t srcHeight = mipDimension(image.desc.height, srcMipLevel);
@@ -332,6 +349,12 @@ namespace rmRenderer
             QueueType::Transfer,
             [&](vk::CommandBuffer cmd)
             {
+                ScopedDebugLabel passLabel(
+                    VulkanManager::getInstance().getDebugUtils(),
+                    cmd,
+                    "Mipmap.Image2D",
+                    DebugLabelColor::Mipmap);
+
                 // 1. transition base mip level to transfer src optimal if needed
                 if (currentLayout != vk::ImageLayout::eTransferSrcOptimal)
                 {
@@ -354,6 +377,14 @@ namespace rmRenderer
                 // 2. generate mipmaps for each level using transfer blits
                 for (uint32_t dstMipLevel = 1; dstMipLevel < image.desc.mipLevels; ++dstMipLevel)
                 {
+                    const std::string mipLabelName =
+                        "Mipmap.Image2D.Mip[" + std::to_string(dstMipLevel) + "]";
+                    ScopedDebugLabel mipLabel(
+                        VulkanManager::getInstance().getDebugUtils(),
+                        cmd,
+                        mipLabelName,
+                        DebugLabelColor::Mipmap);
+
                     const uint32_t srcMipLevel = dstMipLevel - 1;
                     const uint32_t srcWidth = mipDimension(image.desc.width, srcMipLevel);
                     const uint32_t srcHeight = mipDimension(image.desc.height, srcMipLevel);
@@ -482,6 +513,9 @@ namespace rmRenderer
         auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res);
         descriptorSetLayoutCubemap = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorSetLayoutCubemap,
+            "Mipmap.Cubemap.DescriptorSetLayout");
 
         return true;
     }
@@ -504,6 +538,9 @@ namespace rmRenderer
         auto [poolRes, pool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolRes);
         descriptorPoolCubemap = pool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorPoolCubemap,
+            "Mipmap.Cubemap.DescriptorPool");
 
         std::vector<vk::DescriptorSetLayout> setLayouts(MaxMipmapDescriptorSets, descriptorSetLayoutCubemap);
         vk::DescriptorSetAllocateInfo allocInfo{};
@@ -514,6 +551,13 @@ namespace rmRenderer
         auto [allocRes, sets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
         descriptorSetsCubemap = sets;
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        for (size_t descriptorIndex = 0; descriptorIndex < descriptorSetsCubemap.size(); ++descriptorIndex)
+        {
+            debugUtils.setObjectName(
+                descriptorSetsCubemap[descriptorIndex],
+                "Mipmap.Cubemap.DescriptorSet[" + std::to_string(descriptorIndex) + "]");
+        }
 
         return true;
     }
@@ -534,6 +578,9 @@ namespace rmRenderer
         auto [res, layout] = device.createPipelineLayout(layoutInfo);
         VK_CHECK(res);
         pipelineLayoutCubemap = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            pipelineLayoutCubemap,
+            "Mipmap.Cubemap.PipelineLayout");
 
         return true;
     }
@@ -555,6 +602,9 @@ namespace rmRenderer
         auto [res, createdPipeline] = device.createComputePipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(res);
         pipelineCubemap = createdPipeline;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            pipelineCubemap,
+            "Mipmap.Cubemap.Pipeline");
 
         device.destroyShaderModule(shaderModule);
 
@@ -576,6 +626,9 @@ namespace rmRenderer
         auto [res, sampler] = device.createSampler(samplerInfo);
         VK_CHECK(res);
         samplerCubemap = sampler;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            samplerCubemap,
+            "Mipmap.Cubemap.Sampler");
 
         return true;
     }

@@ -430,7 +430,8 @@ namespace rmRenderer
                     VMA_ALLOCATION_CREATE_MAPPED_BIT,
                 VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
                 shadowDataBuffers[frameIndex].buffer,
-                shadowDataBuffers[frameIndex].allocation);
+                shadowDataBuffers[frameIndex].allocation,
+                "Shadow.DataBuffer[" + std::to_string(frameIndex) + "]");
 
             auto res = vmaMapMemory(allocator, shadowDataBuffers[frameIndex].allocation, &mappedShadowData[frameIndex]);
             VK_CHECK(res);
@@ -470,6 +471,9 @@ namespace rmRenderer
         auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
         VK_CHECK(res);
         descriptorSetLayout = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorSetLayout,
+            "Shadow.DescriptorSetLayout");
     }
 
     void ShadowResources::createDescriptorSets()
@@ -492,6 +496,9 @@ namespace rmRenderer
         auto [poolRes, pool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolRes);
         descriptorPool = pool;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            descriptorPool,
+            "Shadow.DescriptorPool");
 
         std::vector<vk::DescriptorSetLayout> setLayouts(framesInFlight, descriptorSetLayout);
         vk::DescriptorSetAllocateInfo allocInfo{};
@@ -502,6 +509,13 @@ namespace rmRenderer
         auto [allocRes, allocatedDescriptorSets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
         descriptorSets = allocatedDescriptorSets;
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        for (size_t frameIndex = 0; frameIndex < descriptorSets.size(); ++frameIndex)
+        {
+            debugUtils.setObjectName(
+                descriptorSets[frameIndex],
+                "Shadow.DescriptorSet[" + std::to_string(frameIndex) + "]");
+        }
     }
 
     void ShadowResources::createShadowPipelineLayout()
@@ -523,6 +537,9 @@ namespace rmRenderer
         auto [res, layout] = device.createPipelineLayout(layoutInfo);
         VK_CHECK(res);
         shadowPipelineLayout = layout;
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            shadowPipelineLayout,
+            "Shadow.PipelineLayout");
     }
 
     void ShadowResources::createShadowPipeline()
@@ -540,6 +557,9 @@ namespace rmRenderer
 
         // currently only supports opaque depth-only shadow rendering
         shadowPipeline = createDepthOnlyShadowPipeline("shaders/shadow_depth.vert");
+        VulkanManager::getInstance().getDebugUtils().setObjectName(
+            shadowPipeline,
+            "Shadow.Pipeline");
     }
 
     vk::Pipeline ShadowResources::createDepthOnlyShadowPipeline(const char *vertexShaderPath)
@@ -648,7 +668,7 @@ namespace rmRenderer
             }
 
             // create the shadow map resource for this slot
-            if (!createShadowMapResource(kind, settings, slot->resource))
+            if (!createShadowMapResource(kind, slotIndex, settings, slot->resource))
             {
                 destroyShadowMapResource(slot->resource);
                 return InvalidShadowIndex;
@@ -682,7 +702,7 @@ namespace rmRenderer
             VulkanManager::getInstance().waitIdle();    // FIXME: could be optimized
             destroyShadowMapResource(slot->resource);
 
-            if (!createShadowMapResource(kind, settings, slot->resource))
+            if (!createShadowMapResource(kind, slotIndex, settings, slot->resource))
             {
                 slot->settings = {};
                 slot->occupied = false;
@@ -809,7 +829,11 @@ namespace rmRenderer
         return kind == ShadowSlotKind::Point ? vk::ImageCreateFlags(vk::ImageCreateFlagBits::eCubeCompatible) : vk::ImageCreateFlags{};
     }
 
-    bool ShadowResources::createShadowMapResource(ShadowSlotKind kind, const ShadowSettings &settings, GPUShadowMapResource &resource)
+    bool ShadowResources::createShadowMapResource(
+        ShadowSlotKind kind,
+        uint32_t slotIndex,
+        const ShadowSettings &settings,
+        GPUShadowMapResource &resource)
     {
         const uint32_t resolution = settings.resolution == 0u ? 1u : settings.resolution;
         const uint32_t layerCount = getShadowLayerCount(kind);
@@ -846,6 +870,27 @@ namespace rmRenderer
             nullptr);
         VK_CHECK(imageRes);
 
+        const char *kindName = "Unknown";
+        const char *subresourceName = "AttachmentView";
+        switch (kind)
+        {
+        case ShadowSlotKind::Directional:
+            kindName = "Directional";
+            subresourceName = "CascadeView";
+            break;
+        case ShadowSlotKind::Point:
+            kindName = "Point";
+            subresourceName = "FaceView";
+            break;
+        case ShadowSlotKind::Spot:
+            kindName = "Spot";
+            break;
+        }
+        const std::string resourceName =
+            "Shadow." + std::string(kindName) + "[" + std::to_string(slotIndex) + "]";
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        debugUtils.setObjectName(resource.image.image, resourceName + ".Image");
+
         resource.image.desc = GPUImageDesc{
             .width = resolution,
             .height = resolution,
@@ -869,6 +914,7 @@ namespace rmRenderer
         VK_CHECK(sampledViewRes);
         resource.sampledView = sampledView;
         resource.image.imageView = sampledView;
+        debugUtils.setObjectName(sampledView, resourceName + ".SampledView");
 
         // create attachment views for each layer of the shadow map
         resource.attachmentViews.reserve(layerCount);
@@ -884,6 +930,9 @@ namespace rmRenderer
             auto [attachmentViewRes, attachmentView] = device.createImageView(attachmentViewInfo);
             VK_CHECK(attachmentViewRes);
             resource.attachmentViews.push_back(attachmentView);
+            debugUtils.setObjectName(
+                attachmentView,
+                resourceName + "." + subresourceName + "[" + std::to_string(layerIndex) + "]");
         }
 
         vk::SamplerCreateInfo samplerInfo{};
@@ -901,6 +950,7 @@ namespace rmRenderer
         auto [samplerRes, sampler] = device.createSampler(samplerInfo);
         VK_CHECK(samplerRes);
         resource.sampler = sampler;
+        debugUtils.setObjectName(sampler, resourceName + ".Sampler");
         return true;
     }
 
@@ -1114,6 +1164,8 @@ namespace rmRenderer
                     extent,
                     slot->settings,
                     gpuShadowData.directionalShadows[light.shadowIndex].lightViewProj[cascadeIndex],
+                    "Shadow.Directional[" + std::to_string(light.shadowIndex) +
+                        "].Cascade[" + std::to_string(cascadeIndex) + "]",
                     drawCasters);
             }
         }
@@ -1153,6 +1205,8 @@ namespace rmRenderer
                     extent,
                     slot->settings,
                     gpuShadowData.pointShadows[light.shadowIndex].lightViewProj[faceIndex],
+                    "Shadow.Point[" + std::to_string(light.shadowIndex) +
+                        "].Face[" + std::to_string(faceIndex) + "]",
                     drawCasters);
             }
         }
@@ -1185,6 +1239,7 @@ namespace rmRenderer
                 extent,
                 slot->settings,
                 gpuShadowData.spotShadows[light.shadowIndex].lightViewProj,
+                "Shadow.Spot[" + std::to_string(light.shadowIndex) + "]",
                 drawCasters);
         }
     }
@@ -1197,12 +1252,19 @@ namespace rmRenderer
         vk::Extent2D extent,
         const ShadowSettings &settings,
         const glm::mat4 &lightViewProj,
+        std::string_view debugLabel,
         const ShadowCasterDrawCallback &drawCasters)
     {
         if (!resource.image.image || !attachmentView || extent.width == 0u || extent.height == 0u)
         {
             return;
         }
+
+        ScopedDebugLabel passLabel(
+            VulkanManager::getInstance().getDebugUtils(),
+            commandBuffer,
+            debugLabel,
+            DebugLabelColor::Shadow);
 
         transitionShadowLayer(commandBuffer, resource, layerIndex, vk::ImageLayout::eDepthStencilAttachmentOptimal);
 

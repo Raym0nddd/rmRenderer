@@ -1,6 +1,7 @@
 #pragma once
 
 #include "util/id_allocator.hpp"
+#include "util/debug_utils.hpp"
 #include "util/singleton_template.hpp"
 
 #include "my_vulkan.hpp"
@@ -41,6 +42,7 @@ namespace rmRenderer
         vk::Queue getGraphicsQueue() const { return graphicsQueue; }
         vk::Queue getPresentQueue() const { return presentQueue; }
         vk::Queue getTransferQueue() const { return transferQueue; }
+        const DebugUtils &getDebugUtils() const { return debugUtils; }
 
         IdAllocator::Id registerCreateSwapchainCallback(std::function<void()> func);
         IdAllocator::Id registerDestroySwapchainCallback(std::function<void()> func);
@@ -72,14 +74,6 @@ namespace rmRenderer
         constexpr static auto DesiredValidationLayers = std::to_array({
 #ifndef NDEBUG
             "VK_LAYER_KHRONOS_validation",
-#endif
-        });
-        // extensions
-        constexpr static auto DesiredInstanceExtensions = std::to_array({
-#ifndef NDEBUG
-            VK_EXT_DEBUG_UTILS_EXTENSION_NAME, // for debug messenger
-                                               // VK_KHR_SURFACE_EXTENSION_NAME
-                                               // "VK_KHR_win32_surface"
 #endif
         });
         constexpr static auto DesiredDeviceExtensions = std::to_array({
@@ -129,6 +123,9 @@ namespace rmRenderer
 
         // VMA allocator
         VmaAllocator allocator = VK_NULL_HANDLE;
+
+        DebugUtils debugUtils;
+        bool debugUtilsExtensionEnabled = false;
 
         // callbacks
         // TODO: refactor to CallbackType + Id callbacks map, instead of separate maps for each event type

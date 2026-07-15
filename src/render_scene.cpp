@@ -2,6 +2,7 @@
 
 #include "macro.hpp"
 #include "upload_manager.hpp"
+#include "vulkan_manager.hpp"
 
 #include <algorithm>
 #include <iterator>
@@ -435,7 +436,8 @@ namespace rmRenderer
             allocationFlags,
             VMA_MEMORY_USAGE_AUTO,
             vertexBuffer.buffer,
-            vertexBuffer.allocation);
+            vertexBuffer.allocation,
+            "RenderScene.VertexBuffer");
         UploadManager::createBuffer(
             allocator,
             indexBufferSize,
@@ -443,7 +445,8 @@ namespace rmRenderer
             allocationFlags,
             VMA_MEMORY_USAGE_AUTO,
             indexBuffer.buffer,
-            indexBuffer.allocation);
+            indexBuffer.allocation,
+            "RenderScene.IndexBuffer");
 
         UploadManager::tryMapAndTransferBufferData(
             allocator,
@@ -594,7 +597,8 @@ namespace rmRenderer
                     VMA_ALLOCATION_CREATE_MAPPED_BIT,
                 VMA_MEMORY_USAGE_AUTO,
                 materialTableBuffer.buffer,
-                materialTableBuffer.allocation);
+                materialTableBuffer.allocation,
+                "RenderScene.MaterialTableBuffer");
         }
 
         void *mappedData = nullptr;
@@ -668,6 +672,17 @@ namespace rmRenderer
             LOG_ERROR("Failed to upload RenderScene images.");
             return false;
         }
+
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        for (size_t imageIndex = 0; imageIndex < gpuImages.size(); ++imageIndex)
+        {
+            const std::string sourceName = images[imageIndex].name.empty() ? "Unnamed" : images[imageIndex].name;
+            const std::string imageName =
+                "RenderScene.Image[" + std::to_string(imageIndex) + "]." + sourceName;
+            debugUtils.setObjectName(gpuImages[imageIndex].image, imageName);
+            debugUtils.setObjectName(gpuImages[imageIndex].imageView, imageName + ".View");
+        }
+
         imageResourcesDirty = false;
         return true;
     }
@@ -686,6 +701,15 @@ namespace rmRenderer
             LOG_ERROR("Failed to create RenderScene samplers.");
             return false;
         }
+
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        for (size_t samplerIndex = 0; samplerIndex < gpuSamplers.size(); ++samplerIndex)
+        {
+            debugUtils.setObjectName(
+                gpuSamplers[samplerIndex].sampler,
+                "RenderScene.Sampler[" + std::to_string(samplerIndex) + "]");
+        }
+
         samplerResourcesDirty = false;
         return true;
     }

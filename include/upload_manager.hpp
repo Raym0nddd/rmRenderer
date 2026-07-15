@@ -5,6 +5,7 @@
 
 #include "my_vulkan.hpp"
 #include <vma/vk_mem_alloc.h>
+#include <string_view>
 #include <vector>
 
 namespace rmRenderer
@@ -42,7 +43,8 @@ namespace rmRenderer
             VmaAllocationCreateFlags flags,
             VmaMemoryUsage memoryUsage,
             vk::Buffer &buffer,
-            VmaAllocation &allocation);
+            VmaAllocation &allocation,
+            std::string_view debugName = {});
 
         static void tryMapAndTransferBufferData(
             VmaAllocator allocator,

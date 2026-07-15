@@ -15,6 +15,14 @@ namespace rmRenderer
         auto [res, commandBuffers] = device.allocateCommandBuffers(allocateInfo);
         VK_CHECK(res);
         this->commandBuffers = commandBuffers;
+
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        for (size_t frameIndex = 0; frameIndex < commandBuffers.size(); ++frameIndex)
+        {
+            debugUtils.setObjectName(
+                commandBuffers[frameIndex],
+                "Frame.CommandBuffer[" + std::to_string(frameIndex) + "]");
+        }
     }
 
     void Renderer::initSwapchainRelatedResources()
@@ -56,10 +64,16 @@ namespace rmRenderer
             auto [res1, imageAvailableSemaphore] = device.createSemaphore(semaphoreInfo);
             VK_CHECK(res1);
             this->imageAvailableSemaphores[i] = imageAvailableSemaphore;
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                imageAvailableSemaphore,
+                "Frame.ImageAvailableSemaphore[" + std::to_string(i) + "]");
 
             auto [res2, inFlightFence] = device.createFence(fenceInfo);
             VK_CHECK(res2);
             this->inFlightFences[i] = inFlightFence;
+            VulkanManager::getInstance().getDebugUtils().setObjectName(
+                inFlightFence,
+                "Frame.InFlightFence[" + std::to_string(i) + "]");
         }
 
         auto createRenderFinishedSemaphores = [this]()
@@ -71,6 +85,9 @@ namespace rmRenderer
                 auto [res, renderFinishedSemaphore] = device.createSemaphore(semaphoreInfo);
                 VK_CHECK(res);
                 this->renderFinishedSemaphores[i] = renderFinishedSemaphore;
+                VulkanManager::getInstance().getDebugUtils().setObjectName(
+                    renderFinishedSemaphore,
+                    "Swapchain.RenderFinishedSemaphore[" + std::to_string(i) + "]");
             }
         };
         auto cleanRenderFinishedSemaphores = [this]()
@@ -130,6 +147,12 @@ namespace rmRenderer
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
 
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
+        const std::string frameLabelName =
+            "Frame[" + std::to_string(currentFrame) + "].SwapchainImage[" + std::to_string(imageIndex) + "]";
+        debugUtils.beginCommandLabel(commandBuffer, frameLabelName, DebugLabelColor::Frame);
+        debugUtils.beginCommandLabel(commandBuffer, "Renderer.ClearSwapchain", DebugLabelColor::Forward);
+
         const vk::ImageSubresourceRange colorRange{
             vk::ImageAspectFlagBits::eColor,
             0,
@@ -180,6 +203,8 @@ namespace rmRenderer
         dep2.setImageMemoryBarriers(toPresent)
             .setImageMemoryBarrierCount(1);
         commandBuffer.pipelineBarrier2(dep2);
+        debugUtils.endCommandLabel(commandBuffer);
+        debugUtils.endCommandLabel(commandBuffer);
 
         res = commandBuffer.end();
         VK_CHECK(res);

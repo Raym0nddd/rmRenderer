@@ -78,10 +78,10 @@ Target direction:
 
 Expected checkpoints:
 
-- [ ] Move default white texture creation into a resource/material utility module.
-- [ ] Move material table item construction out of renderer setup.
-- [ ] Document fallback rules for missing base color, metallic-roughness, normal, and emissive textures.
-- [ ] Verify C++ material table layout still matches GLSL `std430` layout.
+- [x] Move default white texture creation into `RenderScene`'s resource ownership path.
+- [x] Move material table item construction out of renderer setup.
+- [x] Document fallback rules for missing base color, metallic-roughness, normal, and emissive textures.
+- [x] Verify C++ material table layout still matches GLSL `std430` layout.
 
 ### 3. Renderer drawFrame Flow And Pipeline Encapsulation
 
@@ -139,9 +139,9 @@ Target direction:
 
 Expected checkpoints:
 
-- [ ] Add a common helper for assigning Vulkan object debug names.
-- [ ] Name images and image views consistently at their creation sites, including derived subresource views.
-- [ ] Add stable pass debug names and command-buffer debug label scopes.
+- [x] Add a common helper for assigning Vulkan object debug names.
+- [x] Name images and image views consistently at their creation sites, including derived subresource views.
+- [x] Add stable pass debug names and command-buffer debug label scopes.
 - [ ] Define query-pool ownership, per-frame reset/reuse, range allocation, and non-blocking readback responsibilities.
 - [ ] Implement an initial timestamp-query path for measuring pass-level GPU duration.
 - [ ] Document required device features/capabilities and lifecycle rules before adding occlusion or pipeline-statistics queries.
