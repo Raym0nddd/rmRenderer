@@ -114,8 +114,14 @@ namespace rmRenderer
         transferImageData(image, gpuImage);
         MipmapGenerator::getInstance().generateMipmaps(gpuImage);
 
-        // LOG_TRACE("Uploaded image {} to GPU with width {}, height {}, format {}, size {} bytes",
-                //   image.name, image.width, image.height, vk::to_string(imageDesc.format).c_str(), imageDataSize);
+        LOG_IMAGE_TRACE(
+            "Uploaded image '{}' to GPU: {}x{}, format {}, {} mip levels, {} bytes.",
+            image.name,
+            image.width,
+            image.height,
+            vk::to_string(imageDesc.format),
+            imageDesc.mipLevels,
+            imageDataSize);
         return true;
     }
 
@@ -175,7 +181,9 @@ namespace rmRenderer
         if (image.data.size() > stagingBufferSize)
         {
             resizeStagingBuffer(image.data.size());
-            LOG_TRACE("Resized staging buffer to {} bytes to accommodate image data", stagingBufferSize);
+            LOG_IMAGE_TRACE(
+                "Resized image staging buffer to {} bytes.",
+                stagingBufferSize);
         }
 
         // copy image data using staging buffer
@@ -330,7 +338,10 @@ namespace rmRenderer
         VK_CHECK(res);
 
         if (!bufferPtr)
+        {
             LOG_ERROR("Failed to map memory for data transfer!");
+            return;
+        }
 
         memcpy(bufferPtr, data, size);
         vmaFlushAllocation(allocator, allocation, 0, size);

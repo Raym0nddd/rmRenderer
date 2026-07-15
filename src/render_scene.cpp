@@ -456,6 +456,15 @@ namespace rmRenderer
             indices.data(),
             indexBufferSize);
 
+        LOG_MESH_TRACE(
+            "Rebuilt RenderScene mesh buffers: {} vertices ({} bytes), {} indices ({} bytes), {} meshes, {} submeshes.",
+            vertices.size(),
+            vertexBufferSize,
+            indices.size(),
+            indexBufferSize,
+            meshes.size(),
+            submeshes.size());
+
         meshResourcesDirty = false;
         return true;
     }
@@ -624,6 +633,19 @@ namespace rmRenderer
                 resolveSamplerIndex(material.emissiveTexture, defaultWhiteTexture));
             item.textureFlags = glm::uvec4(textureFlags, 0u, 0u, 0u);
             materialTable[index] = item;
+
+            LOG_MATERIAL_TRACE(
+                "Material table[{}]: flags {:#x}, texture/sampler indices [{}, {}, {}, {}, {}, {}, {}, {}].",
+                index,
+                textureFlags,
+                item.textureIndices0.x,
+                item.textureIndices0.y,
+                item.textureIndices0.z,
+                item.textureIndices0.w,
+                item.textureIndices1.x,
+                item.textureIndices1.y,
+                item.textureIndices1.z,
+                item.textureIndices1.w);
         }
 
         vmaFlushAllocation(allocator, materialTableBuffer.allocation, 0, materialTableBufferSize);

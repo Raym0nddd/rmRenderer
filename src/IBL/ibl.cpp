@@ -22,6 +22,10 @@ namespace rmRenderer
         device = VulkanManager::getInstance().getDevice();
         allocator = VulkanManager::getInstance().getAllocator();
 
+        LOG_IBL_TRACE(
+            "Starting IBL preprocessing from '{}'.",
+            equirectangularImagePath.string());
+
         if (!loadEquirectangularImage(equirectangularImagePath, equirectangularImage))
         {
             LOG_ERROR("Failed to load equirectangular image for IBL processing!");
@@ -59,6 +63,17 @@ namespace rmRenderer
         }
 
         isProcessed = true;
+        LOG_IBL_TRACE(
+            "Finished IBL preprocessing: environment {}x{}, irradiance {}x{}, prefiltered {}x{} ({} mip levels), BRDF LUT {}x{}.",
+            iblResource.environmentCubemap.desc.width,
+            iblResource.environmentCubemap.desc.height,
+            iblResource.irradianceMap.desc.width,
+            iblResource.irradianceMap.desc.height,
+            iblResource.prefilteredMap.desc.width,
+            iblResource.prefilteredMap.desc.height,
+            iblResource.prefilteredMapMipLevels,
+            iblResource.brdfLUT.desc.width,
+            iblResource.brdfLUT.desc.height);
     }
 
     bool IBL::initIBLResources()
@@ -546,12 +561,13 @@ namespace rmRenderer
 
         // 4. store the loaded image for later use
         equirectangularImage = image;
-        LOG_TRACE("Loaded equirectangular image {}: {}x{}, {} channels, {} bytes",
-                  image.name.c_str(),
-                  image.width,
-                  image.height,
-                  image.componentCount,
-                  image.data.size());
+        LOG_IBL_TRACE(
+            "Loaded equirectangular image '{}': {}x{}, {} channels, {} bytes.",
+            image.name,
+            image.width,
+            image.height,
+            image.componentCount,
+            image.data.size());
 
         return true;
     }

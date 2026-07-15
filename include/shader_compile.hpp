@@ -14,30 +14,32 @@
 #pragma comment(lib, "shaderc_shared.lib")
 #endif
 
-class FCompileGlslToSpv 
+class FCompileGlslToSpv
 {
-    struct Includer : public shaderc::CompileOptions::IncluderInterface 
+    struct Includer : public shaderc::CompileOptions::IncluderInterface
     {
-        shaderc_include_result* GetInclude(const char* requested_source, shaderc_include_type type, const char* requesting_source, size_t include_depth) override {
+        shaderc_include_result *GetInclude(const char *requested_source, shaderc_include_type type, const char *requesting_source, size_t include_depth) override
+        {
             std::filesystem::path requestingPath(requesting_source);
             std::filesystem::path includePath = requestingPath.parent_path() / requested_source;
 
             std::string content;
             loadShaderFile(includePath.string().c_str(), content);
 
-            shaderc_include_result* result = new shaderc_include_result;
+            shaderc_include_result *result = new shaderc_include_result;
             result->source_name = requested_source;
             result->source_name_length = strlen(requested_source);
-            
-            char* contentBuffer = new char[content.size() + 1];
+
+            char *contentBuffer = new char[content.size() + 1];
             std::memcpy(contentBuffer, content.c_str(), content.size() + 1);
             result->content = contentBuffer;
             result->content_length = content.size();
-            
+
             return result;
         }
 
-        void ReleaseInclude(shaderc_include_result* data) override {
+        void ReleaseInclude(shaderc_include_result *data) override
+        {
             delete[] data->content;
             delete data;
         }
@@ -48,10 +50,13 @@ class FCompileGlslToSpv
     shaderc::CompileOptions options;
     shaderc::SpvCompilationResult result;
 
-    static void loadShaderFile(const char* filePath, std::string& outShaderCode) {
+    static void loadShaderFile(const char *filePath, std::string &outShaderCode)
+    {
         std::ifstream shaderFile(filePath, std::ios::ate | std::ios::binary);
-        if (!shaderFile.is_open()) {
+        if (!shaderFile.is_open())
+        {
             LOG_ERROR("Failed to open shader file: {}", filePath);
+            return;
         }
 
         size_t fileSize = static_cast<size_t>(shaderFile.tellg());
@@ -61,23 +66,25 @@ class FCompileGlslToSpv
         shaderFile.close();
     }
 
-    public:
-    FCompileGlslToSpv() {
+public:
+    FCompileGlslToSpv()
+    {
         options.SetOptimizationLevel(shaderc_optimization_level_performance);
         options.SetIncluder(std::make_unique<Includer>());
     }
 
     std::span<const uint32_t> operator()(
         std::span<const char> code,
-        const char* filepath,
-        const char* entry = "main")
+        const char *filepath,
+        const char *entry = "main")
     {
         result = compiler.CompileGlslToSpv(
-            code.data(), code.size(), 
-            shaderc_glsl_infer_from_source, 
+            code.data(), code.size(),
+            shaderc_glsl_infer_from_source,
             filepath, entry, options);
-        
-        if (result.GetCompilationStatus() != shaderc_compilation_status_success) {
+
+        if (result.GetCompilationStatus() != shaderc_compilation_status_success)
+        {
             LOG_ERROR("Shader compilation failed for {}: {}", filepath, result.GetErrorMessage());
             return {};
         }
@@ -85,14 +92,14 @@ class FCompileGlslToSpv
         return std::span<const uint32_t>(result.cbegin(), result.cend());
     }
 
-
     std::span<const uint32_t> operator()(
-        const char* filepath,
-        const char* entry = "main")
+        const char *filepath,
+        const char *entry = "main")
     {
         std::string shaderCode;
         loadShaderFile(filepath, shaderCode);
-        if (shaderCode.empty()) {
+        if (shaderCode.empty())
+        {
             LOG_ERROR("Shader file is empty: {}", filepath);
             return {};
         }

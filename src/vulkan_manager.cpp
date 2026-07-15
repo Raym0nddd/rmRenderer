@@ -2,6 +2,7 @@
 #include "macro.hpp"
 #include "shader_compile.hpp"
 
+#include <algorithm>
 #include <vector>
 #include <set>
 #include <string>
@@ -96,6 +97,7 @@ namespace rmRenderer
         if (vkGetInstanceProcAddrFn == nullptr || vkGetDeviceProcAddrFn == nullptr)
         {
             LOG_ERROR("failed to load Vulkan function pointers");
+            RM_DEBUG_BREAK("Failed to load Vulkan function pointers");
         }
 
         VULKAN_HPP_DEFAULT_DISPATCHER.init(vkGetInstanceProcAddrFn);
@@ -109,6 +111,7 @@ namespace rmRenderer
         if (glfwExtensions == nullptr || extensionCount == 0)
         {
             LOG_ERROR("failed to query GLFW Vulkan extensions");
+            RM_DEBUG_BREAK("Failed to query GLFW Vulkan extensions");
         }
 
         std::vector<const char *> enabledLayers;
@@ -155,6 +158,7 @@ namespace rmRenderer
                 static_cast<VkInstance>(instance), window, nullptr, &rawSurface) != VK_SUCCESS)
         {
             LOG_ERROR("failed to create window surface");
+            RM_DEBUG_BREAK("Failed to create window surface");
         }
 
         surface = rawSurface;
@@ -217,6 +221,7 @@ namespace rmRenderer
         if (!physicalDevice)
         {
             LOG_ERROR("failed to find a suitable GPU");
+            RM_DEBUG_BREAK("Failed to find a suitable GPU");
         }
         else
         {
@@ -231,6 +236,7 @@ namespace rmRenderer
         {
             // currently not supporting seperate transfer queue
             LOG_ERROR("seperate transfer queue is not supported yet");
+            RM_DEBUG_BREAK("Separate transfer queue is not supported yet");
             return;
         }
 
@@ -291,6 +297,7 @@ namespace rmRenderer
         if (!device)
         {
             LOG_ERROR("failed to create logical device");
+            RM_DEBUG_BREAK("Failed to create logical device");
         }
 
         // execute callbacks
@@ -313,6 +320,7 @@ namespace rmRenderer
         if (vmaCreateAllocator(&createInfo, &allocator) != VK_SUCCESS)
         {
             LOG_ERROR("failed to create VMA allocator");
+            RM_DEBUG_BREAK("Failed to create VMA allocator");
         }
     }
 
@@ -525,11 +533,17 @@ namespace rmRenderer
 
     void VulkanManager::createDebugMessenger()
     {
+        vk::DebugUtilsMessageSeverityFlagsEXT messageSeverities =
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eError;
+#if RMRENDERER_ENABLE_VERBOSE_VALIDATION_TRACE
+        messageSeverities |=
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
+            vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo;
+#endif
+
         vk::DebugUtilsMessengerCreateInfoEXT createInfo{};
-        createInfo.setMessageSeverity(
-                      vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose |
-                      vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning |
-                      vk::DebugUtilsMessageSeverityFlagBitsEXT::eError)
+        createInfo.setMessageSeverity(messageSeverities)
             .setMessageType(
                 vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral |
                 vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation |
@@ -548,7 +562,77 @@ namespace rmRenderer
         const vk::DebugUtilsMessengerCallbackDataEXT *pCallbackData,
         void *pUserData)
     {
-        LOG_WARN("validation layer: {}", pCallbackData->pMessage);
+        (void)pUserData;
+
+        std::string message = pCallbackData && pCallbackData->pMessage
+                                  ? pCallbackData->pMessage
+                                  : "No validation message provided.";
+        message.erase(std::remove(message.begin(), message.end(), '\r'), message.end());
+        while (!message.empty() && message.back() == '\n')
+        {
+            message.pop_back();
+        }
+        for (size_t newline = message.find('\n');
+             newline != std::string::npos;
+             newline = message.find('\n', newline + 5))
+        {
+            message.replace(newline, 1, "\n    ");
+        }
+
+        std::string messageTypeString;
+        const auto appendMessageType = [&messageTypeString](const char *type)
+        {
+            if (!messageTypeString.empty())
+            {
+                messageTypeString += '|';
+            }
+            messageTypeString += type;
+        };
+        if (messageTypes & vk::DebugUtilsMessageTypeFlagBitsEXT::eGeneral)
+        {
+            appendMessageType("General");
+        }
+        if (messageTypes & vk::DebugUtilsMessageTypeFlagBitsEXT::eValidation)
+        {
+            appendMessageType("Validation");
+        }
+        if (messageTypes & vk::DebugUtilsMessageTypeFlagBitsEXT::ePerformance)
+        {
+            appendMessageType("Performance");
+        }
+        if (messageTypeString.empty())
+        {
+            messageTypeString = "Unknown";
+        }
+
+        std::string prefix = "[Vulkan][" + messageTypeString + ']';
+        if (pCallbackData &&
+            pCallbackData->pMessageIdName &&
+            pCallbackData->pMessageIdName[0] != '\0')
+        {
+            prefix += '[';
+            prefix += pCallbackData->pMessageIdName;
+            prefix += ']';
+        }
+
+        switch (messageSeverity)
+        {
+        case vk::DebugUtilsMessageSeverityFlagBitsEXT::eVerbose:
+            LOG_TRACE("{} {}", prefix, message);
+            break;
+        case vk::DebugUtilsMessageSeverityFlagBitsEXT::eInfo:
+            LOG_TRACE("{} {}", prefix, message);
+            break;
+        case vk::DebugUtilsMessageSeverityFlagBitsEXT::eWarning:
+            LOG_WARN("{} {}", prefix, message);
+            break;
+        case vk::DebugUtilsMessageSeverityFlagBitsEXT::eError:
+            LOG_ERROR("{} {}", prefix, message);
+            break;
+        default:
+            LOG_TRACE("{} {}", prefix, message);
+            break;
+        }
         return VK_FALSE;
     }
 

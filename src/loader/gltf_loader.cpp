@@ -25,7 +25,7 @@ namespace GLTFLoader
         auto it = primitive.attributes.find(attributeName);
         if (it == primitive.attributes.end())
         {
-            LOG_TRACE("GLTF Primitive is missing attribute: {}", attributeName.c_str());
+            LOG_MESH_TRACE("GLTF primitive is missing attribute '{}'.", attributeName);
             return false;
         }
 
@@ -47,13 +47,11 @@ namespace GLTFLoader
         float *normalData = nullptr;
         float *texcoordData = nullptr;
         float *tangentData = nullptr;
-        float *bitangentData = nullptr;
 
         size_t positionCount = 0;
         size_t normalCount = 0;
         size_t texcoordCount = 0;
         size_t tangentCount = 0;
-        size_t bitangentCount = 0;
 
         if (!TryLoadPrimitiveAttribute(model, primitive, "POSITION", positionData, positionCount))
         {
@@ -63,27 +61,18 @@ namespace GLTFLoader
 
         if (!TryLoadPrimitiveAttribute(model, primitive, "NORMAL", normalData, normalCount))
         {
-            LOG_ERROR("Mesh is missing NORMAL attribute, using default normals.");
+            LOG_ERROR("GLTF primitive is missing the required NORMAL attribute.");
             return false;
         }
 
         if (!TryLoadPrimitiveAttribute(model, primitive, "TEXCOORD_0", texcoordData, texcoordCount))
         {
-            LOG_ERROR("Mesh is missing TEXCOORD_0 attribute, using default UVs.");
+            LOG_ERROR("GLTF primitive is missing the required TEXCOORD_0 attribute.");
             return false;
         }
 
         // maybe there is TEXCOORD_1...
-
-        if (!TryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount))
-        {
-            LOG_WARN("Mesh is missing TANGENT attribute.");
-        }
-
-        if (!TryLoadPrimitiveAttribute(model, primitive, "BITANGENT", bitangentData, bitangentCount))
-        {
-            LOG_WARN("Mesh is missing BITANGENT attribute.");
-        }
+        TryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount);
 
         for (size_t i = 0; i < positionCount; ++i)
         {
@@ -114,7 +103,7 @@ namespace GLTFLoader
     {
         if (primitive.indices < 0)
         {
-            LOG_WARN("GLTF Primitive has no indices, using non-indexed drawing.");
+            LOG_MESH_TRACE("GLTF primitive has no indices; sequential indices will be generated.");
             return false; // No indices, caller should handle non-indexed case
         }
 
@@ -251,9 +240,6 @@ namespace GLTFLoader
 
         for (const auto &image : model.images)
         {
-            // LOG_TRACE("Caching GLTF Image {} with url {}, size {} x {}, channels {}, bits per channel {}",
-            //   image.name.c_str(), image.uri.c_str(), image.width, image.height, image.component, image.bits);
-
             rmRenderer::Image img;
             img.name = image.name == "" ? image.uri : image.name; // Use name if available, otherwise use URI
             img.uri = image.uri;
@@ -270,7 +256,13 @@ namespace GLTFLoader
 
         for (const auto &sampler : model.samplers)
         {
-            // LOG_TRACE("Caching GLTF Sampler {}", sampler.name.c_str());
+            LOG_IMAGE_TRACE(
+                "Caching GLTF sampler '{}': min filter {}, mag filter {}, wrap ({}, {}).",
+                sampler.name,
+                sampler.minFilter,
+                sampler.magFilter,
+                sampler.wrapS,
+                sampler.wrapT);
 
             rmRenderer::Sampler s;
             s.mipmapMode = switchMipmapModeEnum(sampler.minFilter);
@@ -444,7 +436,6 @@ namespace GLTFLoader
         outMaterial.emissiveTexture.imageIndex = -1;
         outMaterial.emissiveTexture.samplerIndex = -1;
 
-        // LOG_TRACE("Processing GLTF Material: {}", gltfMaterial.name.c_str());
         outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[2],
@@ -475,6 +466,16 @@ namespace GLTFLoader
             outMaterial.emissiveTexture.imageIndex = model.textures[gltfMaterial.emissiveTexture.index].source;
             outMaterial.emissiveTexture.samplerIndex = model.textures[gltfMaterial.emissiveTexture.index].sampler;
         }
+
+        LOG_MATERIAL_TRACE(
+            "Loaded GLTF material '{}': metallic {}, roughness {}, image indices [{}, {}, {}, {}].",
+            gltfMaterial.name,
+            outMaterial.metallicFactor,
+            outMaterial.roughnessFactor,
+            outMaterial.baseColorTexture.imageIndex,
+            outMaterial.metallicRoughnessTexture.imageIndex,
+            outMaterial.normalTexture.imageIndex,
+            outMaterial.emissiveTexture.imageIndex);
 
         return true;
     }
@@ -518,13 +519,29 @@ namespace GLTFLoader
         const tinygltf::Scene &scene = model.scenes[model.defaultScene >= 0 ? model.defaultScene : 0];
         for (int nodeIndex : scene.nodes)
         {
-            LOG_TRACE("Processing GLTF Node {} from Scene {}", nodeIndex, scene.name.c_str());
+            LOG_MESH_TRACE("Processing GLTF node {} from scene '{}'.", nodeIndex, scene.name);
             ProcessGLTFNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables);
         }
 
         // 1. Process Materials
         CacheGLTFImagesSamplers(model, outAssetData.images, outAssetData.samplers);
         MarkGLTFMaterialTextureColorSpaces(model, outAssetData.images);
+        for (uint32_t imageIndex = 0; imageIndex < outAssetData.images.size(); ++imageIndex)
+        {
+            const rmRenderer::Image &image = outAssetData.images[imageIndex];
+            LOG_IMAGE_TRACE(
+                "Cached GLTF image[{}] '{}': uri '{}', {}x{}, {} channels, {} bits per channel, color space {}, HDR {}, {} bytes.",
+                imageIndex,
+                image.name,
+                image.uri,
+                image.width,
+                image.height,
+                image.componentCount,
+                image.bitsPerComponent,
+                image.isSRGB ? "sRGB" : "Linear",
+                image.isHDR,
+                image.data.size());
+        }
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;
@@ -537,7 +554,10 @@ namespace GLTFLoader
         // 2. Process Meshes
         for (const auto &gltfMesh : model.meshes)
         {
-            LOG_TRACE("Processing GLTF Mesh: {}", gltfMesh.name.c_str());
+            LOG_MESH_TRACE(
+                "Processing GLTF mesh '{}': {} primitives.",
+                gltfMesh.name,
+                gltfMesh.primitives.size());
             rmRenderer::MeshData mesh{};
             rmRenderer::MeshLodData lod{};  // only one LOD for now, glTF doesn't have LODs
 
@@ -595,6 +615,21 @@ namespace GLTFLoader
             mesh.lods.push_back(std::move(lod));
             outAssetData.meshes.push_back(std::move(mesh));
         }
+
+        LOG_MESH_TRACE(
+            "Loaded GLTF '{}': {} meshes and {} renderables.",
+            filepath.string(),
+            outAssetData.meshes.size(),
+            outAssetData.renderables.size());
+        LOG_IMAGE_TRACE(
+            "Loaded GLTF '{}': {} images and {} samplers.",
+            filepath.string(),
+            outAssetData.images.size(),
+            outAssetData.samplers.size());
+        LOG_MATERIAL_TRACE(
+            "Loaded GLTF '{}': {} materials.",
+            filepath.string(),
+            outAssetData.materials.size());
 
         return true;
     }

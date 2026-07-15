@@ -79,6 +79,7 @@ namespace rmRenderer
             if (!VulkanManager::getInstance().validateDepthFormat(depthFormat))
             {
                 LOG_ERROR("Selected depth format {} is not supported!", vk::to_string(depthFormat));
+                RM_DEBUG_BREAK("Selected depth format is not supported");
             }
 
             vk::ImageCreateInfo imageInfo{};

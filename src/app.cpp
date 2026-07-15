@@ -377,7 +377,12 @@ namespace rmRenderer
     bool App::initLogger()
     {
         spdlog::set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%^%l%$] %v");
-#ifndef NDEBUG
+#if !defined(NDEBUG) ||                 \
+    RMRENDERER_ENABLE_MESH_TRACE ||     \
+    RMRENDERER_ENABLE_IMAGE_TRACE ||    \
+    RMRENDERER_ENABLE_MATERIAL_TRACE || \
+    RMRENDERER_ENABLE_IBL_TRACE ||      \
+    RMRENDERER_ENABLE_QUERY_TRACE
         spdlog::set_level(spdlog::level::trace);
 #endif
         return true;
