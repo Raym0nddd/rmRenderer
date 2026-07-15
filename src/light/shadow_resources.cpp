@@ -1,4 +1,4 @@
-#include "light/shadow_manager.hpp"
+#include "light/shadow_resources.hpp"
 
 #include "camera.hpp"
 #include "macro.hpp"
@@ -28,14 +28,14 @@ namespace rmRenderer
         }
     } // namespace
 
-    void ShadowManager::init(uint32_t frameCount)
+    void ShadowResources::init(uint32_t frameCount)
     {
         device = VulkanManager::getInstance().getDevice();
         allocator = VulkanManager::getInstance().getAllocator();
         framesInFlight = std::max(frameCount, 1u);
 
-        RM_ASSERT(device, "ShadowManager::init requires a valid Vulkan device!");
-        RM_ASSERT(allocator, "ShadowManager::init requires a valid VMA allocator!");
+        RM_ASSERT(device, "ShadowResources::init requires a valid Vulkan device!");
+        RM_ASSERT(allocator, "ShadowResources::init requires a valid VMA allocator!");
 
         createShadowDataBuffers();
         createDescriptorSetLayout();
@@ -48,7 +48,7 @@ namespace rmRenderer
         uploadShadowDataToAllFrames();
     }
 
-    void ShadowManager::cleanup()
+    void ShadowResources::cleanup()
     {
         destroyGPUResources();
     }
@@ -59,7 +59,7 @@ namespace rmRenderer
     /// @param directionalLights 
     /// @param pointLights 
     /// @param spotLights 
-    void ShadowManager::rebuildShadowData(
+    void ShadowResources::rebuildShadowData(
         std::vector<DirectionalLight> &directionalLights,
         std::vector<PointLight> &pointLights,
         std::vector<SpotLight> &spotLights)
@@ -234,11 +234,11 @@ namespace rmRenderer
 
     /// @brief Uploads the current CPU shadow data to the per-frame GPU buffer.
     /// shadow data buffers should have been created and mapped.
-    void ShadowManager::uploadShadowData(uint32_t frameIndex)
+    void ShadowResources::uploadShadowData(uint32_t frameIndex)
     {
         if (!hasFrameResources(frameIndex))
         {
-            LOG_ERROR("ShadowManager frame index {} is invalid for shadow data upload!", frameIndex);
+            LOG_ERROR("ShadowResources frame index {} is invalid for shadow data upload!", frameIndex);
             return;
         }
 
@@ -246,7 +246,7 @@ namespace rmRenderer
         void *mappedData = mappedShadowData[frameIndex];
         if (!mappedData || !shadowDataBuffer.allocation)
         {
-            LOG_ERROR("ShadowManager shadow data buffer for frame {} is not ready for upload!", frameIndex);
+            LOG_ERROR("ShadowResources shadow data buffer for frame {} is not ready for upload!", frameIndex);
             return;
         }
 
@@ -254,7 +254,7 @@ namespace rmRenderer
         vmaFlushAllocation(allocator, shadowDataBuffer.allocation, 0, sizeof(GPUShadowData));
     }
 
-    void ShadowManager::uploadShadowDataToAllFrames()
+    void ShadowResources::uploadShadowDataToAllFrames()
     {
         for (uint32_t frameIndex = 0; frameIndex < framesInFlight; ++frameIndex)
         {
@@ -262,11 +262,11 @@ namespace rmRenderer
         }
     }
 
-    void ShadowManager::updateShadowDataBufferDescriptors()
+    void ShadowResources::updateShadowDataBufferDescriptors()
     {
         if (descriptorSets.size() != framesInFlight || shadowDataBuffers.size() != framesInFlight)
         {
-            LOG_ERROR("ShadowManager descriptor resources are not ready for update!");
+            LOG_ERROR("ShadowResources descriptor resources are not ready for update!");
             return;
         }
 
@@ -275,7 +275,7 @@ namespace rmRenderer
         {
             if (!descriptorSets[frameIndex] || !shadowDataBuffers[frameIndex].buffer)
             {
-                LOG_ERROR("ShadowManager descriptor resources for frame {} are not ready for update!", frameIndex);
+                LOG_ERROR("ShadowResources descriptor resources for frame {} are not ready for update!", frameIndex);
                 return;
             }
 
@@ -294,52 +294,52 @@ namespace rmRenderer
         }
     }
 
-    uint32_t ShadowManager::allocateDirectionalShadowSlot(const ShadowSettings &settings)
+    uint32_t ShadowResources::allocateDirectionalShadowSlot(const ShadowSettings &settings)
     {
         return allocateShadowSlot(ShadowSlotKind::Directional, settings);
     }
 
-    uint32_t ShadowManager::allocatePointShadowSlot(const ShadowSettings &settings)
+    uint32_t ShadowResources::allocatePointShadowSlot(const ShadowSettings &settings)
     {
         return allocateShadowSlot(ShadowSlotKind::Point, settings);
     }
 
-    uint32_t ShadowManager::allocateSpotShadowSlot(const ShadowSettings &settings)
+    uint32_t ShadowResources::allocateSpotShadowSlot(const ShadowSettings &settings)
     {
         return allocateShadowSlot(ShadowSlotKind::Spot, settings);
     }
 
-    void ShadowManager::updateDirectionalShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
+    void ShadowResources::updateDirectionalShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
     {
         updateShadowSlotSettings(ShadowSlotKind::Directional, slot, settings);
     }
 
-    void ShadowManager::updatePointShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
+    void ShadowResources::updatePointShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
     {
         updateShadowSlotSettings(ShadowSlotKind::Point, slot, settings);
     }
 
-    void ShadowManager::updateSpotShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
+    void ShadowResources::updateSpotShadowSlotSettings(uint32_t slot, const ShadowSettings &settings)
     {
         updateShadowSlotSettings(ShadowSlotKind::Spot, slot, settings);
     }
 
-    void ShadowManager::releaseDirectionalShadowSlot(uint32_t slot)
+    void ShadowResources::releaseDirectionalShadowSlot(uint32_t slot)
     {
         releaseShadowSlot(ShadowSlotKind::Directional, slot);
     }
 
-    void ShadowManager::releasePointShadowSlot(uint32_t slot)
+    void ShadowResources::releasePointShadowSlot(uint32_t slot)
     {
         releaseShadowSlot(ShadowSlotKind::Point, slot);
     }
 
-    void ShadowManager::releaseSpotShadowSlot(uint32_t slot)
+    void ShadowResources::releaseSpotShadowSlot(uint32_t slot)
     {
         releaseShadowSlot(ShadowSlotKind::Spot, slot);
     }
 
-    vk::ImageView ShadowManager::getDirectionalCascadeAttachmentView(uint32_t slot, uint32_t cascadeIndex) const
+    vk::ImageView ShadowResources::getDirectionalCascadeAttachmentView(uint32_t slot, uint32_t cascadeIndex) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Directional, slot);
         if (!shadowSlot || !shadowSlot->occupied || cascadeIndex >= shadowSlot->resource.attachmentViews.size())
@@ -349,7 +349,7 @@ namespace rmRenderer
         return shadowSlot->resource.attachmentViews[cascadeIndex];
     }
 
-    vk::ImageView ShadowManager::getPointFaceAttachmentView(uint32_t slot, uint32_t faceIndex) const
+    vk::ImageView ShadowResources::getPointFaceAttachmentView(uint32_t slot, uint32_t faceIndex) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Point, slot);
         if (!shadowSlot || !shadowSlot->occupied || faceIndex >= shadowSlot->resource.attachmentViews.size())
@@ -359,7 +359,7 @@ namespace rmRenderer
         return shadowSlot->resource.attachmentViews[faceIndex];
     }
 
-    vk::ImageView ShadowManager::getSpotAttachmentView(uint32_t slot) const
+    vk::ImageView ShadowResources::getSpotAttachmentView(uint32_t slot) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Spot, slot);
         if (!shadowSlot || !shadowSlot->occupied || shadowSlot->resource.attachmentViews.empty())
@@ -369,48 +369,48 @@ namespace rmRenderer
         return shadowSlot->resource.attachmentViews[0];
     }
 
-    vk::Extent2D ShadowManager::getDirectionalShadowExtent(uint32_t slot) const
+    vk::Extent2D ShadowResources::getDirectionalShadowExtent(uint32_t slot) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Directional, slot);
         return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
     }
 
-    vk::Extent2D ShadowManager::getPointShadowExtent(uint32_t slot) const
+    vk::Extent2D ShadowResources::getPointShadowExtent(uint32_t slot) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Point, slot);
         return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
     }
 
-    vk::Extent2D ShadowManager::getSpotShadowExtent(uint32_t slot) const
+    vk::Extent2D ShadowResources::getSpotShadowExtent(uint32_t slot) const
     {
         const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Spot, slot);
         return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
     }
 
-    const GPUBuffer &ShadowManager::getShadowDataBuffer(uint32_t frameIndex) const
+    const GPUBuffer &ShadowResources::getShadowDataBuffer(uint32_t frameIndex) const
     {
         static const GPUBuffer emptyBuffer{};
         if (!hasFrameResources(frameIndex))
         {
-            LOG_ERROR("ShadowManager frame index {} is invalid for shadow data buffer access!", frameIndex);
+            LOG_ERROR("ShadowResources frame index {} is invalid for shadow data buffer access!", frameIndex);
             return emptyBuffer;
         }
 
         return shadowDataBuffers[frameIndex];
     }
 
-    vk::DescriptorSet ShadowManager::getDescriptorSet(uint32_t frameIndex) const
+    vk::DescriptorSet ShadowResources::getDescriptorSet(uint32_t frameIndex) const
     {
         if (!hasFrameResources(frameIndex))
         {
-            LOG_ERROR("ShadowManager frame index {} is invalid for descriptor set access!", frameIndex);
+            LOG_ERROR("ShadowResources frame index {} is invalid for descriptor set access!", frameIndex);
             return nullptr;
         }
 
         return descriptorSets[frameIndex];
     }
 
-    void ShadowManager::createShadowDataBuffers()
+    void ShadowResources::createShadowDataBuffers()
     {
         if (!shadowDataBuffers.empty())
         {
@@ -437,7 +437,7 @@ namespace rmRenderer
         }
     }
 
-    void ShadowManager::createDescriptorSetLayout()
+    void ShadowResources::createDescriptorSetLayout()
     {
         if (descriptorSetLayout)
         {
@@ -472,7 +472,7 @@ namespace rmRenderer
         descriptorSetLayout = layout;
     }
 
-    void ShadowManager::createDescriptorSets()
+    void ShadowResources::createDescriptorSets()
     {
         if (!descriptorSets.empty())
         {
@@ -504,7 +504,7 @@ namespace rmRenderer
         descriptorSets = allocatedDescriptorSets;
     }
 
-    void ShadowManager::createShadowPipelineLayout()
+    void ShadowResources::createShadowPipelineLayout()
     {
         if (shadowPipelineLayout)
         {
@@ -525,11 +525,11 @@ namespace rmRenderer
         shadowPipelineLayout = layout;
     }
 
-    void ShadowManager::createShadowPipeline()
+    void ShadowResources::createShadowPipeline()
     {
         if (!shadowPipelineLayout)
         {
-            LOG_ERROR("ShadowManager shadow pipeline layout must be created before pipeline!");
+            LOG_ERROR("ShadowResources shadow pipeline layout must be created before pipeline!");
             return;
         }
 
@@ -542,7 +542,7 @@ namespace rmRenderer
         shadowPipeline = createDepthOnlyShadowPipeline("shaders/shadow_depth.vert");
     }
 
-    vk::Pipeline ShadowManager::createDepthOnlyShadowPipeline(const char *vertexShaderPath)
+    vk::Pipeline ShadowResources::createDepthOnlyShadowPipeline(const char *vertexShaderPath)
     {
         if (!std::filesystem::exists(vertexShaderPath))
         {
@@ -636,7 +636,7 @@ namespace rmRenderer
         return pipeline;
     }
 
-    uint32_t ShadowManager::allocateShadowSlot(ShadowSlotKind kind, ShadowSettings settings)
+    uint32_t ShadowResources::allocateShadowSlot(ShadowSlotKind kind, ShadowSettings settings)
     {
         for (uint32_t slotIndex = 0; slotIndex < getShadowSlotCapacity(kind); ++slotIndex)
         {
@@ -666,7 +666,7 @@ namespace rmRenderer
         return InvalidShadowIndex;
     }
 
-    void ShadowManager::updateShadowSlotSettings(ShadowSlotKind kind, uint32_t slotIndex, ShadowSettings settings)
+    void ShadowResources::updateShadowSlotSettings(ShadowSlotKind kind, uint32_t slotIndex, ShadowSettings settings)
     {
         ShadowMapSlot *slot = getMutableShadowSlot(kind, slotIndex);
         if (!slot || !slot->occupied)
@@ -698,7 +698,7 @@ namespace rmRenderer
         slot->settings = settings;
     }
 
-    void ShadowManager::releaseShadowSlot(ShadowSlotKind kind, uint32_t slotIndex)
+    void ShadowResources::releaseShadowSlot(ShadowSlotKind kind, uint32_t slotIndex)
     {
         ShadowMapSlot *slot = getMutableShadowSlot(kind, slotIndex);
         if (!slot || !slot->occupied)
@@ -713,7 +713,7 @@ namespace rmRenderer
         ++slot->generation;
     }
 
-    ShadowMapSlot *ShadowManager::getMutableShadowSlot(ShadowSlotKind kind, uint32_t slot)
+    ShadowMapSlot *ShadowResources::getMutableShadowSlot(ShadowSlotKind kind, uint32_t slot)
     {
         switch (kind)
         {
@@ -728,7 +728,7 @@ namespace rmRenderer
         return nullptr;
     }
 
-    const ShadowMapSlot *ShadowManager::getShadowSlot(ShadowSlotKind kind, uint32_t slot) const
+    const ShadowMapSlot *ShadowResources::getShadowSlot(ShadowSlotKind kind, uint32_t slot) const
     {
         switch (kind)
         {
@@ -743,7 +743,7 @@ namespace rmRenderer
         return nullptr;
     }
 
-    uint32_t ShadowManager::getShadowSlotCapacity(ShadowSlotKind kind) const
+    uint32_t ShadowResources::getShadowSlotCapacity(ShadowSlotKind kind) const
     {
         switch (kind)
         {
@@ -758,7 +758,7 @@ namespace rmRenderer
         return 0;
     }
 
-    uint32_t ShadowManager::getShadowMapDescriptorBinding(ShadowSlotKind kind) const
+    uint32_t ShadowResources::getShadowMapDescriptorBinding(ShadowSlotKind kind) const
     {
         // bindings: 0 = shadow data buffer, 1 = directional shadow maps, 2 = point shadow maps, 3 = spot shadow maps
         switch (kind)
@@ -774,7 +774,7 @@ namespace rmRenderer
         return 0;
     }
 
-    uint32_t ShadowManager::getShadowLayerCount(ShadowSlotKind kind) const
+    uint32_t ShadowResources::getShadowLayerCount(ShadowSlotKind kind) const
     {
         switch (kind)
         {
@@ -789,7 +789,7 @@ namespace rmRenderer
         return 0;
     }
 
-    vk::ImageViewType ShadowManager::getShadowSampledViewType(ShadowSlotKind kind) const
+    vk::ImageViewType ShadowResources::getShadowSampledViewType(ShadowSlotKind kind) const
     {
         switch (kind)
         {
@@ -804,12 +804,12 @@ namespace rmRenderer
         return vk::ImageViewType::e2D;
     }
 
-    vk::ImageCreateFlags ShadowManager::getShadowImageCreateFlags(ShadowSlotKind kind) const
+    vk::ImageCreateFlags ShadowResources::getShadowImageCreateFlags(ShadowSlotKind kind) const
     {
         return kind == ShadowSlotKind::Point ? vk::ImageCreateFlags(vk::ImageCreateFlagBits::eCubeCompatible) : vk::ImageCreateFlags{};
     }
 
-    bool ShadowManager::createShadowMapResource(ShadowSlotKind kind, const ShadowSettings &settings, GPUShadowMapResource &resource)
+    bool ShadowResources::createShadowMapResource(ShadowSlotKind kind, const ShadowSettings &settings, GPUShadowMapResource &resource)
     {
         const uint32_t resolution = settings.resolution == 0u ? 1u : settings.resolution;
         const uint32_t layerCount = getShadowLayerCount(kind);
@@ -904,7 +904,7 @@ namespace rmRenderer
         return true;
     }
 
-    void ShadowManager::destroyShadowMapResource(GPUShadowMapResource &resource)
+    void ShadowResources::destroyShadowMapResource(GPUShadowMapResource &resource)
     {
         if (device && resource.sampler)
         {
@@ -950,7 +950,7 @@ namespace rmRenderer
         resource.format = vk::Format::eD32Sfloat;
     }
 
-    void ShadowManager::updateShadowMapImageDescriptors(ShadowSlotKind kind, uint32_t slot, const GPUShadowMapResource &resource)
+    void ShadowResources::updateShadowMapImageDescriptors(ShadowSlotKind kind, uint32_t slot, const GPUShadowMapResource &resource)
     {
         if (descriptorSets.empty() || !resource.sampledView || !resource.sampler)
         {
@@ -981,7 +981,7 @@ namespace rmRenderer
         }
     }
 
-    bool ShadowManager::hasFrameResources(uint32_t frameIndex) const
+    bool ShadowResources::hasFrameResources(uint32_t frameIndex) const
     {
         return frameIndex < framesInFlight &&
                frameIndex < shadowDataBuffers.size() &&
@@ -989,7 +989,7 @@ namespace rmRenderer
                frameIndex < descriptorSets.size();
     }
 
-    void ShadowManager::destroyGPUResources()
+    void ShadowResources::destroyGPUResources()
     {
         if (device && shadowPipeline)
         {
@@ -1060,7 +1060,7 @@ namespace rmRenderer
         allocator = nullptr;
     }
 
-    void ShadowManager::recordShadowPasses(
+    void ShadowResources::recordShadowPasses(
         vk::CommandBuffer commandBuffer,
         uint32_t frameIndex,
         const std::vector<DirectionalLight> &directionalLights,
@@ -1079,7 +1079,7 @@ namespace rmRenderer
     }
 
     // FIXME: refactor the mesh input pipeline and reduce the drawCasters callback
-    void ShadowManager::recordDirectionalShadowPasses(
+    void ShadowResources::recordDirectionalShadowPasses(
         vk::CommandBuffer commandBuffer,
         const std::vector<DirectionalLight> &directionalLights,
         const ShadowCasterDrawCallback &drawCasters)
@@ -1119,7 +1119,7 @@ namespace rmRenderer
         }
     }
 
-    void ShadowManager::recordPointShadowPasses(
+    void ShadowResources::recordPointShadowPasses(
         vk::CommandBuffer commandBuffer,
         const std::vector<PointLight> &pointLights,
         const ShadowCasterDrawCallback &drawCasters)
@@ -1158,7 +1158,7 @@ namespace rmRenderer
         }
     }
 
-    void ShadowManager::recordSpotShadowPasses(
+    void ShadowResources::recordSpotShadowPasses(
         vk::CommandBuffer commandBuffer,
         const std::vector<SpotLight> &spotLights,
         const ShadowCasterDrawCallback &drawCasters)
@@ -1189,7 +1189,7 @@ namespace rmRenderer
         }
     }
 
-    void ShadowManager::recordSingleShadowPass(
+    void ShadowResources::recordSingleShadowPass(
         vk::CommandBuffer commandBuffer,
         GPUShadowMapResource &resource,
         uint32_t layerIndex,
@@ -1245,7 +1245,7 @@ namespace rmRenderer
         transitionShadowLayer(commandBuffer, resource, layerIndex, vk::ImageLayout::eShaderReadOnlyOptimal);
     }
 
-    void ShadowManager::transitionShadowLayer(
+    void ShadowResources::transitionShadowLayer(
         vk::CommandBuffer commandBuffer,
         GPUShadowMapResource &resource,
         uint32_t layerIndex,
@@ -1310,7 +1310,7 @@ namespace rmRenderer
         resource.layerLayouts[layerIndex] = newLayout;
     }
 
-    void ShadowManager::updateFrameShadowData(
+    void ShadowResources::updateFrameShadowData(
         const std::vector<DirectionalLight> &directionalLights,
         const std::vector<PointLight> &pointLights,
         const std::vector<SpotLight> &spotLights,
@@ -1319,7 +1319,7 @@ namespace rmRenderer
     {
         if (!hasFrameResources(frameIndex))
         {
-            LOG_ERROR("ShadowManager frame index {} is invalid for shadow data update!", frameIndex);
+            LOG_ERROR("ShadowResources frame index {} is invalid for shadow data update!", frameIndex);
             return;
         }
 
@@ -1395,7 +1395,7 @@ namespace rmRenderer
         uploadShadowData(frameIndex);
     }
 
-    glm::vec3 ShadowManager::normalizeOrDefault(const glm::vec3 &value, const glm::vec3 &fallback)
+    glm::vec3 ShadowResources::normalizeOrDefault(const glm::vec3 &value, const glm::vec3 &fallback)
     {
         const float lengthSquared = glm::dot(value, value);
         if (lengthSquared <= 0.000001f)
@@ -1405,7 +1405,7 @@ namespace rmRenderer
         return glm::normalize(value);
     }
 
-    glm::vec3 ShadowManager::chooseUp(const glm::vec3 &direction)
+    glm::vec3 ShadowResources::chooseUp(const glm::vec3 &direction)
     {
         const glm::vec3 worldUp(0.0f, 1.0f, 0.0f);
         if (std::abs(glm::dot(direction, worldUp)) > 0.98f)
@@ -1415,7 +1415,7 @@ namespace rmRenderer
         return worldUp;
     }
 
-    std::array<glm::mat4, MaxShadowCascades> ShadowManager::calculateDirectionalLightViewProj(
+    std::array<glm::mat4, MaxShadowCascades> ShadowResources::calculateDirectionalLightViewProj(
         const DirectionalLight &light,
         const Camera &camera) const
     {
@@ -1510,7 +1510,7 @@ namespace rmRenderer
         return result;
     }
 
-    std::array<glm::mat4, ShadowCubemapFaceCount> ShadowManager::calculatePointLightViewProj(const PointLight &light) const
+    std::array<glm::mat4, ShadowCubemapFaceCount> ShadowResources::calculatePointLightViewProj(const PointLight &light) const
     {
         std::array<glm::mat4, ShadowCubemapFaceCount> result{};
         const glm::vec3 position = light.position;
@@ -1546,7 +1546,7 @@ namespace rmRenderer
         return result;
     }
 
-    glm::mat4 ShadowManager::calculateSpotLightViewProj(const SpotLight &light) const
+    glm::mat4 ShadowResources::calculateSpotLightViewProj(const SpotLight &light) const
     {
         const glm::vec3 direction = normalizeOrDefault(light.direction, glm::vec3(0.0f, -1.0f, 0.0f));
         const float nearPlane = std::max(light.shadow.nearPlane, 0.001f);

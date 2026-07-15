@@ -4,6 +4,8 @@
 #include "upload_manager.hpp"
 #include "mipmap/mipmap_generator.hpp"
 #include "loader/gltf_loader.hpp"
+#include "light/lighting_resources.hpp"
+#include "light/shadow_resources.hpp"
 
 #include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
@@ -25,10 +27,10 @@ namespace rmRenderer
             initVulkan();
             UploadManager::getInstance().init();
 
-            // Initialize the render scene and renderer
-            if (!initRenderScene() || !initRenderer())
+            // Initialize application-owned render resources before creating the renderer.
+            if (!initLighting() || !setupTestSceneSponzaAtrium() || !initRenderer())
             {
-                throw std::runtime_error("Failed to initialize render scene or renderer.");
+                throw std::runtime_error("Failed to initialize test scene or renderer resources.");
             }
         }
         catch (const std::exception &e)
@@ -55,7 +57,25 @@ namespace rmRenderer
         }
     }
 
-    bool App::initRenderScene()
+    bool App::initRenderer()
+    {
+        renderer = std::make_unique<ForwardRenderer>(
+            renderScene.getRenderInput(),
+            lightResources,
+            shadowResources);
+        renderer->setup();
+        return true;
+    }
+
+    bool App::initLighting()
+    {
+        lightResources.init();
+        shadowResources.init(Renderer::getMaxFramesInFlight());
+        isLightingInitialized = true;
+        return true;
+    }
+
+    bool App::setupTestSceneSponzaAtrium()
     {
         VulkanManager &vulkanManager = VulkanManager::getInstance();
         renderScene.init(
@@ -64,7 +84,6 @@ namespace rmRenderer
             UploadManager::getInstance());
         isRenderSceneInitialized = true;
 
-        // load test scene here
         RenderAssetData assetData{};
         if (!GLTFLoader::LoadGLTFModel(
                 "assets/sponza-atrium-3/source/Sponza.gltf",
@@ -73,19 +92,63 @@ namespace rmRenderer
             return false;
         }
 
-        if (!renderScene.addRenderAsset(std::move(assetData)))
+        if (!renderScene.addRenderAsset(std::move(assetData)) ||
+            !renderScene.uploadPendingResources())
         {
             return false;
         }
 
-        // upload all pending resources to the GPU
-        return renderScene.uploadPendingResources();
-    }
+        lightResources.clearAllLights();
 
-    bool App::initRenderer()
-    {
-        renderer = std::make_unique<ForwardRenderer>(renderScene.getRenderInput());
-        renderer->setup();
+        DirectionalLight sunLight{};
+        sunLight.direction = glm::vec3(-0.35f, -1.0f, -0.25f);
+        sunLight.intensity = 4.0f;
+        sunLight.color = glm::vec3(1.0f, 0.96f, 0.88f);
+        sunLight.shadow.enabled = true;
+        sunLight.shadow.type = ShadowType::CSM;
+        sunLight.shadow.resolution = 2048;
+        sunLight.shadow.cascadeCount = MaxShadowCascades;
+        sunLight.shadow.depthBias = 0.0015f;
+        sunLight.shadow.normalBias = 0.01f;
+        lightResources.addDirectionalLight(sunLight);
+
+        PointLight pointLight{};
+        pointLight.position = glm::vec3(0.0f, 4.5f, 0.0f);
+        pointLight.intensity = 450.0f;
+        pointLight.color = glm::vec3(1.0f, 0.82f, 0.62f);
+        pointLight.range = 16.0f;
+        pointLight.shadow.enabled = true;
+        pointLight.shadow.type = ShadowType::ShadowCubemap;
+        pointLight.shadow.resolution = 1024;
+        pointLight.shadow.nearPlane = 0.1f;
+        pointLight.shadow.farPlane = pointLight.range;
+        pointLight.shadow.depthBias = 0.003f;
+        pointLight.shadow.normalBias = 0.02f;
+        lightResources.addPointLight(pointLight);
+
+        SpotLight spotLight{};
+        spotLight.position = glm::vec3(-4.5f, 8.5f, 3.0f);
+        spotLight.direction = glm::normalize(glm::vec3(0.45f, -1.0f, -0.25f));
+        spotLight.intensity = 650.0f;
+        spotLight.color = glm::vec3(0.78f, 0.88f, 1.0f);
+        spotLight.innerConeAngle = glm::radians(18.0f);
+        spotLight.outerConeAngle = glm::radians(30.0f);
+        spotLight.range = 24.0f;
+        spotLight.shadow.enabled = true;
+        spotLight.shadow.type = ShadowType::ShadowMap2D;
+        spotLight.shadow.resolution = 1024;
+        spotLight.shadow.nearPlane = 0.1f;
+        spotLight.shadow.farPlane = spotLight.range;
+        spotLight.shadow.depthBias = 0.002f;
+        spotLight.shadow.normalBias = 0.015f;
+        lightResources.addSpotLight(spotLight);
+
+        shadowResources.rebuildShadowData(
+            lightResources.getMutableDirectionalLights(),
+            lightResources.getMutablePointLights(),
+            lightResources.getMutableSpotLights());
+        lightResources.rebuildGPUData();
+        lightResources.uploadGPUData();
         return true;
     }
 
@@ -141,6 +204,13 @@ namespace rmRenderer
         {
             renderer->cleanup();
             renderer.reset();
+        }
+
+        if (isLightingInitialized)
+        {
+            shadowResources.cleanup();
+            lightResources.cleanup();
+            isLightingInitialized = false;
         }
 
         MipmapGenerator::getInstance().cleanup();

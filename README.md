@@ -15,7 +15,7 @@ The project is currently centered on a forward renderer with glTF loading, PBR m
   - prefiltered environment map
   - BRDF LUT
 - Directional, point, and spot light data paths.
-- Shadow support through `ShadowManager`:
+- Shadow support through `ShadowResources`:
   - CSM for directional lights
   - cubemap shadows for point lights
   - 2D shadow maps for spot lights

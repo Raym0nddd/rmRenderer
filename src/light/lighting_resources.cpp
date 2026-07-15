@@ -1,4 +1,4 @@
-#include "light/light_manager.hpp"
+#include "light/lighting_resources.hpp"
 
 #include "macro.hpp"
 #include "upload_manager.hpp"
@@ -8,13 +8,13 @@
 
 namespace rmRenderer
 {
-    void LightManager::init()
+    void LightingResources::init()
     {
         device = VulkanManager::getInstance().getDevice();
         allocator = VulkanManager::getInstance().getAllocator();
 
-        RM_ASSERT(device, "LightManager::init requires a valid Vulkan device!");
-        RM_ASSERT(allocator, "LightManager::init requires a valid VMA allocator!");
+        RM_ASSERT(device, "LightingResources::init requires a valid Vulkan device!");
+        RM_ASSERT(allocator, "LightingResources::init requires a valid VMA allocator!");
 
         createLightDataBuffer();
         createDescriptorSetLayout();
@@ -24,12 +24,12 @@ namespace rmRenderer
         uploadGPUData();
     }
 
-    void LightManager::cleanup()
+    void LightingResources::cleanup()
     {
         destroyGPUResources();
     }
 
-    uint32_t LightManager::addDirectionalLight(const DirectionalLight &light)
+    uint32_t LightingResources::addDirectionalLight(const DirectionalLight &light)
     {
         if (directionalLights.size() >= MaxDirectionalLights)
         {
@@ -42,7 +42,7 @@ namespace rmRenderer
         return static_cast<uint32_t>(directionalLights.size() - 1);
     }
 
-    uint32_t LightManager::addPointLight(const PointLight &light)
+    uint32_t LightingResources::addPointLight(const PointLight &light)
     {
         if (pointLights.size() >= MaxPointLights)
         {
@@ -55,7 +55,7 @@ namespace rmRenderer
         return static_cast<uint32_t>(pointLights.size() - 1);
     }
 
-    uint32_t LightManager::addSpotLight(const SpotLight &light)
+    uint32_t LightingResources::addSpotLight(const SpotLight &light)
     {
         if (spotLights.size() >= MaxSpotLights)
         {
@@ -68,7 +68,7 @@ namespace rmRenderer
         return static_cast<uint32_t>(spotLights.size() - 1);
     }
 
-    void LightManager::clearAllLights()
+    void LightingResources::clearAllLights()
     {
         directionalLights.clear();
         pointLights.clear();
@@ -76,43 +76,43 @@ namespace rmRenderer
         rebuildGPUData();
     }
 
-    DirectionalLight &LightManager::getDirectionalLight(uint32_t index)
+    DirectionalLight &LightingResources::getDirectionalLight(uint32_t index)
     {
         RM_ASSERT(index < directionalLights.size(), "Directional light index {} is out of range!", index);
         return directionalLights[index];
     }
 
-    PointLight &LightManager::getPointLight(uint32_t index)
+    PointLight &LightingResources::getPointLight(uint32_t index)
     {
         RM_ASSERT(index < pointLights.size(), "Point light index {} is out of range!", index);
         return pointLights[index];
     }
 
-    SpotLight &LightManager::getSpotLight(uint32_t index)
+    SpotLight &LightingResources::getSpotLight(uint32_t index)
     {
         RM_ASSERT(index < spotLights.size(), "Spot light index {} is out of range!", index);
         return spotLights[index];
     }
 
-    const DirectionalLight &LightManager::getDirectionalLight(uint32_t index) const
+    const DirectionalLight &LightingResources::getDirectionalLight(uint32_t index) const
     {
         RM_ASSERT(index < directionalLights.size(), "Directional light index {} is out of range!", index);
         return directionalLights[index];
     }
 
-    const PointLight &LightManager::getPointLight(uint32_t index) const
+    const PointLight &LightingResources::getPointLight(uint32_t index) const
     {
         RM_ASSERT(index < pointLights.size(), "Point light index {} is out of range!", index);
         return pointLights[index];
     }
 
-    const SpotLight &LightManager::getSpotLight(uint32_t index) const
+    const SpotLight &LightingResources::getSpotLight(uint32_t index) const
     {
         RM_ASSERT(index < spotLights.size(), "Spot light index {} is out of range!", index);
         return spotLights[index];
     }
 
-    void LightManager::rebuildGPUData()
+    void LightingResources::rebuildGPUData()
     {
         const auto normalizeOrDefault = [](const glm::vec3 &value, const glm::vec3 &fallback)
         {
@@ -191,11 +191,11 @@ namespace rmRenderer
         }
     }
 
-    void LightManager::uploadGPUData()
+    void LightingResources::uploadGPUData()
     {
         if (!mappedLightData || !lightDataBuffer.allocation)
         {
-            LOG_ERROR("LightManager light data buffer is not ready for upload!");
+            LOG_ERROR("LightingResources light data buffer is not ready for upload!");
             return;
         }
 
@@ -203,7 +203,7 @@ namespace rmRenderer
         vmaFlushAllocation(allocator, lightDataBuffer.allocation, 0, sizeof(GPULightData));
     }
 
-    void LightManager::createLightDataBuffer()
+    void LightingResources::createLightDataBuffer()
     {
         if (lightDataBuffer.buffer)
         {
@@ -224,7 +224,7 @@ namespace rmRenderer
         VK_CHECK(res);
     }
 
-    void LightManager::createDescriptorSetLayout()
+    void LightingResources::createDescriptorSetLayout()
     {
         if (descriptorSetLayout)
         {
@@ -246,7 +246,7 @@ namespace rmRenderer
         descriptorSetLayout = layout;
     }
 
-    void LightManager::createDescriptorSet()
+    void LightingResources::createDescriptorSet()
     {
         if (descriptorSet)
         {
@@ -291,7 +291,7 @@ namespace rmRenderer
         device.updateDescriptorSets(descriptorWrite, {});
     }
 
-    void LightManager::destroyGPUResources()
+    void LightingResources::destroyGPUResources()
     {
         if (allocator && lightDataBuffer.allocation && mappedLightData)
         {

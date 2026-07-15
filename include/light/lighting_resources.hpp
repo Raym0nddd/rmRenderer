@@ -2,7 +2,6 @@
 
 #include "light/light.hpp"
 #include "render_resource.hpp"
-#include "util/singleton_template.hpp"
 #include "my_vulkan.hpp"
 
 #include <cstdint>
@@ -10,9 +9,15 @@
 
 namespace rmRenderer
 {
-    class LightManager : public Singleton<LightManager>
+    class LightingResources
     {
     public:
+        LightingResources() = default;
+        ~LightingResources() = default;
+
+        LightingResources(const LightingResources &) = delete;
+        LightingResources &operator=(const LightingResources &) = delete;
+
         void init();
         void cleanup();
 
@@ -46,11 +51,6 @@ namespace rmRenderer
         void uploadGPUData();
 
     private:
-        friend class Singleton<LightManager>;
-
-        LightManager() = default;
-        ~LightManager() = default;
-
         void createLightDataBuffer();
         void createDescriptorSetLayout();
         void createDescriptorSet();

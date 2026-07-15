@@ -3,7 +3,6 @@
 #include "light/light.hpp"
 #include "light/shadow.hpp"
 #include "render_resource.hpp"
-#include "util/singleton_template.hpp"
 #include "my_vulkan.hpp"
 
 #include <array>
@@ -19,9 +18,15 @@ namespace rmRenderer
         glm::mat4 lightViewProj{1.0f};
     };
 
-    class ShadowManager : public Singleton<ShadowManager>
+    class ShadowResources
     {
     public:
+        ShadowResources() = default;
+        ~ShadowResources() = default;
+
+        ShadowResources(const ShadowResources &) = delete;
+        ShadowResources &operator=(const ShadowResources &) = delete;
+
         void init(uint32_t frameCount);
         void cleanup();
 
@@ -81,11 +86,6 @@ namespace rmRenderer
         vk::Pipeline getShadowPipeline() const { return shadowPipeline; }
 
     private:
-        friend class Singleton<ShadowManager>;
-
-        ShadowManager() = default;
-        ~ShadowManager() = default;
-
         enum class ShadowSlotKind : uint32_t
         {
             Directional,

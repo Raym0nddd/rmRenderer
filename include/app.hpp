@@ -5,6 +5,8 @@
 
 #include "rmRenderer.hpp"
 #include "render_scene.hpp"
+#include "light/lighting_resources.hpp"
+#include "light/shadow_resources.hpp"
 
 #include <memory>
 
@@ -33,14 +35,18 @@ namespace rmRenderer
         bool initLogger();
         bool initWindow(int width = 800, int height = 600, const char *title = "rmRenderer-Vulkan");
         bool initVulkan();
-        bool initRenderScene();
+        bool initLighting();
         bool initRenderer();
+        bool setupTestSceneSponzaAtrium();
 
         bool isWindowInitialized = false;
         bool isRenderSceneInitialized = false;
+        bool isLightingInitialized = false;
         GLFWwindow *window = nullptr;
 
         RenderScene renderScene;
+        LightingResources lightResources;
+        ShadowResources shadowResources;
         std::unique_ptr<Renderer> renderer;
     };
 } // namespace rmRenderer

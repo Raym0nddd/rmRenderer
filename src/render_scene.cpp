@@ -597,6 +597,12 @@ namespace rmRenderer
         for (uint32_t index = 0; index < materials.size(); ++index)
         {
             const PBRMaterial &material = materials[index];
+
+            // Missing texture slots are represented by textureFlags and are not sampled by the shader:
+            // base color falls back to white multiplied by baseColorFactor, metallic-roughness falls back
+            // to the material factors with AO 1.0, normal falls back to the interpolated vertex normal,
+            // and emissive falls back to black. defaultWhiteTexture provides valid fallback indices and
+            // its sampler is also used when an image exists without an explicit sampler.
             uint32_t textureFlags = 0;
             textureFlags |= hasTexture(material.baseColorTexture) ? MaterialTextureFlagBaseColor : 0u;
             textureFlags |= hasTexture(material.metallicRoughnessTexture) ? MaterialTextureFlagMetallicRoughness : 0u;

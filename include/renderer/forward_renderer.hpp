@@ -7,11 +7,19 @@
 
 namespace rmRenderer
 {
+    class LightingResources;
+    class ShadowResources;
+
     class ForwardRenderer : public Renderer
     {
     public:
-        explicit ForwardRenderer(RenderSceneInput renderSceneInput)
-            : renderSceneInput(renderSceneInput)
+        ForwardRenderer(
+            RenderSceneInput renderSceneInput,
+            LightingResources &lightResources,
+            ShadowResources &shadowResources)
+            : renderSceneInput(renderSceneInput),
+              lightResources(lightResources),
+              shadowResources(shadowResources)
         {
         }
         ~ForwardRenderer() override = default;
@@ -35,7 +43,6 @@ namespace rmRenderer
         bool createIBLDescriptorSet();
         void createGraphicsPipeline();
 
-        void setupStaticLights();
         void recordShadowCasters(
             vk::CommandBuffer commandBuffer,
             vk::PipelineLayout shadowPipelineLayout,
@@ -48,6 +55,8 @@ namespace rmRenderer
         Camera camera;
 
         RenderSceneInput renderSceneInput;
+        LightingResources &lightResources;
+        ShadowResources &shadowResources;
 
         UBOHandle uboHandles[MaxFramesInFlight];
 

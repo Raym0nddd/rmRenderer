@@ -2,8 +2,8 @@
 #include "macro.hpp"
 #include "renderer/forward_renderer.hpp"
 #include "upload_manager.hpp"
-#include "light/light_manager.hpp"
-#include "light/shadow_manager.hpp"
+#include "light/lighting_resources.hpp"
+#include "light/shadow_resources.hpp"
 
 #include <GLFW/glfw3.h>
 
@@ -40,9 +40,6 @@ namespace rmRenderer
         // set up for basic vulkan objects
         Renderer::setup();
 
-        LightManager::getInstance().init();
-        ShadowManager::getInstance().init(MaxFramesInFlight);
-
         RM_ASSERT(renderSceneInput.vertexBuffer, "ForwardRenderer requires a valid scene vertex buffer.");
         RM_ASSERT(renderSceneInput.indexBuffer, "ForwardRenderer requires a valid scene index buffer.");
         RM_ASSERT(renderSceneInput.materialTableBuffer, "ForwardRenderer requires a valid scene material table buffer.");
@@ -57,9 +54,6 @@ namespace rmRenderer
         // IBL resources
         ibl.init("assets/studio_small_09_4k.exr");
         RM_ASSERT(ibl.getIBLResource(iblResource), "Failed to get processed IBL resources!");
-
-        // testing lights and shadows
-        setupStaticLights();
 
         // Uniform Buffer - frames in flight
         vk::DeviceSize ubSize = sizeof(UBOData);
@@ -163,21 +157,19 @@ namespace rmRenderer
         res = commandBuffer.begin(beginInfo);
         VK_CHECK(res);
 
-        // 0. updatel lighting data and record shadow passes
-        LightManager &lightManager = LightManager::getInstance();
-        ShadowManager &shadowManager = ShadowManager::getInstance();
-        shadowManager.updateFrameShadowData(
-            lightManager.getDirectionalLights(),
-            lightManager.getPointLights(),
-            lightManager.getSpotLights(),
+        // 0. Update per-frame shadow data and record shadow passes.
+        shadowResources.updateFrameShadowData(
+            lightResources.getDirectionalLights(),
+            lightResources.getPointLights(),
+            lightResources.getSpotLights(),
             camera,
             currentFrame);
-        shadowManager.recordShadowPasses(
+        shadowResources.recordShadowPasses(
             commandBuffer,
             currentFrame,
-            lightManager.getDirectionalLights(),
-            lightManager.getPointLights(),
-            lightManager.getSpotLights(),
+            lightResources.getDirectionalLights(),
+            lightResources.getPointLights(),
+            lightResources.getSpotLights(),
             [this](
                 vk::CommandBuffer shadowCommandBuffer,
                 vk::PipelineLayout shadowPipelineLayout,
@@ -273,8 +265,8 @@ namespace rmRenderer
         // 5. bind global tables, IBL, light and shadow descriptor sets
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 1, globalDescriptorSet, {});
         commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 2, iblDescriptorSet, {});
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 3, lightManager.getDescriptorSet(), {});
-        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowManager.getDescriptorSet(currentFrame), {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 3, lightResources.getDescriptorSet(), {});
+        commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics, pipelineLayout_rect, 4, shadowResources.getDescriptorSet(currentFrame), {});
 
         // 6. draw every visible renderable with LOD 0 until LOD selection is introduced
         for (const Renderable &renderable : renderSceneInput.renderables)
@@ -408,8 +400,6 @@ namespace rmRenderer
 
         device.destroyPipeline(pipeline_rect);
         device.destroyPipelineLayout(pipelineLayout_rect);
-        ShadowManager::getInstance().cleanup();
-        LightManager::getInstance().cleanup();
         device.destroyDescriptorPool(uboDescriptorPool);
         device.destroyDescriptorSetLayout(uboDescriptorSetLayout);
         device.destroyDescriptorPool(globalDescriptorPool);
@@ -694,8 +684,8 @@ namespace rmRenderer
             uboDescriptorSetLayout,
             globalDescriptorSetLayout,
             iblDescriptorSetLayout,
-            LightManager::getInstance().getDescriptorSetLayout(),
-            ShadowManager::getInstance().getDescriptorSetLayout(),
+            lightResources.getDescriptorSetLayout(),
+            shadowResources.getDescriptorSetLayout(),
         };
         vk::PushConstantRange renderablePushConstantRange{};
         renderablePushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment)
@@ -804,65 +794,6 @@ namespace rmRenderer
         auto [res1, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(res1);
         this->pipeline_rect = pipeline;
-    }
-
-    void ForwardRenderer::setupStaticLights()
-    {
-        LightManager &lightManager = LightManager::getInstance();
-        ShadowManager &shadowManager = ShadowManager::getInstance();
-
-        lightManager.clearAllLights();
-
-        DirectionalLight sunLight{};
-        sunLight.direction = glm::vec3(-0.35f, -1.0f, -0.25f);
-        sunLight.intensity = 4.0f;
-        sunLight.color = glm::vec3(1.0f, 0.96f, 0.88f);
-        sunLight.shadow.enabled = true;
-        sunLight.shadow.type = ShadowType::CSM;
-        sunLight.shadow.resolution = 2048;
-        sunLight.shadow.cascadeCount = MaxShadowCascades;
-        sunLight.shadow.depthBias = 0.0015f;
-        sunLight.shadow.normalBias = 0.01f;
-        lightManager.addDirectionalLight(sunLight);
-
-        PointLight pointLight{};
-        pointLight.position = glm::vec3(0.0f, 4.5f, 0.0f);
-        pointLight.intensity = 450.0f;
-        pointLight.color = glm::vec3(1.0f, 0.82f, 0.62f);
-        pointLight.range = 16.0f;
-        pointLight.shadow.enabled = true;
-        pointLight.shadow.type = ShadowType::ShadowCubemap;
-        pointLight.shadow.resolution = 1024;
-        pointLight.shadow.nearPlane = 0.1f;
-        pointLight.shadow.farPlane = pointLight.range;
-        pointLight.shadow.depthBias = 0.003f;
-        pointLight.shadow.normalBias = 0.02f;
-        lightManager.addPointLight(pointLight);
-
-        SpotLight spotLight{};
-        spotLight.position = glm::vec3(-4.5f, 8.5f, 3.0f);
-        spotLight.direction = glm::normalize(glm::vec3(0.45f, -1.0f, -0.25f));
-        spotLight.intensity = 650.0f;
-        spotLight.color = glm::vec3(0.78f, 0.88f, 1.0f);
-        spotLight.innerConeAngle = glm::radians(18.0f);
-        spotLight.outerConeAngle = glm::radians(30.0f);
-        spotLight.range = 24.0f;
-        spotLight.shadow.enabled = true;
-        spotLight.shadow.type = ShadowType::ShadowMap2D;
-        spotLight.shadow.resolution = 1024;
-        spotLight.shadow.nearPlane = 0.1f;
-        spotLight.shadow.farPlane = spotLight.range;
-        spotLight.shadow.depthBias = 0.002f;
-        spotLight.shadow.normalBias = 0.015f;
-        lightManager.addSpotLight(spotLight);
-
-        // upload light data to GPU and rebuild shadow data
-        shadowManager.rebuildShadowData(
-            lightManager.getMutableDirectionalLights(),
-            lightManager.getMutablePointLights(),
-            lightManager.getMutableSpotLights());
-        lightManager.rebuildGPUData();
-        lightManager.uploadGPUData();
     }
 
     void ForwardRenderer::recordShadowCasters(

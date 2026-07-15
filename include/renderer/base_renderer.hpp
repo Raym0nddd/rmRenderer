@@ -16,6 +16,8 @@ namespace rmRenderer
         virtual void drawFrame();
         virtual void cleanup();
 
+        static constexpr uint32_t getMaxFramesInFlight() { return MaxFramesInFlight; }
+
     protected:
         GLFWwindow *window;
         vk::Device device;
