@@ -1,0 +1,7 @@
+policy:
+  allow_implicit_invocation: false
+
+interface:
+  display_name: "Review Rendering Change"
+  short_description: "Check understanding of a completed rmRenderer rendering change"
+  default_prompt: "Use $review-rendering-change to quiz me on the latest rmRenderer change."

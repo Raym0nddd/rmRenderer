@@ -315,6 +315,7 @@ namespace rmRenderer
         this->device = device;
         VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
 
+        // init debug utils and set object names
         debugUtils.init(
             device,
             debugUtilsExtensionEnabled && RMRENDERER_ENABLE_VULKAN_DEBUG_UTILS);

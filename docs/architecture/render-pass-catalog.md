@@ -1,0 +1,41 @@
+# Render Pass 目录
+
+本项目使用 Vulkan dynamic rendering 和 compute dispatch；这里的“pass”表示具有明确输入、输出和同步边界的一段 GPU 工作。
+
+## 当前运行时 Pass
+
+| Pass | Queue | 输入 | 输出 | 主要 layout | 录制所有者 |
+|---|---|---|---|---|---|
+| Directional shadow | graphics | scene vertex/index、model、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowResources` |
+| Point shadow | graphics | scene vertex/index、model、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowResources` |
+| Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowResources` |
+| Forward opaque | graphics | scene/material/IBL/light/shadow/camera | swapchain color、forward depth | color/depth attachment | `ForwardRenderer` |
+| Skybox | graphics | environment cubemap、inverse camera matrices | 同一 swapchain color | color attachment | `ForwardRenderer` |
+| Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
+
+Shadow caster 的 draw callback 由 `ForwardRenderer` 提供，因此 `ShadowResources` 拥有 shadow pass 状态与循环，但不拥有 scene draw data。
+
+## 初始化阶段 Compute Pass
+
+| Pass | 输入 | 输出 | Format/采样假设 | 所有者 |
+|---|---|---|---|---|
+| Equirectangular to cubemap | HDR 2D sampled image | environment cubemap storage image | HDR `R16G16B16A16_SFLOAT` | `IBL` |
+| Irradiance convolution | environment cubemap | low-resolution irradiance cubemap | 线性 HDR | `IBL` |
+| Specular prefilter | environment cubemap、roughness | mipmapped prefiltered cubemap | 每个 mip 表示不同 roughness | `IBL` |
+| BRDF integration | sample count | 2D BRDF LUT | `R16G16_SFLOAT` | `IBL` |
+| Cubemap mipmap | previous mip sampled view | next mip storage view | cubemap sampled+storage | `MipmapGenerator` |
+
+Image2D mipmap 当前走 transfer blit，不是 compute pass；要求 image 同时支持 transfer source/destination，并由实现验证 format blit 能力。
+
+## 新增 Pass 的登记要求
+
+新增或拆分 pass 时更新本表，并记录：
+
+- pass 名称和 debug label。
+- queue 与 command buffer 类型。
+- 每个输入/输出的资源所有者、subresource 和 format。
+- 进入/离开 pass 的 layout、stage 和 access。
+- load/store/clear 策略。
+- descriptor set、push constant 与 Shader。
+- swapchain 重建和销毁影响。
+- 与前后 pass 的依赖，以及是否允许 async compute 或资源别名。

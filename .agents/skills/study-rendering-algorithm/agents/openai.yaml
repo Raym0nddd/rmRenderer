@@ -1,0 +1,4 @@
+interface:
+  display_name: "Study Rendering Algorithm"
+  short_description: "Study rendering theory, engine variants, and local integration"
+  default_prompt: "Use $study-rendering-algorithm to study and plan a rendering algorithm for rmRenderer."

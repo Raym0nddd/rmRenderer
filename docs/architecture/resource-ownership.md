@@ -1,0 +1,58 @@
+# GPU 资源所有权
+
+本文记录长期 GPU 资源的创建、使用和销毁责任。临时局部 Vulkan 对象仍应在代码附近说明。
+
+## Device 与 Frame 资源
+
+| 资源 | 所有者 | 创建 | 主要使用者 | 销毁/重建 |
+|---|---|---|---|---|
+| instance/device/queues/VMA | `VulkanManager` | `init()` | 全部 GPU 模块 | `VulkanManager::cleanup()` |
+| swapchain images | swapchain/Vulkan 实现，句柄由 `VulkanManager` 保存 | create/recreate swapchain | Renderer | swapchain cleanup |
+| swapchain image views | `VulkanManager` | create swapchain | Forward/基础 Renderer | swapchain cleanup |
+| graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
+| acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
+| render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
+| forward depth image/view | `ForwardRenderer` | swapchain create callback | Forward opaque/skybox depth test | swapchain destroy callback |
+| per-frame camera UBO | `ForwardRenderer` | `setup()` | forward vertex/fragment | `cleanup()` |
+
+## Scene 与 Lighting 资源
+
+| 资源 | 所有者 | 写入者 | 读取者 | 生命周期说明 |
+|---|---|---|---|---|
+| CPU meshes/materials/images/samplers | `RenderScene` | loader、GeometryFactory、App | `RenderScene` upload/rebuild | scene cleanup |
+| shared vertex/index buffer | `RenderScene` | rebuild/upload path | forward + shadow draw | dirty rebuild 时替换；Renderer 持有非拥有句柄 |
+| material table SSBO | `RenderScene` | material table rebuild | forward fragment set 1/binding 0 | 与 `GlobalMaterialTableItem`/GLSL 保持一致 |
+| GPU images/samplers | `RenderScene` | UploadManager/scene sampler creation | forward global tables | image 采样 layout 为 shader-read-only |
+| light SSBO | `LightingResources` | `rebuildGPUData` + `uploadGPUData` | forward set 3 | 持久映射，当前为单份 buffer |
+| shadow SSBO | `ShadowResources` | per-frame shadow update | forward set 4/binding 0 | 每个 in-flight frame 一份 |
+| shadow image/sampler/views | `ShadowResources` | slot allocation/rebuild | shadow depth pass + forward sampling | slot release 或 shadow cleanup |
+
+## IBL 与 Mipmap 资源
+
+| 资源 | 所有者 | 创建/写入 | 运行时读取 | 销毁 |
+|---|---|---|---|---|
+| environment cubemap | `IBL` | equirectangular compute | skybox | `IBL::cleanup()` |
+| irradiance cubemap | `IBL` | convolution compute | forward IBL | `IBL::cleanup()` |
+| prefiltered cubemap | `IBL` | per-mip compute | forward IBL | `IBL::cleanup()` |
+| BRDF LUT | `IBL` | integration compute | forward IBL | `IBL::cleanup()` |
+| mipmap pipeline/descriptors/sampler | `MipmapGenerator` | lazy `init()` | mip generation | singleton cleanup |
+| upload staging buffer/command/fence | `UploadManager` | `init()` | scene/IBL uploads | `cleanup()` |
+
+## 非拥有视图与引用
+
+- `ForwardRenderer` 保存 `RenderSceneInput`，它不拥有任何 scene GPU 资源。
+- `ForwardRenderer` 保存 `LightingResources&` 与 `ShadowResources&`，由 `App` 保证其生命周期。
+- `IBLResource` 是从 `IBL` 复制出的 Vulkan handle 集合，不转移所有权。
+- swapchain getter 返回 handle/vector 的副本，但底层 Vulkan 对象仍由 `VulkanManager` 所有。
+
+## 修改检查
+
+每次增加资源时回答以下问题：
+
+1. 谁创建并持有唯一销毁责任？
+2. CPU 何时可以重写或替换它？
+3. 哪些 queue/pass 读写哪些 subresource？
+4. layout 和 barrier 由谁记录？
+5. 是否按 frame、swapchain image、scene 或 slot 分配？
+6. swapchain/device 重建时是否受影响？
+7. 外部保存的 span、reference、descriptor 或 handle 是否会失效？

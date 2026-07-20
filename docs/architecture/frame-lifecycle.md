@@ -1,0 +1,83 @@
+# Frame 生命周期
+
+本文描述当前 `Renderer` 与 `ForwardRenderer` 的单帧数据流和同步职责。
+
+## CPU 主循环
+
+```text
+glfwPollEvents()
+    -> ForwardRenderer::drawFrame()
+        -> Renderer::drawFrame()
+            -> skip minimized window
+            -> wait current-frame fence
+            -> reset current-frame fence
+            -> acquire swapchain image
+            -> ForwardRenderer::recordCmd()
+            -> graphics queue submit
+            -> present queue present
+            -> advance currentFrame modulo 2
+        -> update camera for the next frame
+```
+
+当前 camera 在本帧提交后更新，因此录制时使用的是上一次更新后的 camera 状态。
+
+## Command buffer 录制顺序
+
+`ForwardRenderer::recordCmd` 当前按以下顺序录制到当前 frame 的 primary command buffer：
+
+1. 重置并开始 command buffer，开启 frame debug label。
+2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
+3. 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
+4. 写入当前 frame 的 camera/IBL UBO。
+5. 将 swapchain image 转到 `eColorAttachmentOptimal`，将 depth image 转到 `eDepthStencilAttachmentOptimal`。
+6. 开始 dynamic rendering，清理 color 和 depth attachment。
+7. 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
+8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
+9. 绑定 skybox pipeline，以 fullscreen triangle 绘制环境背景。
+10. 结束 dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
+11. 结束 command buffer。
+
+## 帧同步对象
+
+| 对象 | 数量 | 索引方式 | 责任 |
+|---|---:|---|---|
+| primary command buffer | `MaxFramesInFlight = 2` | `currentFrame` | 保存当前 in-flight frame 的录制命令 |
+| image-available semaphore | 2 | `currentFrame` | acquire 完成后允许 graphics submit 开始 |
+| in-flight fence | 2 | `currentFrame` | 防止 CPU 重用仍在执行的 frame 资源 |
+| render-finished semaphore | swapchain image 数量 | `currentImageIndex` | graphics 完成后允许 present 使用该 swapchain image |
+| forward UBO | 2 | `currentFrame` | 避免覆盖 GPU 仍在读取的 camera 数据 |
+| shadow SSBO/descriptor set | 2 | `currentFrame` | 保存本帧 shadow matrices、split 和 bias |
+
+## Swapchain 相关资源
+
+`VulkanManager` 在重建 swapchain 时执行 destroy/create callbacks。当前 Renderer 通过回调维护：
+
+- 每个 swapchain image 对应的 render-finished semaphore。
+- `ForwardRenderer` 的 swapchain-sized depth image 和 view。
+
+增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
+
+## 当前同步假设
+
+- 图形渲染使用 graphics queue；present 由 present queue 完成。
+- upload 使用 transfer queue，并由 `UploadManager` 的单次提交路径等待完成。
+- shadow image layer 的 layout 由 `ShadowResources` 跟踪和转换。
+- swapchain color 和 forward depth 每帧以 `eUndefined` 作为旧 layout，表示不保留上一帧内容。
+- 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
+
+## 未来 pass 边界
+
+目标 frame 结构应逐步演进为：
+
+```text
+begin frame / acquire
+    -> update frame data
+    -> shadow passes
+    -> forward HDR pass
+    -> post-process pass
+    -> UI/debug pass
+    -> transition to present
+    -> submit / present
+```
+
+每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。

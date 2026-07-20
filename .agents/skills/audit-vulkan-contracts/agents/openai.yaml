@@ -1,0 +1,4 @@
+interface:
+  display_name: "Audit Vulkan Contracts"
+  short_description: "Audit Vulkan lifetime, synchronization, and Shader interfaces"
+  default_prompt: "Use $audit-vulkan-contracts to audit Vulkan correctness in the requested rmRenderer scope."

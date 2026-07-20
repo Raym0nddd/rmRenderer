@@ -1,0 +1,69 @@
+# CPU/GPU 接口登记表
+
+本文件是 C++ 与 GLSL 接口的导航，不替代源码。修改 Shader 接口时必须同步更新 C++ layout、pipeline layout、descriptor 写入和本表。
+
+## Forward Pipeline Descriptor Sets
+
+| Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
+|---:|---:|---|---|---|---|
+| 0 | 0 | camera/view/projection/IBL mip count | uniform buffer | vertex + fragment | `ForwardRenderer::uboHandles[currentFrame]` |
+| 1 | 0 | global material table | storage buffer | fragment | `RenderScene` / `ForwardRenderer` descriptor |
+| 1 | 1 | global texture table | sampled image array | fragment | `RenderSceneInput::images` |
+| 1 | 2 | global sampler table | sampler array | fragment | `RenderSceneInput::samplers` |
+| 2 | 0 | irradiance cubemap | combined image sampler | fragment | `IBLResource` |
+| 2 | 1 | prefiltered environment cubemap | combined image sampler | fragment | `IBLResource` |
+| 2 | 2 | BRDF LUT | combined image sampler | fragment | `IBLResource` |
+| 3 | 0 | light data | storage buffer | fragment | `LightingResources` |
+| 4 | 0 | shadow matrices/splits/bias | storage buffer | fragment | `ShadowResources[currentFrame]` |
+| 4 | 1 | directional shadow arrays | combined image sampler array | fragment | `ShadowResources` |
+| 4 | 2 | point shadow cubemaps | combined image sampler array | fragment | `ShadowResources` |
+| 4 | 3 | spot shadow maps | combined image sampler array | fragment | `ShadowResources` |
+
+## Push Constants
+
+| Pipeline | C++ 类型 | Shader | Stage | 内容 |
+|---|---|---|---|---|
+| Forward | `RenderablePushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
+| Shadow depth | `ShadowPassPushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
+| Skybox | `SkyboxPushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
+| IBL equirect | `PushConstantsCubemap` | `equirec_to_cubic.comp` | compute | output size |
+| IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
+| BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
+| Cubemap mipmap | `PushConstantsGenerateMipmap` | `generate_mipmap_cubemap.comp` | compute | source/destination dimensions |
+
+## 共享结构体
+
+| CPU 结构 | GLSL 结构/Block | Layout | 关键约束 |
+|---|---|---|---|
+| `UBOData` | `UniformBufferObject` | std140 | `vec3` 后的 matrix/标量必须保持 16-byte 对齐语义 |
+| `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 当前为 80 bytes，见 `material.glsl` |
+| `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
+| `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |
+
+## Vertex Interface
+
+| Location | C++ `Vertex` 字段 | Vulkan format | Vertex Shader 输入 |
+|---:|---|---|---|
+| 0 | `position` | `R32G32B32_SFLOAT` | `vec3 inPos` |
+| 1 | `normal` | `R32G32B32_SFLOAT` | `vec3 inNormal` |
+| 2 | `texCoord` | `R32G32_SFLOAT` | `vec2 inTexCoord` |
+| 3 | `tangent` | `R32G32B32A32_SFLOAT` | `vec4 inTangent` |
+
+## 纹理和颜色假设
+
+- glTF base color/emissive 等颜色纹理由 loader 决定 sRGB；数据纹理保持 linear。
+- scene sampled images 在 forward descriptor 中声明为 `eShaderReadOnlyOptimal`。
+- IBL cubemap 使用线性 HDR `R16G16B16A16_SFLOAT`，prefiltered map 具有 mip chain。
+- BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
+- shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
+
+## 更新规则
+
+变更任何 set、binding、结构体字段、array capacity、push constant 或 vertex attribute 时，同时检查：
+
+1. C++ descriptor set layout。
+2. descriptor pool 和 descriptor write。
+3. pipeline layout 与 stage flags。
+4. GLSL block、set/binding 和 specialization constants。
+5. `sizeof`、`alignof`、offset 和 std140/std430 array stride。
+6. 本登记表、相关 feature 文档和验证步骤。

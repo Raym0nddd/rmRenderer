@@ -16,12 +16,28 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - Keep answers concise and implementation-oriented.
 - For Vulkan, shader, PBR, IBL, shadow, descriptor, pipeline layout, resource lifetime, synchronization, or buffer layout topics, explain the core data flow and why the design is appropriate before giving code.
 
+## Skill Routing
+
+- Use `$design-rendering-feature` for broad renderer systems, pass/RDG architecture, GPU-driven work, clustered lighting, ray tracing, or structural resource/synchronization changes.
+- Use `$study-rendering-algorithm` for global illumination, materials/BRDF, shadows, post-processing, anti-aliasing, AO, reflections, transparency, denoising, and related algorithm study or implementation planning.
+- Use `$audit-vulkan-contracts` for focused review of resource lifetime, synchronization, descriptors, pipeline layouts, sampled images, and C++/GLSL interfaces.
+- Use `$diagnose-rendering-frame` for Validation Layer errors, crashes, visual artifacts, RenderDoc investigations, and rendering performance regressions.
+- Use `$review-rendering-change` only when the user explicitly asks for a code understanding check or questions about a completed change.
+- Read the selected Skill completely and follow its referenced project documents. Keep durable project facts in `docs/`, not duplicated in `AGENTS.md`.
+
 ## Change Planning
 
 - For broad or structural code changes, do not edit files immediately.
-- First provide a modification plan covering files, responsibilities, data flow, resource ownership, public interfaces, descriptor/layout/shader impacts, lifecycle impacts, and risk points.
+- First use `$design-rendering-feature` and provide a modification plan covering files, responsibilities, data flow, resource ownership, public interfaces, descriptor/layout/shader impacts, lifecycle impacts, validation, and risk points.
 - Proceed with edits only after explicit confirmation.
 - Small, local, low-risk changes may be applied directly with a brief explanation.
+
+## External Reference Research
+
+- Broad renderer refactors and new rendering systems or algorithms require concrete external research through `$design-rendering-feature` or `$study-rendering-algorithm`.
+- Use directly relevant documentation, source modules, shaders, or samples. When practical, compare one Vulkan authority/focused sample with one established renderer, framework, or engine.
+- Follow `docs/references/engine-pattern-map.md`; explain local adaptations and keep native Vulkan ownership and synchronization explicit.
+- If the required sources cannot be accessed, disclose that limitation and clearly distinguish verified findings from assumptions.
 
 ## Build Checks
 
@@ -33,7 +49,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 
 - Do not start a post-change code understanding check automatically.
 - Start it only when the user explicitly requests a code understanding check or asks to be questioned about a code change.
-- Follow the detailed “代码修改理解检查” rules in `.codex/instructions.md`.
+- Use `$review-rendering-change`; the check is read-only and does not replace build, Validation Layer, RenderDoc, or runtime verification.
 
 ## Code Style
 

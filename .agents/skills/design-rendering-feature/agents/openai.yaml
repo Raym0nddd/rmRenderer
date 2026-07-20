@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Rendering Feature"
+  short_description: "Plan broad rmRenderer systems using industrial references"
+  default_prompt: "Use $design-rendering-feature to research and plan a rendering feature for rmRenderer."

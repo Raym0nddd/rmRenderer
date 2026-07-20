@@ -1,0 +1,4 @@
+interface:
+  display_name: "Diagnose Rendering Frame"
+  short_description: "Trace Vulkan errors and visual failures through the frame"
+  default_prompt: "Use $diagnose-rendering-frame to diagnose this Vulkan or rendering-frame problem."
