@@ -48,6 +48,12 @@
 
 诊断默认先分类并沿 CPU frame -> GPU pass -> resource content/lifetime -> synchronization -> descriptor/Shader -> 算法数学追踪。诊断请求不自动授权修改代码。
 
+### Shader 与构建验证
+
+用户明确要求编译 Shader、运行 `xmake build` 或验证渲染修改能否编译时，使用 `$validate-rendering-build`。
+
+该 Skill 分离 Shader 编译、C++ 编译、链接与环境问题；普通实现、设计或审计任务不自动触发构建。
+
 ### 代码修改理解检查
 
 理解检查不自动触发。只有用户明确提出“开始代码理解检查”“针对本次修改提问”或同义请求时，使用 `$review-rendering-change`。
@@ -98,6 +104,7 @@
 ## 构建与验证
 
 - 除非用户明确要求，不自动执行 `xmake build`。
+- 用户明确要求编译时，使用 `$validate-rendering-build`，并分别报告 Shader、C++、链接和环境结果。
 - 修改结束时说明是否执行了构建、Validation Layer、RenderDoc、运行、视觉或性能验证。
 - 文档和 Skill 修改可以执行对应的格式、链接、frontmatter 或 Skill validator，但不能声称这些检查验证了渲染运行时。
 - 如果改动存在明显编译或运行风险，指出风险点和建议检查项。

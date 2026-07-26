@@ -19,6 +19,12 @@
 | 4 | 2 | point shadow cubemaps | combined image sampler array | fragment | `ShadowResources` |
 | 4 | 3 | spot shadow maps | combined image sampler array | fragment | `ShadowResources` |
 
+## Tone Mapping Pipeline Descriptor Set
+
+| Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
+|---:|---:|---|---|---|---|
+| 0 | 0 | 当前 swapchain image 对应的 scene-linear HDR color | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 descriptor |
+
 ## Push Constants
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
@@ -26,6 +32,7 @@
 | Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
 | Shadow depth | `ShadowPass::PushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
 | Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
+| Tone mapping | `ToneMappingPass::PushConstants` | `tone_mapping.frag` | fragment | exposure EV、是否手动执行 linear-to-sRGB |
 | IBL equirect | `PushConstantsCubemap` | `equirec_to_cubic.comp` | compute | output size |
 | IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
@@ -54,6 +61,8 @@
 - glTF base color/emissive 等颜色纹理由 loader 决定 sRGB；数据纹理保持 linear。
 - scene sampled images 在 forward descriptor 中声明为 `eShaderReadOnlyOptimal`。
 - IBL cubemap 使用线性 HDR `R16G16B16A16_SFLOAT`，prefiltered map 具有 mip chain。
+- Forward/Skybox 输出 scene-linear HDR 到每个 swapchain image 对应的 `R16G16B16A16_SFLOAT` target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。
+- Tone Mapping set 0/binding 0 是 combined image sampler。sRGB swapchain format 由 attachment 自动编码；UNORM + `eSrgbNonlinear` fallback 由 shader 手动编码一次。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
 

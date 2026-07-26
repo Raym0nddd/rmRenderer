@@ -1,0 +1,4 @@
+interface:
+  display_name: "Validate Rendering Build"
+  short_description: "Compile shaders and run rmRenderer build checks"
+  default_prompt: "Use $validate-rendering-build to compile affected shaders and run the requested rmRenderer build checks."

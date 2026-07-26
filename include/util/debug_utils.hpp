@@ -14,6 +14,7 @@ namespace rmRenderer
         inline constexpr std::array<float, 4> Shadow = {0.55f, 0.25f, 0.75f, 1.0f};
         inline constexpr std::array<float, 4> Forward = {0.20f, 0.70f, 0.35f, 1.0f};
         inline constexpr std::array<float, 4> Skybox = {0.20f, 0.45f, 0.85f, 1.0f};
+        inline constexpr std::array<float, 4> PostProcess = {0.85f, 0.30f, 0.55f, 1.0f};
         inline constexpr std::array<float, 4> IBL = {0.90f, 0.50f, 0.15f, 1.0f};
         inline constexpr std::array<float, 4> Mipmap = {0.10f, 0.70f, 0.75f, 1.0f};
     } // namespace DebugLabelColor

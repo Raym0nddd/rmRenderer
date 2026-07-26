@@ -38,6 +38,7 @@ namespace rmRenderer
         std::vector<vk::Image> getSwapchainImages() const { return swapchainImages; }
         std::vector<vk::ImageView> getSwapchainImageViews() const { return swapchainImageViews; }
         vk::Format getSwapchainImageFormat() const { return swapchainImageFormat; }
+        vk::ColorSpaceKHR getSwapchainColorSpace() const { return swapchainColorSpace; }
         vk::Extent2D getSwapchainExtent() const { return swapchainExtent; }
         vk::Queue getGraphicsQueue() const { return graphicsQueue; }
         vk::Queue getPresentQueue() const { return presentQueue; }
@@ -62,6 +63,9 @@ namespace rmRenderer
         void immediateSubmit(QueueType queueType, std::function<void(vk::CommandBuffer cmd)> func);
 
         bool validateDepthFormat(vk::Format format) const;
+        bool supportsOptimalTilingFeatures(
+            vk::Format format,
+            vk::FormatFeatureFlags requiredFeatures) const;
         vk::ShaderModule createShaderModule(const char *filePath, const char *entry = "main");
 
     private:
@@ -114,6 +118,8 @@ namespace rmRenderer
         std::vector<vk::Image> swapchainImages;
         std::vector<vk::ImageView> swapchainImageViews;
         vk::Format swapchainImageFormat = vk::Format::eUndefined;
+        vk::ColorSpaceKHR swapchainColorSpace =
+            vk::ColorSpaceKHR::eSrgbNonlinear;
         vk::Extent2D swapchainExtent;
 
         // command buffer pool

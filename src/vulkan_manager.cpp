@@ -369,21 +369,32 @@ namespace rmRenderer
         auto chooseSwapSurfaceFormat = [](const std::vector<vk::SurfaceFormatKHR> &availableFormats)
             -> vk::SurfaceFormatKHR
         {
-            for (const auto &availableFormat : availableFormats)
+            if (availableFormats.size() == 1 &&
+                availableFormats[0].format == vk::Format::eUndefined)
             {
-                if (availableFormat.format == vk::Format::eB8G8R8A8Srgb &&
-                    availableFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
-                {
-                    return availableFormat;
-                }
+                return vk::SurfaceFormatKHR{
+                    vk::Format::eB8G8R8A8Srgb,
+                    vk::ColorSpaceKHR::eSrgbNonlinear,
+                };
             }
 
-            for (const auto &availableFormat : availableFormats)
+            constexpr std::array preferredFormats = {
+                vk::Format::eB8G8R8A8Srgb,
+                vk::Format::eR8G8B8A8Srgb,
+                vk::Format::eB8G8R8A8Unorm,
+                vk::Format::eR8G8B8A8Unorm,
+            };
+
+            for (const vk::Format preferredFormat : preferredFormats)
             {
-                if (availableFormat.format == vk::Format::eR8G8B8A8Srgb &&
-                    availableFormat.colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear)
+                for (const auto &availableFormat : availableFormats)
                 {
-                    return availableFormat;
+                    if (availableFormat.format == preferredFormat &&
+                        availableFormat.colorSpace ==
+                            vk::ColorSpaceKHR::eSrgbNonlinear)
+                    {
+                        return availableFormat;
+                    }
                 }
             }
 
@@ -507,6 +518,7 @@ namespace rmRenderer
         }
 
         swapchainImageFormat = surfaceFormat.format;
+        swapchainColorSpace = surfaceFormat.colorSpace;
         swapchainExtent = extent;
 
         // execute callbacks
@@ -827,6 +839,16 @@ namespace rmRenderer
     {
         auto properties = physicalDevice.getFormatProperties(format);
         return bool(properties.optimalTilingFeatures & vk::FormatFeatureFlagBits::eDepthStencilAttachment);
+    }
+
+    bool VulkanManager::supportsOptimalTilingFeatures(
+        vk::Format format,
+        vk::FormatFeatureFlags requiredFeatures) const
+    {
+        const vk::FormatProperties properties =
+            physicalDevice.getFormatProperties(format);
+        return (properties.optimalTilingFeatures & requiredFeatures) ==
+               requiredFeatures;
     }
 
 #pragma region callback management

@@ -20,9 +20,10 @@ The project favors visible data flow and verifiable milestones over production-s
   - cubemap shadows for point lights
   - 2D shadow maps for spot lights
 - Compute-based cubemap mipmaps and transfer-blit Image2D mipmaps.
-- `VK_EXT_debug_utils` object naming and command-buffer labels for frame, shadow, forward, skybox, IBL, and mipmap work.
+- `VK_EXT_debug_utils` object naming and command-buffer labels for frame, shadow, forward, skybox, post-process, IBL, and mipmap work.
 - Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
 - Pass/Pipeline responsibility baseline: `ForwardRenderer` schedules pass objects, while each pass owns its pipeline state and recording details.
+- Per-swapchain floating-point HDR color targets and an independent fullscreen `ToneMappingPass` with fixed exposure, Reinhard, and sRGB output handling.
 
 ## Current Focus
 

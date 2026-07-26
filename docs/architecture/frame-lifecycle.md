@@ -16,6 +16,7 @@ glfwPollEvents()
                 -> ShadowPass
                 -> ForwardLightingPass
                 -> SkyboxPass
+                -> ToneMappingPass
             -> graphics queue submit
             -> present queue present
             -> advance currentFrame modulo 2
@@ -32,13 +33,16 @@ glfwPollEvents()
 2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
 3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO。
-5. 将 swapchain image 转到 `eColorAttachmentOptimal`，将当前 swapchain image 对应的 depth image 转到 `eDepthStencilAttachmentOptimal`。
-6. 开始 dynamic rendering，清理 color 和 depth attachment。
+5. 将当前 swapchain image 对应的 HDR color image 转到 `eColorAttachmentOptimal`，将 depth image 转到 `eDepthStencilAttachmentOptimal`。
+6. 开始 Forward dynamic rendering，清理 HDR color 和 depth attachment。
 7. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
 8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
-9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制环境背景。
-10. 结束 dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
-11. 结束 command buffer。
+9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景。
+10. 结束 Forward dynamic rendering，将 HDR color 从 color attachment 转为 fragment sampled image。
+11. 将 swapchain image 从 `eUndefined` 转到 `eColorAttachmentOptimal`。
+12. 开始 Tone Mapping dynamic rendering；`ToneMappingPass` 采样 HDR color，执行 fixed exposure 与 Reinhard，并绘制到 swapchain。
+13. 结束 Tone Mapping dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
+14. 结束 command buffer。
 
 ## 帧同步对象
 
@@ -57,6 +61,8 @@ glfwPollEvents()
 
 - 每个 swapchain image 对应的 render-finished semaphore。
 - `ForwardRenderer` 为每个 swapchain image 创建的同尺寸 depth image 和 view。
+- `ForwardRenderer` 为每个 swapchain image 创建的同尺寸 `R16G16B16A16_SFLOAT` HDR color image 和 view。
+- `ToneMappingPass` 为重建后的 HDR views 重新分配的 sampled descriptor sets。
 
 增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
 
@@ -66,6 +72,7 @@ glfwPollEvents()
 - forward submit 在 `eColorAttachmentOutput` 等待 image-available semaphore；位于 swapchain 首次使用之前的 shadow commands 可以先执行。
 - upload 使用 transfer queue，并由 `UploadManager` 的单次提交路径等待完成。
 - shadow image layer 的 layout 状态保存在 `ShadowResources` 的 image resource 中，具体 transition barrier 由 `ShadowPass` 录制并更新。
+- HDR color target 的 layout 状态保存在 `ForwardColorTarget` 中。Forward 写入结束后通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
 - swapchain color 和 forward depth 每帧以 `eUndefined` 作为旧 layout，表示不保留上一帧内容。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 
@@ -77,9 +84,9 @@ glfwPollEvents()
 begin frame / acquire
     -> update frame data
     -> shadow passes
-    -> forward HDR pass
+    -> forward HDR pass（已接入）
     -> optional TAA resolve
-    -> tone mapping
+    -> tone mapping（已接入）
     -> optional FXAA
     -> UI/debug pass
     -> transition to present

@@ -410,11 +410,5 @@ void main()
     }
 
     vec3 color = ambient + Lo + emissive;
-
-    // HDR tonemapping (ACES Filmic)
-    // TODO: maybe move this to a post-process shader?
-    color = color / (color + vec3(1.0));
-
-    // The sRGB swapchain attachment performs the final linear -> sRGB gamma encoding.
     outColor = vec4(color, 1.0);
 }

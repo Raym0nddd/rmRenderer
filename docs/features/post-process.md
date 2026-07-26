@@ -2,9 +2,9 @@
 
 ## 状态
 
-- 当前状态：Proposed
+- 当前状态：In Progress
 - 关联里程碑：近期目标 1
-- 当前约束：Forward pass 直接写 swapchain image，尚无稳定 HDR intermediate color target。
+- 当前实现：Forward/Skybox 已写入 per-swapchain HDR target，独立 `ToneMappingPass` 直接输出 swapchain；尚未完成运行时与 RenderDoc 验证。
 
 ## 学习目标
 
@@ -20,7 +20,7 @@ forward PBR
     -> exposure + tone mapping
     -> linear LDR color
     -> optional FXAA
-    -> sRGB swapchain attachment conversion
+    -> sRGB attachment conversion or UNORM fallback encoding
     -> UI
     -> present
 ```
@@ -32,11 +32,13 @@ TAA 模式在 tone mapping 前 resolve HDR history；FXAA 模式在 tone mapping
 | 资源/模块 | 所有者 | Format/采样 | 生产者 | 消费者 |
 |---|---|---|---|---|
 | HDR color targets | `ForwardRenderer`，每个 swapchain image 一份 | `R16G16B16A16_SFLOAT`、单 mip、单 layer | Forward + Skybox | TAA 或 Tone Mapping |
-| HDR sampled view/sampler | `ForwardRenderer` | 2D view、linear、clamp-to-edge、无 mip | 同上 | Post-process fragment |
+| HDR sampled views / sampler | views：`ForwardRenderer`；sampler：`ToneMappingPass` | 2D view、linear、clamp-to-edge、无 mip | 同上 | Post-process fragment |
 | `ToneMappingPass` | `ForwardRenderer` | fullscreen triangle | HDR/TAA output | LDR intermediate 或 swapchain |
 | LDR intermediate | `ForwardRenderer`，仅 FXAA 模式 | 首版 `R8G8B8A8_UNORM`、linear | Tone Mapping | FXAA |
 
 HDR target 使用 `COLOR_ATTACHMENT | SAMPLED` usage。Forward/Skybox 完成后由 `eColorAttachmentOptimal` 转到 `eShaderReadOnlyOptimal`，barrier 至少覆盖 color attachment write 到 fragment sampled read。swapchain resize 时与 depth targets 同步销毁/创建；每个 swapchain image 一份可避免多个 in-flight frame 写同一 HDR image。
+
+当前 baseline 直接输出 swapchain。`ToneMappingPass` 持有 sampled descriptor、linear clamp sampler 和 format-dependent pipeline，不拥有 HDR image/view；`ForwardRenderer` 负责两个 dynamic rendering scope、attachment 选择和显式 barrier。
 
 Forward HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`。Tone Mapping 是 graphics fullscreen pass，完整覆盖输出：对 LDR intermediate 或 swapchain 使用 `loadOp = DONT_CARE`、`storeOp = STORE`；后续 FXAA/UI 需要读取或保留内容时再执行对应 layout transition/load。
 
@@ -44,7 +46,7 @@ Forward HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`。Tone Mappin
 
 1. exposure：`exposed = hdr * exp2(exposureEV)`。
 2. Reinhard：`mapped = exposed / (1 + exposed)`，用于易推导的 baseline。
-3. 保持 `mapped` 为 linear RGB 并写入 sRGB swapchain view，由 Vulkan attachment conversion 完成编码。
+3. sRGB swapchain view 由 Vulkan attachment conversion 编码；UNORM + `eSrgbNonlinear` fallback 由 Shader 手动执行标准 linear-to-sRGB。
 
 质量阶段再加入 ACES fitted curve、auto exposure、Bloom 与 color grading，不能在 baseline 中同时引入，避免颜色错误难以定位。
 

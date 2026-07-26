@@ -29,6 +29,14 @@ namespace rmRenderer
         RM_ASSERT(
             VulkanManager::getInstance().validateDepthFormat(ForwardDepthFormat),
             "ForwardRenderer depth format is not supported.");
+        RM_ASSERT(
+            VulkanManager::getInstance().supportsOptimalTilingFeatures(
+                ForwardColorFormat,
+                vk::FormatFeatureFlagBits::eColorAttachment |
+                    vk::FormatFeatureFlagBits::eSampledImage |
+                    vk::FormatFeatureFlagBits::eSampledImageFilterLinear),
+            "ForwardRenderer HDR color format does not support the required "
+            "color attachment and sampling features.");
 
         const vk::Extent2D extent =
             VulkanManager::getInstance().getSwapchainExtent();
@@ -51,21 +59,31 @@ namespace rmRenderer
 
         auto createSwapchainResources = [this]()
         {
-            createForwardDepthTargets();
+            createForwardTargets();
+            if (passesInitialized)
+            {
+                const std::vector<vk::ImageView> hdrInputViews =
+                    getForwardColorTargetViews();
+                toneMappingPass.rebuildInputDescriptors(hdrInputViews);
+            }
             rebuildFormatDependentPipelines();
         };
         auto destroySwapchainResources = [this]()
         {
-            destroyForwardDepthTargets();
+            if (passesInitialized)
+            {
+                toneMappingPass.releaseInputDescriptors();
+            }
+            destroyForwardTargets();
         };
 
-        createDepthResourceCallbackId =
+        createForwardResourceCallbackId =
             VulkanManager::getInstance().registerCreateSwapchainCallback(
                 createSwapchainResources);
-        destroyDepthResourceCallbackId =
+        destroyForwardResourceCallbackId =
             VulkanManager::getInstance().registerDestroySwapchainCallback(
                 destroySwapchainResources);
-        createForwardDepthTargets();
+        createForwardTargets();
 
         // Setup rendering passes
         shadowPass.setup({
@@ -77,8 +95,7 @@ namespace rmRenderer
             .device = device,
             .allocator = allocator,
             .frameCount = MaxFramesInFlight,
-            .colorFormat =
-                VulkanManager::getInstance().getSwapchainImageFormat(),
+            .colorFormat = ForwardColorFormat,
             .depthFormat = ForwardDepthFormat,
             .renderSceneInput = renderSceneInput,
             .iblResource = iblResource,
@@ -89,10 +106,19 @@ namespace rmRenderer
         });
         skyboxPass.setup({
             .device = device,
-            .colorFormat =
-                VulkanManager::getInstance().getSwapchainImageFormat(),
+            .colorFormat = ForwardColorFormat,
             .depthFormat = ForwardDepthFormat,
             .iblResource = iblResource,
+        });
+        const std::vector<vk::ImageView> hdrInputViews =
+            getForwardColorTargetViews();
+        toneMappingPass.setup({
+            .device = device,
+            .outputFormat =
+                VulkanManager::getInstance().getSwapchainImageFormat(),
+            .outputColorSpace =
+                VulkanManager::getInstance().getSwapchainColorSpace(),
+            .hdrInputViews = hdrInputViews,
         });
         passesInitialized = true;
     }
@@ -103,6 +129,7 @@ namespace rmRenderer
     {
         if (imageIndex >= swapchainImages.size() ||
             imageIndex >= swapchainImageViews.size() ||
+            imageIndex >= colorTargets.size() ||
             imageIndex >= depthTargets.size())
         {
             LOG_ERROR(
@@ -151,19 +178,28 @@ namespace rmRenderer
 
         const vk::Extent2D extent =
             VulkanManager::getInstance().getSwapchainExtent();
+        ForwardColorTarget &colorTarget = colorTargets[imageIndex];
         const ForwardDepthTarget &depthTarget = depthTargets[imageIndex];
 
         std::array<vk::ImageMemoryBarrier2, 2> preRenderBarriers{};
+        const bool hasPreviousColorUse =
+            colorTarget.layout == vk::ImageLayout::eShaderReadOnlyOptimal;
         preRenderBarriers[0]
-            .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
-            .setSrcAccessMask(vk::AccessFlagBits2::eNone)
+            .setSrcStageMask(
+                hasPreviousColorUse
+                    ? vk::PipelineStageFlagBits2::eFragmentShader
+                    : vk::PipelineStageFlagBits2::eNone)
+            .setSrcAccessMask(
+                hasPreviousColorUse
+                    ? vk::AccessFlagBits2::eShaderSampledRead
+                    : vk::AccessFlagBits2::eNone)
             .setDstStageMask(
                 vk::PipelineStageFlagBits2::eColorAttachmentOutput)
             .setDstAccessMask(
                 vk::AccessFlagBits2::eColorAttachmentWrite)
-            .setOldLayout(vk::ImageLayout::eUndefined)
+            .setOldLayout(colorTarget.layout)
             .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
-            .setImage(swapchainImages[imageIndex])
+            .setImage(colorTarget.image)
             .setSubresourceRange(vk::ImageSubresourceRange{
                 vk::ImageAspectFlagBits::eColor,
                 0,
@@ -195,10 +231,11 @@ namespace rmRenderer
         vk::DependencyInfo preRenderDependency{};
         preRenderDependency.setImageMemoryBarriers(preRenderBarriers);
         commandBuffer.pipelineBarrier2(preRenderDependency);
+        colorTarget.layout = vk::ImageLayout::eColorAttachmentOptimal;
 
         vk::RenderingAttachmentInfo colorAttachment{};
         colorAttachment
-            .setImageView(swapchainImageViews[imageIndex])
+            .setImageView(colorTarget.view)
             .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
             .setLoadOp(vk::AttachmentLoadOp::eClear)
             .setStoreOp(vk::AttachmentStoreOp::eStore)
@@ -262,6 +299,79 @@ namespace rmRenderer
         commandBuffer.endRendering();
         debugUtils.endCommandLabel(commandBuffer);
 
+        // Transition color target to shader read-only for post-processing
+        std::array<vk::ImageMemoryBarrier2, 2>
+            preToneMappingBarriers{};
+        preToneMappingBarriers[0]
+            .setSrcStageMask(
+                vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setSrcAccessMask(
+                vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setDstStageMask(
+                vk::PipelineStageFlagBits2::eFragmentShader)
+            .setDstAccessMask(
+                vk::AccessFlagBits2::eShaderSampledRead)
+            .setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+            .setImage(colorTarget.image)
+            .setSubresourceRange(vk::ImageSubresourceRange{
+                vk::ImageAspectFlagBits::eColor,
+                0,
+                1,
+                0,
+                1,
+            });
+        preToneMappingBarriers[1]
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
+            .setSrcAccessMask(vk::AccessFlagBits2::eNone)
+            .setDstStageMask(
+                vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setDstAccessMask(
+                vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setOldLayout(vk::ImageLayout::eUndefined)
+            .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setImage(swapchainImages[imageIndex])
+            .setSubresourceRange(vk::ImageSubresourceRange{
+                vk::ImageAspectFlagBits::eColor,
+                0,
+                1,
+                0,
+                1,
+            });
+
+        vk::DependencyInfo preToneMappingDependency{};
+        preToneMappingDependency.setImageMemoryBarriers(
+            preToneMappingBarriers);
+        commandBuffer.pipelineBarrier2(preToneMappingDependency);
+        colorTarget.layout = vk::ImageLayout::eShaderReadOnlyOptimal;
+
+        vk::RenderingAttachmentInfo toneMappingAttachment{};
+        toneMappingAttachment
+            .setImageView(swapchainImageViews[imageIndex])
+            .setImageLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setLoadOp(vk::AttachmentLoadOp::eDontCare)
+            .setStoreOp(vk::AttachmentStoreOp::eStore);
+
+        vk::RenderingInfo toneMappingRenderingInfo{};
+        toneMappingRenderingInfo
+            .setRenderArea(vk::Rect2D{{0, 0}, extent})
+            .setLayerCount(1)
+            .setColorAttachments(toneMappingAttachment);
+
+        debugUtils.beginCommandLabel(
+            commandBuffer,
+            "PostProcess.Main",
+            DebugLabelColor::PostProcess);
+        commandBuffer.beginRendering(toneMappingRenderingInfo);
+        toneMappingPass.record({
+            .commandBuffer = commandBuffer,
+            .imageIndex = imageIndex,
+            .extent = extent,
+            .exposureEV = 0.0f,
+        });
+        commandBuffer.endRendering();
+        debugUtils.endCommandLabel(commandBuffer);
+
         vk::ImageMemoryBarrier2 presentBarrier{};
         presentBarrier
             .setSrcStageMask(
@@ -306,30 +416,150 @@ namespace rmRenderer
     {
         VulkanManager::getInstance().waitIdle();
 
-        if (createDepthResourceCallbackId != IdAllocator::InvalidId)
+        if (createForwardResourceCallbackId != IdAllocator::InvalidId)
         {
             VulkanManager::getInstance()
                 .unregisterCreateSwapchainCallback(
-                    createDepthResourceCallbackId);
-            createDepthResourceCallbackId = IdAllocator::InvalidId;
+                    createForwardResourceCallbackId);
+            createForwardResourceCallbackId = IdAllocator::InvalidId;
         }
-        if (destroyDepthResourceCallbackId != IdAllocator::InvalidId)
+        if (destroyForwardResourceCallbackId != IdAllocator::InvalidId)
         {
             VulkanManager::getInstance()
                 .unregisterDestroySwapchainCallback(
-                    destroyDepthResourceCallbackId);
-            destroyDepthResourceCallbackId = IdAllocator::InvalidId;
+                    destroyForwardResourceCallbackId);
+            destroyForwardResourceCallbackId = IdAllocator::InvalidId;
         }
 
         passesInitialized = false;
+        toneMappingPass.cleanup();
         skyboxPass.cleanup();
         lightingPass.cleanup();
         shadowPass.cleanup();
-        destroyForwardDepthTargets();
+        destroyForwardTargets();
         ibl.cleanup();
         iblResource = {};
 
         Renderer::cleanup();
+    }
+
+    void ForwardRenderer::createForwardTargets()
+    {
+        createForwardColorTargets();
+        createForwardDepthTargets();
+    }
+
+    void ForwardRenderer::destroyForwardTargets()
+    {
+        destroyForwardColorTargets();
+        destroyForwardDepthTargets();
+    }
+
+    void ForwardRenderer::createForwardColorTargets()
+    {
+        destroyForwardColorTargets();
+
+        VulkanManager &vulkanManager =
+            VulkanManager::getInstance();
+        const vk::Extent2D extent =
+            vulkanManager.getSwapchainExtent();
+        const size_t imageCount =
+            vulkanManager.getSwapchainImages().size();
+        if (extent.width == 0 ||
+            extent.height == 0 ||
+            imageCount == 0)
+        {
+            LOG_ERROR(
+                "Cannot create forward color targets for an empty "
+                "swapchain.");
+            return;
+        }
+
+        colorTargets.resize(imageCount);
+        for (size_t imageIndex = 0;
+             imageIndex < colorTargets.size();
+             ++imageIndex)
+        {
+            ForwardColorTarget &target = colorTargets[imageIndex];
+
+            vk::ImageCreateInfo imageInfo{};
+            imageInfo
+                .setImageType(vk::ImageType::e2D)
+                .setFormat(ForwardColorFormat)
+                .setExtent({extent.width, extent.height, 1})
+                .setMipLevels(1)
+                .setArrayLayers(1)
+                .setSamples(vk::SampleCountFlagBits::e1)
+                .setTiling(vk::ImageTiling::eOptimal)
+                .setUsage(
+                    vk::ImageUsageFlagBits::eColorAttachment |
+                    vk::ImageUsageFlagBits::eSampled)
+                .setSharingMode(vk::SharingMode::eExclusive)
+                .setInitialLayout(vk::ImageLayout::eUndefined);
+
+            VmaAllocationCreateInfo allocationInfo{};
+            allocationInfo.flags =
+                VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT;
+            allocationInfo.usage = VMA_MEMORY_USAGE_AUTO;
+
+            const VkResult createResult = vmaCreateImage(
+                allocator,
+                reinterpret_cast<const VkImageCreateInfo *>(&imageInfo),
+                &allocationInfo,
+                reinterpret_cast<VkImage *>(&target.image),
+                &target.allocation,
+                nullptr);
+            VK_CHECK(createResult);
+
+            vk::ImageViewCreateInfo viewInfo{};
+            viewInfo
+                .setImage(target.image)
+                .setViewType(vk::ImageViewType::e2D)
+                .setFormat(ForwardColorFormat)
+                .setSubresourceRange(vk::ImageSubresourceRange{
+                    vk::ImageAspectFlagBits::eColor,
+                    0,
+                    1,
+                    0,
+                    1,
+                });
+            auto [viewResult, view] =
+                device.createImageView(viewInfo);
+            VK_CHECK(viewResult);
+            target.view = view;
+            target.layout = vk::ImageLayout::eUndefined;
+
+            const DebugUtils &debugUtils =
+                vulkanManager.getDebugUtils();
+            debugUtils.setObjectName(
+                target.image,
+                "Forward.HDRColor.Image[" +
+                    std::to_string(imageIndex) + "]");
+            debugUtils.setObjectName(
+                target.view,
+                "Forward.HDRColor.View[" +
+                    std::to_string(imageIndex) + "]");
+        }
+    }
+
+    void ForwardRenderer::destroyForwardColorTargets()
+    {
+        for (ForwardColorTarget &target : colorTargets)
+        {
+            if (device && target.view)
+            {
+                device.destroyImageView(target.view);
+            }
+            if (allocator && target.image)
+            {
+                vmaDestroyImage(
+                    allocator,
+                    target.image,
+                    target.allocation);
+            }
+            target = {};
+        }
+        colorTargets.clear();
     }
 
     void ForwardRenderer::createForwardDepthTargets()
@@ -441,6 +671,18 @@ namespace rmRenderer
         depthTargets.clear();
     }
 
+    std::vector<vk::ImageView>
+    ForwardRenderer::getForwardColorTargetViews() const
+    {
+        std::vector<vk::ImageView> views;
+        views.reserve(colorTargets.size());
+        for (const ForwardColorTarget &target : colorTargets)
+        {
+            views.push_back(target.view);
+        }
+        return views;
+    }
+
     void ForwardRenderer::rebuildFormatDependentPipelines()
     {
         if (!passesInitialized)
@@ -448,14 +690,11 @@ namespace rmRenderer
             return;
         }
 
-        const vk::Format colorFormat =
-            VulkanManager::getInstance().getSwapchainImageFormat();
-        lightingPass.rebuildPipeline(
-            colorFormat,
-            ForwardDepthFormat);
-        skyboxPass.rebuildPipeline(
-            colorFormat,
-            ForwardDepthFormat);
+        VulkanManager &vulkanManager =
+            VulkanManager::getInstance();
+        toneMappingPass.rebuildOutput(
+            vulkanManager.getSwapchainImageFormat(),
+            vulkanManager.getSwapchainColorSpace());
     }
 
     vk::PipelineStageFlags

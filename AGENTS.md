@@ -22,6 +22,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - Use `$study-rendering-algorithm` for global illumination, materials/BRDF, shadows, post-processing, anti-aliasing, AO, reflections, transparency, denoising, and related algorithm study or implementation planning.
 - Use `$audit-vulkan-contracts` for focused review of resource lifetime, synchronization, descriptors, pipeline layouts, sampled images, and C++/GLSL interfaces.
 - Use `$diagnose-rendering-frame` for Validation Layer errors, crashes, visual artifacts, RenderDoc investigations, and rendering performance regressions.
+- Use `$validate-rendering-build` when the user explicitly asks to compile shaders, run `xmake build`, or verify that a rendering change compiles.
 - Use `$review-rendering-change` only when the user explicitly asks for a code understanding check or questions about a completed change.
 - Read the selected Skill completely and follow its referenced project documents. Keep durable project facts in `docs/`, not duplicated in `AGENTS.md`.
 
@@ -42,6 +43,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 ## Build Checks
 
 - Do not run `xmake build` unless explicitly requested.
+- When compilation is requested, use `$validate-rendering-build` and report shader, C++ compile, link, and environment results separately.
 - At the end of code changes, state that build was not run.
 - If a change has obvious compile or runtime risk, point out the risk and the suggested check.
 

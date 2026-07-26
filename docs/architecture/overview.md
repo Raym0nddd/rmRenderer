@@ -33,10 +33,11 @@ GLTFLoader / GeometryFactory
 | 模块 | 当前职责 | 当前边界问题 |
 |---|---|---|
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
-| `ForwardRenderer` | camera、IBL、每个 swapchain image 的 depth target、dynamic rendering 边界与固定 pass 编排 | 当前仍由固定顺序显式编排，尚未引入 resource usage metadata 或自动 barrier |
+| `ForwardRenderer` | camera、IBL、每个 swapchain image 的 HDR color/depth target、dynamic rendering 边界与固定 pass 编排 | 当前仍由固定顺序显式编排，尚未引入 resource usage metadata 或自动 barrier |
 | `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
 | `ForwardLightingPass` | forward pipeline、set 0～2 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
 | `SkyboxPass` | skybox pipeline、environment cubemap descriptor、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
+| `ToneMappingPass` | HDR sampled descriptor/sampler、tone mapping pipeline、fullscreen draw recording | 输出 attachment 与 dynamic rendering 边界由 `ForwardRenderer` 提供 |
 | `LightingResources` | CPU light 列表、`GPULightData` 构建与上传、light descriptor | 当前使用一个持久映射 SSBO 和一个 descriptor set |
 | `ShadowResources` | shadow slot、shadow image/sampler/view、per-frame shadow SSBO 与 light-view-projection 数据 | 不再持有 pipeline 或录制 pass |
 | `IBL` | 将 equirectangular HDR 预处理成 environment/irradiance/prefiltered cubemap 和 BRDF LUT | 初始化阶段同步完成计算并由 `ForwardRenderer` 持有 |
@@ -58,7 +59,8 @@ App
     ├── IBL (owned)
     ├── ShadowPass (owned)
     ├── ForwardLightingPass (owned)
-    └── SkyboxPass (owned)
+    ├── SkyboxPass (owned)
+    └── ToneMappingPass (owned)
 ```
 
 ## 架构不变量
@@ -72,4 +74,4 @@ App
 
 ## 当前演进方向
 
-当前已完成第一阶段结构基线：shadow、forward opaque 与 skybox 的 pipeline/descriptor/录制逻辑已拆入 Renderer 持有的 pass。近期将用 HDR/Tone Mapping、FXAA/TAA 和 UI 等真实 consumer 扩展固定 pass 编排；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，相关方案见 `docs/features/post-process.md` 和 `docs/features/render-graph.md`。
+当前固定编排已经包含 shadow、forward HDR、skybox 与 tone mapping。Forward/Skybox 写入 scene-linear 浮点 HDR target，Tone Mapping Pass 再输出到 swapchain。后续 FXAA/TAA 和 UI 将继续扩展这条显式 pass chain；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，相关方案见 `docs/features/post-process.md` 和 `docs/features/render-graph.md`。

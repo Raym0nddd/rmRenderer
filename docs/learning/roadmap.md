@@ -34,9 +34,9 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 学习目标：理解 scene-referred HDR 到 display output 的完整颜色数据流。
 
-- [ ] 为每个 swapchain image 创建 `R16G16B16A16_SFLOAT` HDR color target。
-- [ ] Forward/Skybox 写入线性 HDR，独立 fullscreen post-process pass 采样它。
-- [ ] 实现固定 exposure、Reinhard baseline 和正确的 sRGB swapchain 输出。
+- [x] 为每个 swapchain image 创建 `R16G16B16A16_SFLOAT` HDR color target。
+- [x] Forward/Skybox 写入线性 HDR，独立 fullscreen post-process pass 采样它。
+- [x] 实现固定 exposure、Reinhard baseline 和正确的 sRGB swapchain 输出。
 - [ ] 将 UI/debug overlay 放在 tone mapping 与 AA 之后，避免 UI 进入 HDR/TAA history。
 - [ ] 验证 resize、minimize/restore 和 format-dependent pipeline 重建。
 
