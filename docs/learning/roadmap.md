@@ -13,71 +13,106 @@
 - CSM、point cubemap 和 spot 2D shadow maps。
 - cubemap compute 与 Image2D blit mipmap 生成。
 - Vulkan object naming 与 frame/shadow/forward/IBL/mipmap debug labels。
+- 已完成第一版 Pass/Pipeline 职责拆分：`ForwardRenderer` 固定编排 `ShadowPass`、`ForwardLightingPass` 与 `SkyboxPass`，各 pass 持有自己的 pipeline state 和相关 descriptor。
 
-## 阶段 1：Frame、资源与同步
+Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 resource usage metadata、依赖验证和 barrier generation 保留为后续演进，见 `docs/features/render-graph.md`。
 
-学习目标：能够从 CPU 主循环追踪到 GPU submit/present，并解释每个长期资源的所有权。
+## 近期目标与依赖
 
-- [ ] 能解释 acquire semaphore、render-finished semaphore、frame fence 和 frame index/image index 的区别。
-- [ ] 能为一个 image 写出生产者、消费者、layout、stage/access 和销毁点。
-- [ ] 能使用 Validation Layer 与 debug labels 定位资源。
-- [ ] 建立 timestamp query 的 per-frame pool、reset、resolve 和非阻塞读取路径。
+| 顺序 | 目标 | 关键前置 | 可观察结果 |
+|---:|---|---|---|
+| 1 | HDR 与 Tone Mapping Post-process Pass | 当前 pass 基线、swapchain resize | 可检查的线性 HDR attachment 与正确 sRGB 输出 |
+| 2 | FXAA 与 TAA 两套可切换 AA | HDR/Post-process；TAA 额外依赖 motion/history | `None / FXAA / TAA` 在同一场景可切换比较 |
+| 3 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
+| 4 | ImGui 简易编辑器 | World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
+| 5 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
+| 6 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
 
-对应文档：`docs/architecture/frame-lifecycle.md`、`resource-ownership.md`、`docs/validation/`。
+性能采样和验证夹具是横向基础设施，可在目标 1～4 推进期间逐步接入；它们不应阻塞最小可运行 baseline。
 
-## 阶段 2：Pass 与 Pipeline 封装
-
-学习目标：理解工业渲染器如何分离 frame orchestration、pass command recording 和 pipeline state ownership。
-
-- [x] 从 `ForwardRenderer::recordCmd` 提取 shadow、forward opaque 和 skybox pass 边界。
-- [x] 让 pass 持有自己的 pipeline/descriptor 状态，并通过 setup/record 参数接收依赖。
-- [ ] 记录 pass dependency metadata，为轻量 Render Graph 做准备。
-- [x] 保持 layout transition 和资源生命周期可追踪。
-
-详细设计：`docs/features/render-graph.md`。
-
-## 阶段 3：HDR 与后处理基础
+## 目标 1：HDR 与后处理基础
 
 学习目标：理解 scene-referred HDR 到 display output 的完整颜色数据流。
 
-- [ ] Forward pass 输出 HDR color target，而不是直接写最终 swapchain color。
-- [ ] 独立 fullscreen post-process pass。
-- [ ] Tone mapping、exposure 和最终 gamma/sRGB 输出。
-- [ ] FXAA 作为第一个低成本 screen-space AA。
-- [ ] Bloom 与基础 debug visualization。
+- [ ] 为每个 swapchain image 创建 `R16G16B16A16_SFLOAT` HDR color target。
+- [ ] Forward/Skybox 写入线性 HDR，独立 fullscreen post-process pass 采样它。
+- [ ] 实现固定 exposure、Reinhard baseline 和正确的 sRGB swapchain 输出。
+- [ ] 将 UI/debug overlay 放在 tone mapping 与 AA 之后，避免 UI 进入 HDR/TAA history。
+- [ ] 验证 resize、minimize/restore 和 format-dependent pipeline 重建。
 
 详细设计：`docs/features/post-process.md`。
 
-## 阶段 4：屏幕空间与时间算法
+## 目标 2：FXAA 与 TAA
 
-学习目标：掌握 depth/normal/motion/history 等屏幕空间输入的生产与消费。
+学习目标：比较单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
 
-- [ ] SSAO，随后在输入稳定后实现 GTAO。
-- [ ] Camera jitter、motion vector、history buffer 和 TAA resolve。
-- [ ] History invalidation、reprojection、clamp 和 ghosting 调试。
-- [ ] SSSR，在 depth pyramid、normal/roughness 和 temporal resolve 可用后推进。
+- [ ] FXAA：在 tone-mapped linear/LDR color 上执行边缘检测与方向性滤波。
+- [ ] TAA：在 tone mapping 前处理 jittered HDR color、depth、motion vector 和 history。
+- [ ] 提供互斥的 `None / FXAA / TAA` 运行模式；baseline 不叠加 FXAA 与 TAA。
+- [ ] TAA 支持 resize、camera cut、场景重载、算法切换时的 history invalidation。
+- [ ] 对静止边缘、camera pan、运动物体、细线和高亮区域建立截图与 GPU 时间对比。
 
-详细设计：`docs/features/taa.md`、`docs/features/gtao.md`。
+详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`。
 
-## 阶段 5：场景规模化
+## 目标 3：EnTT Game World 与 Scene
 
-学习目标：理解 CPU submission、light culling 和 GPU work generation 的工业优化路径。
+学习目标：分离可编辑/可序列化的世界状态、资产导入结果和 GPU 渲染输入。
 
-- [ ] Transparent render queue 与排序 alpha blending。
-- [ ] Clustered/Forward+ light assignment。
-- [ ] Frustum/occlusion culling、indirect draw 和 GPU-Driven rendering。
-- [ ] 多线程 command recording 和资源上传。
+- [ ] 引入 `World`，由 `entt::registry` 管理 entity/component。
+- [ ] 最小组件集：`NameComponent`、`TransformComponent`、`MeshRendererComponent`、灯光组件和 `CameraComponent`。
+- [ ] 定义带 `schemaVersion` 的 JSON 场景格式，保存稳定 UUID、组件数据和资产 URI，不序列化 Vulkan handle。
+- [ ] 支持从 JSON 新建/读档/存档，并由 World 构建或更新 `RenderScene`、`LightingResources` 与 active camera。
+- [ ] 保留现有 glTF 路径；接入 OBJ；FBX 先经统一 importer 或离线转换进入相同 `ImportedSceneData`，不让格式分支进入 Renderer。
+- [ ] 明确实体删除、资产重载和 transform/light/camera dirty update 的生命周期。
 
-详细设计：`docs/features/clustered-lighting.md`。
+详细设计：`docs/features/world-scene.md`。
 
-## 阶段 6：Ray Tracing 与全局光照
+## 目标 4：ImGui 简易编辑器
 
-前置条件：稳定的 pass/resource 模型、bindless geometry/material、history 管理和 GPU profiling。
+学习目标：让编辑器只修改 World，Renderer 通过明确同步步骤消费变化。
 
-- [ ] Vulkan ray tracing pipeline 与 acceleration structure 生命周期。
-- [ ] Ray traced shadow/reflection 作为局部可验证功能。
-- [ ] DDGI、probe-based GI、ReSTIR 或 path tracing 等方案调研。
-- [ ] 明确实时预算、降噪、temporal accumulation 和 fallback 路径。
+- [ ] 接入 Dear ImGui GLFW/Vulkan backend，并在 present 前录制 UI pass。
+- [ ] 提供 Scene Hierarchy、Inspector、Viewport 和基础统计窗口。
+- [ ] 通过 ImGuizmo 修改选中实体的 position/rotation；首版不支持 scale、层级 parenting、undo/redo。
+- [ ] 处理 UI 输入与自由摄像机输入的互斥。
+- [ ] 修改后标记 World component dirty，并在下一次 render sync 更新 GPU-facing 数据。
+
+详细设计：`docs/features/editor.md`。
+
+## 目标 5：Render Validation
+
+学习目标：区分 Vulkan 正确性、数据正确性、算法正确性和跨渲染器图像差异。
+
+- [ ] 建立固定场景、摄像机、分辨率、随机种子、灯光、材质和线性 EXR 输出契约。
+- [ ] 先对 direct-lighting/IBL 的受控子集建立外部参考映射，再扩展完整场景。
+- [ ] 保存 rmRenderer output、reference output、绝对差异图和可选 AOV。
+- [ ] 计算 RGB MAE/RMSE、P95/P99、最大误差值与像素坐标；用 mask 排除未对齐背景或无效像素。
+- [ ] 结果包含 renderer/GPU/driver、scene schema、git revision、参数和允许阈值。
+- [ ] 不以随机 path tracing 的单帧像素相等作为通过条件。
+
+详细设计：`docs/validation/reference-rendering.md`。
+
+## 目标 6：基础性能工具
+
+学习目标：用一致 workload 和非阻塞采样建立优化前 baseline。
+
+- [ ] CPU：基于 `std::chrono::steady_clock` 的 scoped event 与 frame aggregation。
+- [ ] GPU：per-frame timestamp query pool，使用 pass debug label 作为稳定事件名。
+- [ ] 在对应 frame fence 完成后读取结果，不为统计额外调用 `waitIdle`。
+- [ ] 使用 `timestampPeriod` 转换为时间，并记录 unavailable/unsupported 状态。
+- [ ] 输出 frame、pass 的 current/mean/min/max 与滑动窗口统计，后续接入 ImGui。
+- [ ] 暂不引入完整 trace/profiler SDK、pipeline statistics 或跨 CPU/GPU 时钟校准。
+
+详细设计：`docs/features/profiling.md`。
+
+## 后续方向
+
+- 轻量 Render Graph：resource usage metadata、dependency validation、barrier generation。
+- SSAO/GTAO、Bloom、SSSR、透明渲染。
+- Clustered/Forward+、GPU-Driven、indirect draw、多线程 recording/upload。
+- Vulkan Ray Tracing、reflection、DDGI、ReSTIR 或 path tracing。
+
+这些方向在近期基础稳定并出现真实需求后再重新排序。
 
 ## 每个里程碑的完成标准
 

@@ -1,10 +1,11 @@
-# Render Pass 封装与轻量 Render Graph
+# 轻量 Render Graph
 
 ## 状态
 
-- 当前状态：In Progress
+- Pass/Pipeline 封装：Implemented baseline
+- 轻量 Render Graph：Deferred
 - 已实现基线：`ForwardRenderer` 持有并编排 `ShadowPass`、`ForwardLightingPass` 和 `SkyboxPass`；各 pass 持有自己的 pipeline state 和相关 descriptor。
-- 近期目标：在已验证行为等价后增加显式 resource usage metadata，再考虑自动依赖与 barrier。
+- 路线定位：该功能已移出近期目标。先通过 HDR、AA、UI 等真实 pass 验证固定编排边界，只有手工依赖开始难以核对时再增加 resource usage metadata、自动依赖与 barrier。
 
 ## 学习目标
 
@@ -61,16 +62,14 @@ forward depth target 使用 `D32_SFLOAT`、单 mip、单 layer、无 sampler，�
 |---|---|---|---|
 | [Khronos Dynamic Rendering sample](https://docs.vulkan.org/samples/latest/samples/extensions/dynamic_rendering/README.html)，访问于 2026-07-26 | pipeline 通过 `VkPipelineRenderingCreateInfo` 声明 attachment format，实际 view/load/store 在 record 时提供 | sample framework glue | pass 持有 format-dependent pipeline，Renderer 提供实际 swapchain/depth attachments |
 | [VK_KHR_dynamic_rendering proposal 3.1](https://docs.vulkan.org/features/latest/features/proposals/VK_KHR_dynamic_rendering.html#_proposal)，访问于 2026-07-26 | dynamic rendering 不执行 layout transition 或隐式同步 | 无 | barrier 继续显式保留在 frame/shadow 编排层 |
-| [Granite `renderer/render_graph.hpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.hpp) 与 [`render_graph.cpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.cpp)，master，访问于 2026-07-26 | pass setup/build 分离；输入输出记录 queue、stage、access、layout；graph 持有 pass | async compute、aliasing、history、pass merge、自动 mipmap 等完整引擎能力 | 先建立具体 pass 类与显式输入，下一阶段再增加最小 usage metadata |
+| [Granite `renderer/render_graph.hpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.hpp) 与 [`render_graph.cpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.cpp)，master，访问于 2026-07-26 | pass setup/build 分离；输入输出记录 queue、stage、access、layout；graph 持有 pass | async compute、aliasing、history、pass merge、自动 mipmap 等完整引擎能力 | 已先建立具体 pass 类与显式输入；未来出现真实依赖复杂度后再增加最小 usage metadata |
 
-## 建议阶段
+## 后续阶段
 
-1. 已完成：提取只封装 pipeline state 和 command recording 的 pass 类；仅将 shadow pipeline 从资源容器移到 pass，不改变 image 所有权。
-2. 已完成：为 pass 定义 `SetupInfo`/`RecordInfo`，长期依赖在 setup 注入，每帧变化数据在 record 显式传入。
-3. 建立 resource usage 描述：resource、subresource、read/write、layout、stage/access。
-4. 由 frame orchestrator 按固定顺序执行，并验证结果完全等价。
-5. 再引入 dependency validation 和 barrier generation。
-6. 只有出现真实需求后再考虑 transient lifetime、aliasing 和 async compute。
+1. 从 HDR、Tone Mapping、FXAA/TAA 与 UI pass 的真实资源契约提取 usage 描述：resource、subresource、read/write、layout、stage/access。
+2. 先对现有固定顺序做 dependency validation，不改变 command recording 结果。
+3. 再生成可审计的 Synchronization2 barrier，并与手工 barrier 做 RenderDoc/Validation 对照。
+4. 只有出现真实需求后再考虑 transient lifetime、aliasing、pass culling 和 async compute。
 
 ## 验证
 

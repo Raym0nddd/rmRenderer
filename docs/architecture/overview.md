@@ -72,4 +72,4 @@ App
 
 ## 当前演进方向
 
-当前已完成第一阶段结构基线：shadow、forward opaque 与 skybox 的 pipeline/descriptor/录制逻辑已拆入 Renderer 持有的 pass。下一阶段是在不隐藏 Vulkan 状态的前提下增加 resource usage metadata、依赖验证与 barrier 生成。详细方案见 `docs/features/render-graph.md` 和 `docs/features/post-process.md`。
+当前已完成第一阶段结构基线：shadow、forward opaque 与 skybox 的 pipeline/descriptor/录制逻辑已拆入 Renderer 持有的 pass。近期将用 HDR/Tone Mapping、FXAA/TAA 和 UI 等真实 consumer 扩展固定 pass 编排；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，相关方案见 `docs/features/post-process.md` 和 `docs/features/render-graph.md`。

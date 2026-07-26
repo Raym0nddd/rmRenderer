@@ -78,10 +78,12 @@ begin frame / acquire
     -> update frame data
     -> shadow passes
     -> forward HDR pass
-    -> post-process pass
+    -> optional TAA resolve
+    -> tone mapping
+    -> optional FXAA
     -> UI/debug pass
     -> transition to present
     -> submit / present
 ```
 
-每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。
+TAA 与 FXAA 是互斥 baseline：TAA 在线性 HDR 域并消费 history，FXAA 在 tone-mapped LDR 域工作。每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。

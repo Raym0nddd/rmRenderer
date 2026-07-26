@@ -2,7 +2,8 @@
 
 ## 状态
 
-- 当前状态：Not implemented
+- 当前状态：Proposed
+- 关联里程碑：近期目标 1
 - 当前约束：Forward pass 直接写 swapchain image，尚无稳定 HDR intermediate color target。
 
 ## 学习目标
@@ -15,32 +16,61 @@
 
 ```text
 forward PBR
-    -> HDR color image (linear, floating point)
-    -> post-process sampled input
+    -> per-swapchain HDR color image (scene-linear, floating point)
     -> exposure + tone mapping
-    -> final output encoding
-    -> swapchain image
+    -> linear LDR color
+    -> optional FXAA
+    -> sRGB swapchain attachment conversion
+    -> UI
+    -> present
 ```
 
-## 初始方案
+TAA 模式在 tone mapping 前 resolve HDR history；FXAA 模式在 tone mapping 后处理 linear LDR。两者 baseline 互斥。
 
-- 创建 swapchain-sized HDR color image，优先考虑 `R16G16B16A16_SFLOAT`。
-- Forward pass 输出 HDR color，并保留 depth image。
-- Post-process pass 使用 fullscreen triangle 采样 HDR color。
-- 第一阶段只实现固定 exposure、一个 tone mapper 和正确输出编码。
-- FXAA、Bloom、color grading 在 baseline 验证后作为独立阶段接入。
+## 模块与资源
+
+| 资源/模块 | 所有者 | Format/采样 | 生产者 | 消费者 |
+|---|---|---|---|---|
+| HDR color targets | `ForwardRenderer`，每个 swapchain image 一份 | `R16G16B16A16_SFLOAT`、单 mip、单 layer | Forward + Skybox | TAA 或 Tone Mapping |
+| HDR sampled view/sampler | `ForwardRenderer` | 2D view、linear、clamp-to-edge、无 mip | 同上 | Post-process fragment |
+| `ToneMappingPass` | `ForwardRenderer` | fullscreen triangle | HDR/TAA output | LDR intermediate 或 swapchain |
+| LDR intermediate | `ForwardRenderer`，仅 FXAA 模式 | 首版 `R8G8B8A8_UNORM`、linear | Tone Mapping | FXAA |
+
+HDR target 使用 `COLOR_ATTACHMENT | SAMPLED` usage。Forward/Skybox 完成后由 `eColorAttachmentOptimal` 转到 `eShaderReadOnlyOptimal`，barrier 至少覆盖 color attachment write 到 fragment sampled read。swapchain resize 时与 depth targets 同步销毁/创建；每个 swapchain image 一份可避免多个 in-flight frame 写同一 HDR image。
+
+Forward HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`。Tone Mapping 是 graphics fullscreen pass，完整覆盖输出：对 LDR intermediate 或 swapchain 使用 `loadOp = DONT_CARE`、`storeOp = STORE`；后续 FXAA/UI 需要读取或保留内容时再执行对应 layout transition/load。
+
+## Tone Mapping Baseline
+
+1. exposure：`exposed = hdr * exp2(exposureEV)`。
+2. Reinhard：`mapped = exposed / (1 + exposed)`，用于易推导的 baseline。
+3. 保持 `mapped` 为 linear RGB 并写入 sRGB swapchain view，由 Vulkan attachment conversion 完成编码。
+
+质量阶段再加入 ACES fitted curve、auto exposure、Bloom 与 color grading，不能在 baseline 中同时引入，避免颜色错误难以定位。
 
 ## 关键契约
 
-- HDR image owner、swapchain recreate 和每帧/共享策略。
-- Forward color attachment -> fragment sampled image 的 barrier。
-- sampler filtering、clamp mode、mipmap 需求。
-- swapchain format 是否为 sRGB，以及 Shader 是否应手动 gamma encode。
-- UI/debug overlay 位于 tone mapping 前还是后。
+- `VulkanManager` 当前优先选择 `B8G8R8A8_SRGB`/`R8G8B8A8_SRGB`；当 fallback 不是 sRGB format 时，必须显式选择输出编码策略，不能无条件手写 gamma。
+- HDR alpha 首版固定为 1，不参与 exposure/tone mapping。
+- HDR sampler 使用 linear filtering、clamp-to-edge、`eShaderReadOnlyOptimal`，无 mipmap。
+- UI/debug overlay 位于 tone mapping 与 AA 后，避免进入 exposure 和 TAA history。
+- `ToneMappingPass` 持有自己的 descriptor layout/pool/set、pipeline layout 和 format-dependent pipeline；HDR image 所有权仍属于 frame/resource 层。
+
+## 分阶段实现
+
+1. HDR attachment + copy/debug view，确认 forward 输出可超过 1。
+2. 独立 Tone Mapping pass + fixed exposure + Reinhard。
+3. 正确处理 sRGB/fallback swapchain format 与 resize。
+4. 作为 FXAA/TAA 的共同分支点接入 AA mode。
+5. baseline 稳定后再研究 ACES、auto exposure 和 Bloom。
 
 ## 验证
 
 - 输出 HDR attachment 的浮点值可在 RenderDoc 中检查。
+- 用 constant color 验证 exposure 与 Reinhard 解析值。
 - 灰阶、过曝、高亮和暗部测试场景行为可预测。
 - 禁用 tone mapping 时能观察到明确差异。
 - 避免重复 gamma 和漏 gamma。
+- resize/minimize/restore 后 attachment、descriptor 和 pipeline 都指向新资源。
+
+外部入口：[Khronos Vulkan HDR sample](https://docs.vulkan.org/samples/latest/samples/api/hdr/README.html)，访问于 2026-07-26。该 sample 使用 16/32-bit floating point 构建 HDR pipeline；rmRenderer 只借鉴 float intermediate 与显式 post-process 数据流，不复制 sample framework。

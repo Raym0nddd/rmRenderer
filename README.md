@@ -22,20 +22,22 @@ The project favors visible data flow and verifiable milestones over production-s
 - Compute-based cubemap mipmaps and transfer-blit Image2D mipmaps.
 - `VK_EXT_debug_utils` object naming and command-buffer labels for frame, shadow, forward, skybox, IBL, and mipmap work.
 - Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
+- Pass/Pipeline responsibility baseline: `ForwardRenderer` schedules pass objects, while each pass owns its pipeline state and recording details.
 
 ## Current Focus
 
-The renderer now separates frame orchestration, pass recording, and pipeline state ownership. `ForwardRenderer` owns and schedules the shadow, forward-lighting, and skybox passes:
+The initial Pass/Pipeline abstraction is complete and is no longer a near-term roadmap milestone. The current sequence is:
 
 ```text
-frame begin / acquire
-    -> update per-frame resources
-    -> record pass commands with explicit inputs and outputs
-    -> handle layout transitions and synchronization boundaries
-    -> submit and present
+HDR + tone mapping
+    -> selectable FXAA and TAA
+    -> EnTT World + JSON scenes
+    -> ImGui transform editor
+    -> reference-render validation
+    -> CPU/GPU profiling foundation
 ```
 
-The next step is to describe pass resource usage explicitly before introducing dependency validation or automatic barriers. The staged design is documented in [Render Pass and Render Graph](docs/features/render-graph.md). The complete milestone order is in the [learning and implementation roadmap](docs/learning/roadmap.md).
+Render Graph metadata and automatic barriers remain a deferred direction that should be driven by real pass/resource complexity. The complete milestone order and dependencies are in the [learning and implementation roadmap](docs/learning/roadmap.md).
 
 ## Learning Workflow
 
@@ -79,15 +81,20 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 
 ### Planned Features
 
-- [Render Pass / Render Graph](docs/features/render-graph.md)
 - [HDR and Post Process](docs/features/post-process.md)
+- [Fast Approximate Anti-Aliasing](docs/features/fxaa.md)
 - [Temporal Anti-Aliasing](docs/features/taa.md)
+- [EnTT Game World and Scene](docs/features/world-scene.md)
+- [ImGui Editor](docs/features/editor.md)
+- [CPU/GPU Profiling](docs/features/profiling.md)
+- [Deferred Render Graph](docs/features/render-graph.md)
 - [SSAO and GTAO](docs/features/gtao.md)
 - [Clustered / Forward+ Lighting](docs/features/clustered-lighting.md)
 
 ### Engineering Practice
 
 - [Rendering validation](docs/validation/rendering-validation.md)
+- [Reference rendering validation](docs/validation/reference-rendering.md)
 - [Visual debugging](docs/validation/visual-debugging.md)
 - [Architecture decisions](docs/decisions/)
 - [Design and investigation templates](docs/templates/)

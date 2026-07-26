@@ -31,6 +31,8 @@
 
 不要只依赖最终彩色输出。优先提供 normal、roughness、depth、motion、AO、shadow factor、cluster id 等 debug view。
 
+计划中的确定性 capture、外部参考 renderer、差异图与误差指标见 `docs/validation/reference-rendering.md`。跨 renderer 比较必须先对齐线性颜色、camera、geometry、材质、灯光和采样契约。
+
 ## 性能验证
 
 - 优化前先建立 CPU/GPU baseline。

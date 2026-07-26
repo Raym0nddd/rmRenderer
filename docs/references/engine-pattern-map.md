@@ -13,6 +13,9 @@
 | RHI 与资源状态 | [NVRHI](https://github.com/NVIDIA-RTX/NVRHI) | `include/nvrhi`、Vulkan backend | resource state、barrier、descriptor、command list、multi-queue | 多 API 接口表面 |
 | 通用渲染 Pass | [Donut](https://github.com/NVIDIA-RTX/Donut) | `include/donut/render`、`src/render`、shaders | glTF scene、forward/deferred、TAA、SSAO、tone mapping | NVRHI 和 sample framework 依赖 |
 | GPU-Driven/高级管线 | [The Forge](https://github.com/ConfettiFX/The-Forge) | `Examples_3`、renderer/resource loader | visibility buffer、多线程、异步加载和大型 demo | 跨平台框架和产品化基础设施 |
+| ECS/Scene 序列化 | [EnTT](https://github.com/skypjack/entt) | ECS wiki 的 registry、snapshot、loader、archive | entity/component 存储与可插拔 archive 边界 | 不把 ECS 直接暴露给 Renderer |
+| 多格式资产导入 | [Assimp](https://github.com/assimp/assimp) | importer、`aiScene` 与 post process | 多格式到统一 CPU 中间表示的边界 | 不传播 `aiScene` 到 GPU/render pass |
+| 参考渲染 | [Mitsuba 3](https://github.com/mitsuba-renderer/mitsuba3) | scene format、direct/path/AOV integrators | 高采样线性输出、AOV 与受控参考场景 | spectral/plugin/JIT 系统与 rmRenderer 不同的材质默认值 |
 
 ## 使用方法
 
