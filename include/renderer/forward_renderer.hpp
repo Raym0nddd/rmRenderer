@@ -1,9 +1,14 @@
 #pragma once
 
-#include "base_renderer.hpp"
-#include "camera.hpp"
 #include "IBL/ibl.hpp"
+#include "camera.hpp"
 #include "render_scene.hpp"
+#include "renderer/base_renderer.hpp"
+#include "renderer/passes/forward_lighting_pass.hpp"
+#include "renderer/passes/shadow_pass.hpp"
+#include "renderer/passes/skybox_pass.hpp"
+
+#include <vector>
 
 namespace rmRenderer
 {
@@ -30,63 +35,35 @@ namespace rmRenderer
         void cleanup() override;
 
     private:
-        struct UBOHandle
+        struct ForwardDepthTarget
         {
-            vk::Buffer buffer;
-            VmaAllocation ubAlloc;
-            vk::DescriptorSet descriptorSet;
-            void *mappedPtr = nullptr;
+            vk::Image image = nullptr;
+            vk::ImageView view = nullptr;
+            VmaAllocation allocation = nullptr;
         };
 
-        void createDescriptorSetLayout();
-        void createDescriptorSet();
-        bool createIBLDescriptorSet();
-        void createGraphicsPipeline();
+        static constexpr vk::Format ForwardDepthFormat = vk::Format::eD32Sfloat;
 
-        void recordShadowCasters(
-            vk::CommandBuffer commandBuffer,
-            vk::PipelineLayout shadowPipelineLayout,
-            const glm::mat4 &lightViewProj);
+        void createForwardDepthTargets();
+        void destroyForwardDepthTargets();
+        void rebuildFormatDependentPipelines();
+        vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
-        void createSkyboxPipeline();
-
-        vk::ShaderModule forward_vert;
-        vk::ShaderModule forward_frag;
         Camera camera;
-
         RenderSceneInput renderSceneInput;
         LightingResources &lightResources;
         ShadowResources &shadowResources;
 
-        UBOHandle uboHandles[MaxFramesInFlight];
-
-        vk::DescriptorSet globalDescriptorSet;
-        vk::DescriptorSet iblDescriptorSet;
-
-        // TODO: tidy the descriptor pool
-        vk::DescriptorSetLayout globalDescriptorSetLayout;
-        vk::DescriptorPool globalDescriptorPool;
-        vk::DescriptorSetLayout uboDescriptorSetLayout;
-        vk::DescriptorPool uboDescriptorPool;
-        vk::DescriptorSetLayout iblDescriptorSetLayout;
-        vk::DescriptorPool iblDescriptorPool;
-
         IBL ibl;
-        IBLResource iblResource;
-        vk::DescriptorPool skyboxDescriptorPool;
-        vk::DescriptorSet skyboxDescriptorSet;
-        vk::DescriptorSetLayout skyboxDescriptorSetLayout;
-        vk::PipelineLayout skyboxPipelineLayout;
-        vk::Pipeline skyboxPipeline;
+        IBLResource iblResource{};
+        std::vector<ForwardDepthTarget> depthTargets;
 
-        vk::Pipeline pipeline_rect;
-        vk::PipelineLayout pipelineLayout_rect;
+        ShadowPass shadowPass;
+        ForwardLightingPass lightingPass;
+        SkyboxPass skyboxPass;
+        bool passesInitialized = false;
 
-        vk::Image depthImage;
-        vk::ImageView depthImageView;
-        VmaAllocation depthImageAlloc;
-
-        IdAllocator::Id createDepthRescoureCallbackId;
-        IdAllocator::Id destroyDepthResourceCallbackId;
+        IdAllocator::Id createDepthResourceCallbackId = IdAllocator::InvalidId;
+        IdAllocator::Id destroyDepthResourceCallbackId = IdAllocator::InvalidId;
     };
 } // namespace rmRenderer

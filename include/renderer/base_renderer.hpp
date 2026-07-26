@@ -42,8 +42,14 @@ namespace rmRenderer
         uint32_t currentImageIndex = 0;
 
         // callback handles
-        IdAllocator::Id createRenderFinishedSemaphoresCallbackId;
-        IdAllocator::Id destroyRenderFinishedSemaphoresCallbackId;
+        IdAllocator::Id refreshSwapchainResourcesCallbackId =
+            IdAllocator::InvalidId;
+        IdAllocator::Id createRenderFinishedSemaphoresCallbackId =
+            IdAllocator::InvalidId;
+        IdAllocator::Id destroyRenderFinishedSemaphoresCallbackId =
+            IdAllocator::InvalidId;
+
+        virtual vk::PipelineStageFlags getImageAvailableWaitStage() const;
 
         void initSwapchainRelatedResources();
         void createCommandBuffers();

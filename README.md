@@ -25,7 +25,7 @@ The project favors visible data flow and verifiable milestones over production-s
 
 ## Current Focus
 
-The near-term goal is to separate frame orchestration, pass recording, and pipeline state ownership before adding more multi-pass algorithms:
+The renderer now separates frame orchestration, pass recording, and pipeline state ownership. `ForwardRenderer` owns and schedules the shadow, forward-lighting, and skybox passes:
 
 ```text
 frame begin / acquire
@@ -35,7 +35,7 @@ frame begin / acquire
     -> submit and present
 ```
 
-The staged design is documented in [Render Pass and Render Graph](docs/features/render-graph.md). The complete milestone order is in the [learning and implementation roadmap](docs/learning/roadmap.md).
+The next step is to describe pass resource usage explicitly before introducing dependency validation or automatic barriers. The staged design is documented in [Render Pass and Render Graph](docs/features/render-graph.md). The complete milestone order is in the [learning and implementation roadmap](docs/learning/roadmap.md).
 
 ## Learning Workflow
 

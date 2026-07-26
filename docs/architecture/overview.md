@@ -33,9 +33,12 @@ GLTFLoader / GeometryFactory
 | 模块 | 当前职责 | 当前边界问题 |
 |---|---|---|
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
-| `ForwardRenderer` | camera、per-frame UBO、forward/skybox pipeline、descriptor、depth target、IBL；调用 shadow pass 并录制前向渲染 | pipeline、pass、descriptor 和 frame recording 仍集中在一个类中 |
+| `ForwardRenderer` | camera、IBL、每个 swapchain image 的 depth target、dynamic rendering 边界与固定 pass 编排 | 当前仍由固定顺序显式编排，尚未引入 resource usage metadata 或自动 barrier |
+| `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
+| `ForwardLightingPass` | forward pipeline、set 0～2 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
+| `SkyboxPass` | skybox pipeline、environment cubemap descriptor、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
 | `LightingResources` | CPU light 列表、`GPULightData` 构建与上传、light descriptor | 当前使用一个持久映射 SSBO 和一个 descriptor set |
-| `ShadowResources` | shadow slot、shadow image/sampler/view、per-frame shadow SSBO、depth pipeline、CSM/cubemap/spot pass | 同时负责分配、数据计算、资源和 pass 录制 |
+| `ShadowResources` | shadow slot、shadow image/sampler/view、per-frame shadow SSBO 与 light-view-projection 数据 | 不再持有 pipeline 或录制 pass |
 | `IBL` | 将 equirectangular HDR 预处理成 environment/irradiance/prefiltered cubemap 和 BRDF LUT | 初始化阶段同步完成计算并由 `ForwardRenderer` 持有 |
 | `MipmapGenerator` | cubemap compute mipmap 与 Image2D blit mipmap | singleton，按需初始化 |
 
@@ -52,7 +55,10 @@ App
     ├── RenderSceneInput (non-owning)
     ├── LightingResources (reference)
     ├── ShadowResources (reference)
-    └── IBL (owned)
+    ├── IBL (owned)
+    ├── ShadowPass (owned)
+    ├── ForwardLightingPass (owned)
+    └── SkyboxPass (owned)
 ```
 
 ## 架构不变量
@@ -66,4 +72,4 @@ App
 
 ## 当前演进方向
 
-近期目标是把 `ForwardRenderer::recordCmd` 中的 shadow、forward opaque、skybox 和未来 post-process 拆成职责明确的 pass，同时让 `Renderer::drawFrame` 专注 acquire、同步、提交和 present。详细方案见 `docs/features/render-graph.md` 和 `docs/features/post-process.md`。
+当前已完成第一阶段结构基线：shadow、forward opaque 与 skybox 的 pipeline/descriptor/录制逻辑已拆入 Renderer 持有的 pass。下一阶段是在不隐藏 Vulkan 状态的前提下增加 resource usage metadata、依赖验证与 barrier 生成。详细方案见 `docs/features/render-graph.md` 和 `docs/features/post-process.md`。

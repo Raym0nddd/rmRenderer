@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
-#include <filesystem>
 #include <limits>
 
 namespace rmRenderer
@@ -41,8 +40,6 @@ namespace rmRenderer
         createDescriptorSetLayout();
         createDescriptorSets();
         updateShadowDataBufferDescriptors();
-        createShadowPipelineLayout();
-        createShadowPipeline();
 
         gpuShadowData = GPUShadowData{};
         uploadShadowDataToAllFrames();
@@ -53,12 +50,12 @@ namespace rmRenderer
         destroyGPUResources();
     }
 
-    /// @brief Rebuilds the GPU shadow data based on the provided light sources. 
+    /// @brief Rebuilds the GPU shadow data based on the provided light sources.
     /// This function will allocate, update, or release shadow slots as necessary for each light type (directional, point, and spot lights).
     /// It also updates the GPU shadow data buffer and descriptor set accordingly.
-    /// @param directionalLights 
-    /// @param pointLights 
-    /// @param spotLights 
+    /// @param directionalLights
+    /// @param pointLights
+    /// @param spotLights
     void ShadowResources::rebuildShadowData(
         std::vector<DirectionalLight> &directionalLights,
         std::vector<PointLight> &pointLights,
@@ -251,7 +248,11 @@ namespace rmRenderer
         }
 
         std::memcpy(mappedData, &gpuShadowData, sizeof(GPUShadowData));
-        vmaFlushAllocation(allocator, shadowDataBuffer.allocation, 0, sizeof(GPUShadowData));
+        VK_CHECK(vmaFlushAllocation(
+            allocator,
+            shadowDataBuffer.allocation,
+            0,
+            sizeof(GPUShadowData)));
     }
 
     void ShadowResources::uploadShadowDataToAllFrames()
@@ -339,66 +340,6 @@ namespace rmRenderer
         releaseShadowSlot(ShadowSlotKind::Spot, slot);
     }
 
-    vk::ImageView ShadowResources::getDirectionalCascadeAttachmentView(uint32_t slot, uint32_t cascadeIndex) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Directional, slot);
-        if (!shadowSlot || !shadowSlot->occupied || cascadeIndex >= shadowSlot->resource.attachmentViews.size())
-        {
-            return nullptr;
-        }
-        return shadowSlot->resource.attachmentViews[cascadeIndex];
-    }
-
-    vk::ImageView ShadowResources::getPointFaceAttachmentView(uint32_t slot, uint32_t faceIndex) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Point, slot);
-        if (!shadowSlot || !shadowSlot->occupied || faceIndex >= shadowSlot->resource.attachmentViews.size())
-        {
-            return nullptr;
-        }
-        return shadowSlot->resource.attachmentViews[faceIndex];
-    }
-
-    vk::ImageView ShadowResources::getSpotAttachmentView(uint32_t slot) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Spot, slot);
-        if (!shadowSlot || !shadowSlot->occupied || shadowSlot->resource.attachmentViews.empty())
-        {
-            return nullptr;
-        }
-        return shadowSlot->resource.attachmentViews[0];
-    }
-
-    vk::Extent2D ShadowResources::getDirectionalShadowExtent(uint32_t slot) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Directional, slot);
-        return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
-    }
-
-    vk::Extent2D ShadowResources::getPointShadowExtent(uint32_t slot) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Point, slot);
-        return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
-    }
-
-    vk::Extent2D ShadowResources::getSpotShadowExtent(uint32_t slot) const
-    {
-        const ShadowMapSlot *shadowSlot = getShadowSlot(ShadowSlotKind::Spot, slot);
-        return shadowSlot && shadowSlot->occupied ? vk::Extent2D{shadowSlot->resource.width, shadowSlot->resource.height} : vk::Extent2D{};
-    }
-
-    const GPUBuffer &ShadowResources::getShadowDataBuffer(uint32_t frameIndex) const
-    {
-        static const GPUBuffer emptyBuffer{};
-        if (!hasFrameResources(frameIndex))
-        {
-            LOG_ERROR("ShadowResources frame index {} is invalid for shadow data buffer access!", frameIndex);
-            return emptyBuffer;
-        }
-
-        return shadowDataBuffers[frameIndex];
-    }
-
     vk::DescriptorSet ShadowResources::getDescriptorSet(uint32_t frameIndex) const
     {
         if (!hasFrameResources(frameIndex))
@@ -426,8 +367,7 @@ namespace rmRenderer
                 allocator,
                 sizeof(GPUShadowData),
                 vk::BufferUsageFlagBits::eStorageBuffer,
-                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT |
-                    VMA_ALLOCATION_CREATE_MAPPED_BIT,
+                VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
                 VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
                 shadowDataBuffers[frameIndex].buffer,
                 shadowDataBuffers[frameIndex].allocation,
@@ -516,144 +456,6 @@ namespace rmRenderer
                 descriptorSets[frameIndex],
                 "Shadow.DescriptorSet[" + std::to_string(frameIndex) + "]");
         }
-    }
-
-    void ShadowResources::createShadowPipelineLayout()
-    {
-        if (shadowPipelineLayout)
-        {
-            return;
-        }
-
-        vk::PushConstantRange pushConstantRange{};
-        pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex)
-            .setOffset(0)
-            .setSize(sizeof(ShadowPassPushConstants));
-
-        // only one push constant range for the shadow pass
-        vk::PipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.setPushConstantRanges(pushConstantRange);
-
-        auto [res, layout] = device.createPipelineLayout(layoutInfo);
-        VK_CHECK(res);
-        shadowPipelineLayout = layout;
-        VulkanManager::getInstance().getDebugUtils().setObjectName(
-            shadowPipelineLayout,
-            "Shadow.PipelineLayout");
-    }
-
-    void ShadowResources::createShadowPipeline()
-    {
-        if (!shadowPipelineLayout)
-        {
-            LOG_ERROR("ShadowResources shadow pipeline layout must be created before pipeline!");
-            return;
-        }
-
-        if (shadowPipeline)
-        {
-            return;
-        }
-
-        // currently only supports opaque depth-only shadow rendering
-        shadowPipeline = createDepthOnlyShadowPipeline("shaders/shadow_depth.vert");
-        VulkanManager::getInstance().getDebugUtils().setObjectName(
-            shadowPipeline,
-            "Shadow.Pipeline");
-    }
-
-    vk::Pipeline ShadowResources::createDepthOnlyShadowPipeline(const char *vertexShaderPath)
-    {
-        if (!std::filesystem::exists(vertexShaderPath))
-        {
-            LOG_WARN("Shadow depth shader '{}' does not exist yet; shadow pipeline creation skipped.", vertexShaderPath);
-            return nullptr;
-        }
-
-        vk::ShaderModule shadowVert = VulkanManager::getInstance().createShaderModule(vertexShaderPath);
-
-        vk::PipelineShaderStageCreateInfo shaderStage{};
-        shaderStage.setStage(vk::ShaderStageFlagBits::eVertex)
-            .setModule(shadowVert)
-            .setPName("main");
-
-        vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
-        vk::VertexInputBindingDescription bindingDescription{};
-        bindingDescription.setBinding(0)
-            .setStride(sizeof(Vertex))
-            .setInputRate(vk::VertexInputRate::eVertex);
-
-        vk::VertexInputAttributeDescription positionAttribute{};
-        positionAttribute.setBinding(0)
-            .setLocation(0)
-            .setFormat(vk::Format::eR32G32B32Sfloat)
-            .setOffset(offsetof(Vertex, position));
-
-        vertexInputInfo.setVertexBindingDescriptions(bindingDescription)
-            .setVertexAttributeDescriptions(positionAttribute);
-
-        vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
-        inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList)
-            .setPrimitiveRestartEnable(false);
-
-        std::array<vk::DynamicState, 3> dynamicStates = {
-            vk::DynamicState::eViewport,
-            vk::DynamicState::eScissor,
-            vk::DynamicState::eDepthBias,
-        };
-        vk::PipelineDynamicStateCreateInfo dynamicState{};
-        dynamicState.setDynamicStates(dynamicStates);
-
-        vk::PipelineViewportStateCreateInfo viewportState{};
-        viewportState.setViewportCount(1)
-            .setScissorCount(1);
-
-        vk::PipelineRasterizationStateCreateInfo rasterizer{};
-        rasterizer.setDepthClampEnable(false)
-            .setRasterizerDiscardEnable(false)
-            .setPolygonMode(vk::PolygonMode::eFill)
-            .setCullMode(vk::CullModeFlagBits::eBack)
-            .setFrontFace(vk::FrontFace::eCounterClockwise)
-            .setDepthBiasEnable(true)
-            .setLineWidth(1.0f);
-
-        vk::PipelineMultisampleStateCreateInfo multisampling{};
-        multisampling.setSampleShadingEnable(false)
-            .setRasterizationSamples(vk::SampleCountFlagBits::e1);
-
-        vk::PipelineDepthStencilStateCreateInfo depthStencil{};
-        depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(true)
-            .setDepthCompareOp(vk::CompareOp::eLessOrEqual)
-            .setDepthBoundsTestEnable(false)
-            .setStencilTestEnable(false);
-
-        vk::PipelineColorBlendStateCreateInfo colorBlending{};
-        colorBlending.setLogicOpEnable(false)
-            .setAttachmentCount(0);
-
-        // dynamic rendering
-        vk::PipelineRenderingCreateInfo renderingInfo{};
-        renderingInfo.setDepthAttachmentFormat(vk::Format::eD32Sfloat);
-
-        vk::GraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.setStages(shaderStage)
-            .setPVertexInputState(&vertexInputInfo)
-            .setPInputAssemblyState(&inputAssembly)
-            .setPViewportState(&viewportState)
-            .setPRasterizationState(&rasterizer)
-            .setPMultisampleState(&multisampling)
-            .setPDepthStencilState(&depthStencil)
-            .setPColorBlendState(&colorBlending)
-            .setPDynamicState(&dynamicState)
-            .setLayout(shadowPipelineLayout)
-            .setPNext(&renderingInfo);
-
-        auto [res, pipeline] = device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
-        VK_CHECK(res);
-
-        device.destroyShaderModule(shadowVert);
-        return pipeline;
     }
 
     uint32_t ShadowResources::allocateShadowSlot(ShadowSlotKind kind, ShadowSettings settings)
@@ -1041,18 +843,6 @@ namespace rmRenderer
 
     void ShadowResources::destroyGPUResources()
     {
-        if (device && shadowPipeline)
-        {
-            device.destroyPipeline(shadowPipeline);
-            shadowPipeline = nullptr;
-        }
-
-        if (device && shadowPipelineLayout)
-        {
-            device.destroyPipelineLayout(shadowPipelineLayout);
-            shadowPipelineLayout = nullptr;
-        }
-
         for (ShadowMapSlot &slot : directionalShadowSlots)
         {
             destroyShadowMapResource(slot.resource);
@@ -1110,268 +900,6 @@ namespace rmRenderer
         allocator = nullptr;
     }
 
-    void ShadowResources::recordShadowPasses(
-        vk::CommandBuffer commandBuffer,
-        uint32_t frameIndex,
-        const std::vector<DirectionalLight> &directionalLights,
-        const std::vector<PointLight> &pointLights,
-        const std::vector<SpotLight> &spotLights,
-        const ShadowCasterDrawCallback &drawCasters)
-    {
-        if (!commandBuffer || !shadowPipeline || !shadowPipelineLayout || !drawCasters || !hasFrameResources(frameIndex))
-        {
-            return;
-        }
-
-        recordDirectionalShadowPasses(commandBuffer, directionalLights, drawCasters);
-        recordPointShadowPasses(commandBuffer, pointLights, drawCasters);
-        recordSpotShadowPasses(commandBuffer, spotLights, drawCasters);
-    }
-
-    // FIXME: refactor the mesh input pipeline and reduce the drawCasters callback
-    void ShadowResources::recordDirectionalShadowPasses(
-        vk::CommandBuffer commandBuffer,
-        const std::vector<DirectionalLight> &directionalLights,
-        const ShadowCasterDrawCallback &drawCasters)
-    {
-        for (const DirectionalLight &light : directionalLights)
-        {
-            if (!light.shadow.enabled || light.shadow.type != ShadowType::CSM || light.shadowIndex == InvalidShadowIndex)
-            {
-                continue;
-            }
-
-            ShadowMapSlot *slot = getMutableShadowSlot(ShadowSlotKind::Directional, light.shadowIndex);
-            if (!slot || !slot->occupied)
-            {
-                continue;
-            }
-
-            const uint32_t cascadeCount = clampCascadeCount(light.shadow.cascadeCount);
-            const vk::Extent2D extent{slot->resource.width, slot->resource.height};
-            for (uint32_t cascadeIndex = 0; cascadeIndex < cascadeCount; ++cascadeIndex)
-            {
-                if (cascadeIndex >= slot->resource.attachmentViews.size())
-                {
-                    break;
-                }
-
-                recordSingleShadowPass(
-                    commandBuffer,
-                    slot->resource,
-                    cascadeIndex,
-                    slot->resource.attachmentViews[cascadeIndex],
-                    extent,
-                    slot->settings,
-                    gpuShadowData.directionalShadows[light.shadowIndex].lightViewProj[cascadeIndex],
-                    "Shadow.Directional[" + std::to_string(light.shadowIndex) +
-                        "].Cascade[" + std::to_string(cascadeIndex) + "]",
-                    drawCasters);
-            }
-        }
-    }
-
-    void ShadowResources::recordPointShadowPasses(
-        vk::CommandBuffer commandBuffer,
-        const std::vector<PointLight> &pointLights,
-        const ShadowCasterDrawCallback &drawCasters)
-    {
-        for (const PointLight &light : pointLights)
-        {
-            if (!light.shadow.enabled || light.shadow.type != ShadowType::ShadowCubemap || light.shadowIndex == InvalidShadowIndex)
-            {
-                continue;
-            }
-
-            ShadowMapSlot *slot = getMutableShadowSlot(ShadowSlotKind::Point, light.shadowIndex);
-            if (!slot || !slot->occupied)
-            {
-                continue;
-            }
-
-            const vk::Extent2D extent{slot->resource.width, slot->resource.height};
-            for (uint32_t faceIndex = 0; faceIndex < ShadowCubemapFaceCount; ++faceIndex)
-            {
-                if (faceIndex >= slot->resource.attachmentViews.size())
-                {
-                    break;
-                }
-
-                recordSingleShadowPass(
-                    commandBuffer,
-                    slot->resource,
-                    faceIndex,
-                    slot->resource.attachmentViews[faceIndex],
-                    extent,
-                    slot->settings,
-                    gpuShadowData.pointShadows[light.shadowIndex].lightViewProj[faceIndex],
-                    "Shadow.Point[" + std::to_string(light.shadowIndex) +
-                        "].Face[" + std::to_string(faceIndex) + "]",
-                    drawCasters);
-            }
-        }
-    }
-
-    void ShadowResources::recordSpotShadowPasses(
-        vk::CommandBuffer commandBuffer,
-        const std::vector<SpotLight> &spotLights,
-        const ShadowCasterDrawCallback &drawCasters)
-    {
-        for (const SpotLight &light : spotLights)
-        {
-            if (!light.shadow.enabled || light.shadow.type != ShadowType::ShadowMap2D || light.shadowIndex == InvalidShadowIndex)
-            {
-                continue;
-            }
-
-            ShadowMapSlot *slot = getMutableShadowSlot(ShadowSlotKind::Spot, light.shadowIndex);
-            if (!slot || !slot->occupied || slot->resource.attachmentViews.empty())
-            {
-                continue;
-            }
-
-            const vk::Extent2D extent{slot->resource.width, slot->resource.height};
-            recordSingleShadowPass(
-                commandBuffer,
-                slot->resource,
-                0,
-                slot->resource.attachmentViews[0],
-                extent,
-                slot->settings,
-                gpuShadowData.spotShadows[light.shadowIndex].lightViewProj,
-                "Shadow.Spot[" + std::to_string(light.shadowIndex) + "]",
-                drawCasters);
-        }
-    }
-
-    void ShadowResources::recordSingleShadowPass(
-        vk::CommandBuffer commandBuffer,
-        GPUShadowMapResource &resource,
-        uint32_t layerIndex,
-        vk::ImageView attachmentView,
-        vk::Extent2D extent,
-        const ShadowSettings &settings,
-        const glm::mat4 &lightViewProj,
-        std::string_view debugLabel,
-        const ShadowCasterDrawCallback &drawCasters)
-    {
-        if (!resource.image.image || !attachmentView || extent.width == 0u || extent.height == 0u)
-        {
-            return;
-        }
-
-        ScopedDebugLabel passLabel(
-            VulkanManager::getInstance().getDebugUtils(),
-            commandBuffer,
-            debugLabel,
-            DebugLabelColor::Shadow);
-
-        transitionShadowLayer(commandBuffer, resource, layerIndex, vk::ImageLayout::eDepthStencilAttachmentOptimal);
-
-        vk::RenderingAttachmentInfo depthAttachment{};
-        depthAttachment.setImageView(attachmentView)
-            .setImageLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
-            .setLoadOp(vk::AttachmentLoadOp::eClear)
-            .setStoreOp(vk::AttachmentStoreOp::eStore)
-            .setClearValue(vk::ClearValue().setDepthStencil({1.0f, 0}));
-
-        vk::RenderingInfo renderingInfo{};
-        renderingInfo.setRenderArea(vk::Rect2D{{0, 0}, extent})
-            .setLayerCount(1)
-            .setPDepthAttachment(&depthAttachment);
-
-        commandBuffer.beginRendering(renderingInfo);
-
-        vk::Viewport viewport{};
-        viewport.setX(0.0f)
-            .setY(0.0f)
-            .setWidth(static_cast<float>(extent.width))
-            .setHeight(static_cast<float>(extent.height))
-            .setMinDepth(0.0f)
-            .setMaxDepth(1.0f);
-        commandBuffer.setViewport(0, viewport);
-
-        vk::Rect2D scissor{};
-        scissor.setOffset({0, 0})
-            .setExtent(extent);
-        commandBuffer.setScissor(0, scissor);
-
-        commandBuffer.setDepthBias(settings.depthBias, 0.0f, 0.0f);
-        commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, shadowPipeline);
-
-        // use external callback to draw shadow casters, should be refactored
-        drawCasters(commandBuffer, shadowPipelineLayout, lightViewProj);
-
-        commandBuffer.endRendering();
-
-        transitionShadowLayer(commandBuffer, resource, layerIndex, vk::ImageLayout::eShaderReadOnlyOptimal);
-    }
-
-    void ShadowResources::transitionShadowLayer(
-        vk::CommandBuffer commandBuffer,
-        GPUShadowMapResource &resource,
-        uint32_t layerIndex,
-        vk::ImageLayout newLayout)
-    {
-        if (!resource.image.image || layerIndex >= resource.layerLayouts.size())
-        {
-            return;
-        }
-
-        const vk::ImageLayout oldLayout = resource.layerLayouts[layerIndex];
-        if (oldLayout == newLayout)
-        {
-            return;
-        }
-
-        vk::PipelineStageFlags2 srcStage = vk::PipelineStageFlagBits2::eNone;
-        vk::AccessFlags2 srcAccess = vk::AccessFlagBits2::eNone;
-        vk::PipelineStageFlags2 dstStage = vk::PipelineStageFlagBits2::eNone;
-        vk::AccessFlags2 dstAccess = vk::AccessFlagBits2::eNone;
-
-        if (newLayout == vk::ImageLayout::eDepthStencilAttachmentOptimal)
-        {
-            if (oldLayout == vk::ImageLayout::eShaderReadOnlyOptimal)
-            {
-                srcStage = vk::PipelineStageFlagBits2::eFragmentShader;
-                srcAccess = vk::AccessFlagBits2::eShaderSampledRead;
-            }
-
-            dstStage = vk::PipelineStageFlagBits2::eEarlyFragmentTests | vk::PipelineStageFlagBits2::eLateFragmentTests;
-            dstAccess = vk::AccessFlagBits2::eDepthStencilAttachmentRead | vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-        }
-        else if (newLayout == vk::ImageLayout::eShaderReadOnlyOptimal)
-        {
-            srcStage = vk::PipelineStageFlagBits2::eLateFragmentTests;
-            srcAccess = vk::AccessFlagBits2::eDepthStencilAttachmentWrite;
-            dstStage = vk::PipelineStageFlagBits2::eFragmentShader;
-            dstAccess = vk::AccessFlagBits2::eShaderSampledRead;
-        }
-
-        vk::ImageMemoryBarrier2 barrier{};
-        barrier.setSrcStageMask(srcStage)
-            .setSrcAccessMask(srcAccess)
-            .setDstStageMask(dstStage)
-            .setDstAccessMask(dstAccess)
-            .setOldLayout(oldLayout)
-            .setNewLayout(newLayout)
-            .setImage(resource.image.image)
-            .setSubresourceRange(vk::ImageSubresourceRange{
-                vk::ImageAspectFlagBits::eDepth,
-                0,
-                1,
-                layerIndex,
-                1,
-            });
-
-        std::array<vk::ImageMemoryBarrier2, 1> barriers{barrier};
-        vk::DependencyInfo dependencyInfo{};
-        dependencyInfo.setImageMemoryBarriers(barriers);
-        commandBuffer.pipelineBarrier2(dependencyInfo);
-
-        resource.layerLayouts[layerIndex] = newLayout;
-    }
-
     void ShadowResources::updateFrameShadowData(
         const std::vector<DirectionalLight> &directionalLights,
         const std::vector<PointLight> &pointLights,
@@ -1385,6 +913,7 @@ namespace rmRenderer
             return;
         }
 
+        // 1. Update directional light shadows
         for (const DirectionalLight &light : directionalLights)
         {
             if (!light.shadow.enabled || light.shadow.type != ShadowType::CSM || light.shadowIndex == InvalidShadowIndex)
@@ -1417,6 +946,7 @@ namespace rmRenderer
             shadowData.cascadeSplits = cascadeSplits;
         }
 
+        // 2. Update point light shadows
         for (const PointLight &light : pointLights)
         {
             if (!light.shadow.enabled || light.shadow.type != ShadowType::ShadowCubemap || light.shadowIndex == InvalidShadowIndex)
@@ -1438,6 +968,7 @@ namespace rmRenderer
             }
         }
 
+        // 3. Update spot light shadows
         for (const SpotLight &light : spotLights)
         {
             if (!light.shadow.enabled || light.shadow.type != ShadowType::ShadowMap2D || light.shadowIndex == InvalidShadowIndex)

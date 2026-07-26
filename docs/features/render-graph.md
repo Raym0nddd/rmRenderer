@@ -2,9 +2,9 @@
 
 ## 状态
 
-- 当前状态：Proposed
-- 当前实现：`ForwardRenderer::recordCmd` 直接录制 shadow、forward opaque、skybox 和 present transition。
-- 近期目标：先建立清晰 pass 边界，再考虑自动依赖与 barrier。
+- 当前状态：In Progress
+- 已实现基线：`ForwardRenderer` 持有并编排 `ShadowPass`、`ForwardLightingPass` 和 `SkyboxPass`；各 pass 持有自己的 pipeline state 和相关 descriptor。
+- 近期目标：在已验证行为等价后增加显式 resource usage metadata，再考虑自动依赖与 barrier。
 
 ## 学习目标
 
@@ -39,26 +39,42 @@ begin frame / acquire
     -> submit / present
 ```
 
+## 当前本地架构
+
+| 模块 | 当前职责 | 明确不负责 |
+|---|---|---|
+| `Renderer` | acquire、frame fence、submit、present；提供首个 swapchain 使用阶段 | pass 顺序和 attachment 录制 |
+| `ForwardRenderer` | camera/IBL、swapchain-sized depth targets、dynamic rendering 边界、barrier、固定 pass 顺序 | pass 内 pipeline/descriptor/draw 细节 |
+| `ShadowPass` | shadow pipeline、逐 layer layout transition、三类 shadow draw | shadow image/SSBO 的创建与销毁 |
+| `ShadowResources` | shadow slots、image/view/sampler、per-frame SSBO/descriptor、矩阵数据 | graphics pipeline 和 draw recording |
+| `ForwardLightingPass` | set 0～2、per-frame UBO、forward pipeline、opaque draw | light/shadow set 3～4 的资源所有权 |
+| `SkyboxPass` | environment descriptor、skybox pipeline、fullscreen draw | IBL image/sampler 所有权 |
+| `GraphicsPipeline` | `vk::Pipeline` 与 `vk::PipelineLayout` 的唯一销毁责任 | descriptor layout、shader module 或缓存系统 |
+
+当前 descriptor 数据流保持 set 0～4 不变。`ForwardRenderer` 不再拥有 descriptor pool；`ForwardLightingPass` 使用一个 pool 分配 global、IBL 和每帧 UBO sets，`SkyboxPass` 使用独立的单用途 pool。
+
+forward depth target 使用 `D32_SFLOAT`、单 mip、单 layer、无 sampler，仅作 depth attachment；每个 swapchain image 一份。shadow map 仍由 `ShadowResources` 持有，`ShadowPass` 负责 `depth attachment <-> shader read` 的逐 layer Synchronization2 barrier。
+
+## 已核对的外部参考与本项目适配
+
+| 来源与具体位置 | 借鉴内容 | 不采用内容 | rmRenderer 适配 |
+|---|---|---|---|
+| [Khronos Dynamic Rendering sample](https://docs.vulkan.org/samples/latest/samples/extensions/dynamic_rendering/README.html)，访问于 2026-07-26 | pipeline 通过 `VkPipelineRenderingCreateInfo` 声明 attachment format，实际 view/load/store 在 record 时提供 | sample framework glue | pass 持有 format-dependent pipeline，Renderer 提供实际 swapchain/depth attachments |
+| [VK_KHR_dynamic_rendering proposal 3.1](https://docs.vulkan.org/features/latest/features/proposals/VK_KHR_dynamic_rendering.html#_proposal)，访问于 2026-07-26 | dynamic rendering 不执行 layout transition 或隐式同步 | 无 | barrier 继续显式保留在 frame/shadow 编排层 |
+| [Granite `renderer/render_graph.hpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.hpp) 与 [`render_graph.cpp`](https://github.com/Themaister/Granite/blob/master/renderer/render_graph.cpp)，master，访问于 2026-07-26 | pass setup/build 分离；输入输出记录 queue、stage、access、layout；graph 持有 pass | async compute、aliasing、history、pass merge、自动 mipmap 等完整引擎能力 | 先建立具体 pass 类与显式输入，下一阶段再增加最小 usage metadata |
+
 ## 建议阶段
 
-1. 提取只封装 pipeline state 和 command recording 的 pass 类，不改变资源所有权。
-2. 为 pass 参数定义显式输入结构，避免从全局或 Renderer 隐式取数据。
+1. 已完成：提取只封装 pipeline state 和 command recording 的 pass 类；仅将 shadow pipeline 从资源容器移到 pass，不改变 image 所有权。
+2. 已完成：为 pass 定义 `SetupInfo`/`RecordInfo`，长期依赖在 setup 注入，每帧变化数据在 record 显式传入。
 3. 建立 resource usage 描述：resource、subresource、read/write、layout、stage/access。
 4. 由 frame orchestrator 按固定顺序执行，并验证结果完全等价。
 5. 再引入 dependency validation 和 barrier generation。
 6. 只有出现真实需求后再考虑 transient lifetime、aliasing 和 async compute。
 
-## 外部调研重点
-
-- Khronos Vulkan-Samples：Synchronization2、dynamic rendering 和 multi-pass 样例。
-- Granite `renderer/render_graph.*`：resource/pass 声明、barrier 与 aliasing。
-- Godot RenderingDevice/renderer：设备抽象和 pass 系统边界。
-- NVRHI：resource state tracking，但需要还原底层 Vulkan 语义。
-
-实际实现前使用 `design-rendering-feature` 记录具体上游文件、版本和适配结论。
-
 ## 验证
 
+- 静态检查：所有 C++ 源文件无 NUL 损坏字节，`git diff --check` 通过。
 - 重构前后相同场景截图和 RenderDoc event 顺序一致。
 - 所有 pass debug label 保持稳定。
 - Validation Layer 无新增 layout、lifetime、descriptor 错误。

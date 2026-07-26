@@ -6,8 +6,8 @@
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
 |---:|---:|---|---|---|---|
-| 0 | 0 | camera/view/projection/IBL mip count | uniform buffer | vertex + fragment | `ForwardRenderer::uboHandles[currentFrame]` |
-| 1 | 0 | global material table | storage buffer | fragment | `RenderScene` / `ForwardRenderer` descriptor |
+| 0 | 0 | camera/view/projection/IBL mip count | uniform buffer | vertex + fragment | `ForwardLightingPass` per-frame UBO |
+| 1 | 0 | global material table | storage buffer | fragment | `RenderScene` / `ForwardLightingPass` descriptor |
 | 1 | 1 | global texture table | sampled image array | fragment | `RenderSceneInput::images` |
 | 1 | 2 | global sampler table | sampler array | fragment | `RenderSceneInput::samplers` |
 | 2 | 0 | irradiance cubemap | combined image sampler | fragment | `IBLResource` |
@@ -23,9 +23,9 @@
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
 |---|---|---|---|---|
-| Forward | `RenderablePushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
-| Shadow depth | `ShadowPassPushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
-| Skybox | `SkyboxPushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
+| Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
+| Shadow depth | `ShadowPass::PushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
+| Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
 | IBL equirect | `PushConstantsCubemap` | `equirec_to_cubic.comp` | compute | output size |
 | IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
@@ -35,7 +35,7 @@
 
 | CPU 结构 | GLSL 结构/Block | Layout | 关键约束 |
 |---|---|---|---|
-| `UBOData` | `UniformBufferObject` | std140 | `vec3` 后的 matrix/标量必须保持 16-byte 对齐语义 |
+| `ForwardLightingPass::UBOData` | `UniformBufferObject` | std140 | `vec3` 后的 matrix/标量必须保持 16-byte 对齐语义 |
 | `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 当前为 80 bytes，见 `material.glsl` |
 | `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
 | `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |

@@ -13,6 +13,9 @@ glfwPollEvents()
             -> reset current-frame fence
             -> acquire swapchain image
             -> ForwardRenderer::recordCmd()
+                -> ShadowPass
+                -> ForwardLightingPass
+                -> SkyboxPass
             -> graphics queue submit
             -> present queue present
             -> advance currentFrame modulo 2
@@ -27,13 +30,13 @@ glfwPollEvents()
 
 1. 重置并开始 command buffer，开启 frame debug label。
 2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
-3. 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
-4. 写入当前 frame 的 camera/IBL UBO。
-5. 将 swapchain image 转到 `eColorAttachmentOptimal`，将 depth image 转到 `eDepthStencilAttachmentOptimal`。
+3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
+4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO。
+5. 将 swapchain image 转到 `eColorAttachmentOptimal`，将当前 swapchain image 对应的 depth image 转到 `eDepthStencilAttachmentOptimal`。
 6. 开始 dynamic rendering，清理 color 和 depth attachment。
-7. 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
+7. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
 8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
-9. 绑定 skybox pipeline，以 fullscreen triangle 绘制环境背景。
+9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制环境背景。
 10. 结束 dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
 11. 结束 command buffer。
 
@@ -53,15 +56,16 @@ glfwPollEvents()
 `VulkanManager` 在重建 swapchain 时执行 destroy/create callbacks。当前 Renderer 通过回调维护：
 
 - 每个 swapchain image 对应的 render-finished semaphore。
-- `ForwardRenderer` 的 swapchain-sized depth image 和 view。
+- `ForwardRenderer` 为每个 swapchain image 创建的同尺寸 depth image 和 view。
 
 增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
 
 ## 当前同步假设
 
 - 图形渲染使用 graphics queue；present 由 present queue 完成。
+- forward submit 在 `eColorAttachmentOutput` 等待 image-available semaphore；位于 swapchain 首次使用之前的 shadow commands 可以先执行。
 - upload 使用 transfer queue，并由 `UploadManager` 的单次提交路径等待完成。
-- shadow image layer 的 layout 由 `ShadowResources` 跟踪和转换。
+- shadow image layer 的 layout 状态保存在 `ShadowResources` 的 image resource 中，具体 transition barrier 由 `ShadowPass` 录制并更新。
 - swapchain color 和 forward depth 每帧以 `eUndefined` 作为旧 layout，表示不保留上一帧内容。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 

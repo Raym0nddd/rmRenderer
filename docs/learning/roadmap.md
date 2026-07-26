@@ -29,10 +29,10 @@
 
 学习目标：理解工业渲染器如何分离 frame orchestration、pass command recording 和 pipeline state ownership。
 
-- [ ] 从 `ForwardRenderer::recordCmd` 提取 shadow、forward opaque 和 skybox pass 边界。
-- [ ] 让 pass 显式声明 render targets、descriptor、pipeline 和记录输入。
+- [x] 从 `ForwardRenderer::recordCmd` 提取 shadow、forward opaque 和 skybox pass 边界。
+- [x] 让 pass 持有自己的 pipeline/descriptor 状态，并通过 setup/record 参数接收依赖。
 - [ ] 记录 pass dependency metadata，为轻量 Render Graph 做准备。
-- [ ] 保持 layout transition 和资源生命周期可追踪。
+- [x] 保持 layout transition 和资源生命周期可追踪。
 
 详细设计：`docs/features/render-graph.md`。
 

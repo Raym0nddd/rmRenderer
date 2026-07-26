@@ -12,8 +12,13 @@
 | graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
 | acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
 | render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
-| forward depth image/view | `ForwardRenderer` | swapchain create callback | Forward opaque/skybox depth test | swapchain destroy callback |
-| per-frame camera UBO | `ForwardRenderer` | `setup()` | forward vertex/fragment | `cleanup()` |
+| forward depth image/view | `ForwardRenderer`，每个 swapchain image 一份 | swapchain create callback | Forward opaque/skybox depth test | swapchain destroy callback |
+| per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
+| shadow graphics pipeline/layout | `ShadowPass` | `setup()` | directional/point/spot shadow recording | `cleanup()` |
+| forward graphics pipeline/layout | `ForwardLightingPass` | `setup()`；swapchain format 变化时重建 | forward opaque recording | `cleanup()` |
+| skybox graphics pipeline/layout | `SkyboxPass` | `setup()`；swapchain format 变化时重建 | skybox recording | `cleanup()` |
+| forward set 0～2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
+| skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
 
 ## Scene 与 Lighting 资源
 

@@ -34,7 +34,9 @@ namespace rmRenderer
             swapchainImageViews = VulkanManager::getInstance().getSwapchainImageViews();
         };
 
-        VulkanManager::getInstance().registerCreateSwapchainCallback(getSwapchainResources);
+        refreshSwapchainResourcesCallbackId =
+            VulkanManager::getInstance().registerCreateSwapchainCallback(
+                getSwapchainResources);
         getSwapchainResources();
     }
 
@@ -78,9 +80,11 @@ namespace rmRenderer
 
         auto createRenderFinishedSemaphores = [this]()
         {
-            renderFinishedSemaphores.resize(swapchainImages.size());
+            const size_t imageCount =
+                VulkanManager::getInstance().getSwapchainImages().size();
+            renderFinishedSemaphores.resize(imageCount);
             vk::SemaphoreCreateInfo semaphoreInfo{};
-            for (size_t i = 0; i < swapchainImages.size(); ++i)
+            for (size_t i = 0; i < imageCount; ++i)
             {
                 auto [res, renderFinishedSemaphore] = device.createSemaphore(semaphoreInfo);
                 VK_CHECK(res);
@@ -133,8 +137,24 @@ namespace rmRenderer
         commandBuffers.clear();
 
         // unregister callbacks
-        VulkanManager::getInstance().unregisterCreateSwapchainCallback(createRenderFinishedSemaphoresCallbackId);
-        VulkanManager::getInstance().unregisterDestroySwapchainCallback(destroyRenderFinishedSemaphoresCallbackId);
+        if (refreshSwapchainResourcesCallbackId != IdAllocator::InvalidId)
+        {
+            VulkanManager::getInstance().unregisterCreateSwapchainCallback(
+                refreshSwapchainResourcesCallbackId);
+            refreshSwapchainResourcesCallbackId = IdAllocator::InvalidId;
+        }
+        if (createRenderFinishedSemaphoresCallbackId != IdAllocator::InvalidId)
+        {
+            VulkanManager::getInstance().unregisterCreateSwapchainCallback(
+                createRenderFinishedSemaphoresCallbackId);
+            createRenderFinishedSemaphoresCallbackId = IdAllocator::InvalidId;
+        }
+        if (destroyRenderFinishedSemaphoresCallbackId != IdAllocator::InvalidId)
+        {
+            VulkanManager::getInstance().unregisterDestroySwapchainCallback(
+                destroyRenderFinishedSemaphoresCallbackId);
+            destroyRenderFinishedSemaphoresCallbackId = IdAllocator::InvalidId;
+        }
     }
 
     // pure color
@@ -222,8 +242,8 @@ namespace rmRenderer
         // test pure color rendering
         recordCmd(commandBuffers[currentFrame], currentImageIndex);
 
-        constexpr std::array<vk::PipelineStageFlags, 1> waitStages = {
-            vk::PipelineStageFlagBits::eTransfer,
+        const std::array<vk::PipelineStageFlags, 1> waitStages = {
+            getImageAvailableWaitStage(),
         };
 
         vk::SubmitInfo submitInfo{};
@@ -243,6 +263,11 @@ namespace rmRenderer
         VulkanManager::getInstance().presentImage(presentInfo);
 
         currentFrame = (currentFrame + 1) % MaxFramesInFlight;
+    }
+
+    vk::PipelineStageFlags Renderer::getImageAvailableWaitStage() const
+    {
+        return vk::PipelineStageFlagBits::eTransfer;
     }
 
     void Renderer::waitAndResetFences(vk::Fence fence)
