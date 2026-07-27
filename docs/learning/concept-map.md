@@ -11,7 +11,7 @@
 | CPU/GPU layout | C++ 数据如何匹配 GLSL | `light.hpp`、`shadow.hpp`、common shaders | reflection、自动校验 |
 | glTF PBR | 材质纹理和因子如何进入 BRDF | `GLTFLoader`、`RenderScene`、`pbr_forward.frag` | material variants、clear coat |
 | IBL | 环境光如何近似 diffuse/specular integration | `IBL`、IBL compute shaders | importance sampling、probe GI |
-| Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources` | stable CSM、PCF/PCSS、VSM |
+| Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources`（stable CSM） | cascade blend、PCSS、VSM |
 | Tone mapping | HDR radiance 如何映射到显示范围 | 当前仍在 forward 路径附近 | `docs/features/post-process.md` |
 | MSAA | 如何用多个 coverage/depth sample 改善几何轮廓 | 未实现 | `docs/features/msaa.md` |
 | SSAA | 如何提高场景空间采样率并降采样到输出分辨率 | 未实现 | `docs/features/ssaa.md` |

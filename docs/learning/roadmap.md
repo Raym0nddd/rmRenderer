@@ -10,7 +10,7 @@
 - bindless-style material texture/sampler tables。
 - environment、irradiance、prefiltered environment 和 BRDF LUT 的 IBL 预处理与采样。
 - directional、point、spot light 数据路径。
-- CSM、point cubemap 和 spot 2D shadow maps。
+- Stable CSM、point cubemap 和 spot 2D shadow maps。
 - cubemap compute 与 Image2D blit mipmap 生成。
 - Vulkan object naming 与 frame/shadow/forward/IBL/mipmap debug labels。
 - 已完成第一版 Pass/Pipeline 职责拆分：`ForwardRenderer` 固定编排 `ShadowPass`、`ForwardLightingPass` 与 `SkyboxPass`，各 pass 持有自己的 pipeline state 和相关 descriptor。

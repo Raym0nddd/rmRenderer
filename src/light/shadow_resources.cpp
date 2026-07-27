@@ -1015,13 +1015,21 @@ namespace rmRenderer
         std::array<glm::mat4, MaxShadowCascades> result{};
         result.fill(glm::mat4(1.0f));
 
+        // stable-csm
         const glm::vec3 lightDirection = normalizeOrDefault(light.direction, glm::vec3(0.0f, -1.0f, 0.0f));
-        const glm::vec3 lightUp = chooseUp(lightDirection);
+        const glm::vec3 lightUpCandidate = chooseUp(lightDirection);
+        const glm::vec3 lightRight = normalizeOrDefault(
+            glm::cross(lightDirection, lightUpCandidate),
+            glm::vec3(1.0f, 0.0f, 0.0f));
+        const glm::vec3 lightUp = normalizeOrDefault(
+            glm::cross(lightRight, lightDirection),
+            lightUpCandidate);
         const glm::mat4 inverseCameraView = glm::inverse(camera.getViewMatrix());
 
         const float cameraNear = std::max(camera.nearPlane, 0.001f);
         const float cameraFar = std::max(camera.farPlane, cameraNear + 0.001f);
         const uint32_t cascadeCount = clampCascadeCount(light.shadow.cascadeCount);
+        const uint32_t shadowResolution = std::max(light.shadow.resolution, 1u);
         const float tanHalfFov = std::tan(camera.fov * 0.5f);
 
         float cascadeNear = cameraNear;
@@ -1052,41 +1060,79 @@ namespace rmRenderer
                 }
             }
 
-            // 2.calculate the bounding sphere(approximate) for the frustum corners
-            glm::vec3 center(0.0f);
-            for (const glm::vec3 &corner : frustumCorners)
-            {
-                center += corner;
-            }
-            center /= static_cast<float>(frustumCorners.size());
+            // 2. Keep the shadow texel lattice scale stable while the camera
+            // rotates. Snapping only the projection center is insufficient if
+            // a tight light-space AABB is still used: its width and height vary
+            // with camera orientation, so worldUnitsPerTexel also varies and
+            // the texel grid continuously expands or contracts around the
+            // snapped center. The cascade frustum corners still move normally;
+            // only the enclosing XY extent is made rotation-invariant.
+            //
+            // For this symmetric perspective-frustum slice, the far-plane
+            // corner is the farthest corner from its view-space depth midpoint.
+            // The resulting sphere is slightly less resolution-efficient than
+            // a tight AABB, but its radius depends only on FOV, aspect and the
+            // cascade split distances, not on camera orientation.
+            const float cascadeCenterDepth = (cascadeNear + cascadeFar) * 0.5f;
+            const glm::vec3 viewSpaceCenter(0.0f, 0.0f, -cascadeCenterDepth);
+            glm::vec3 center = glm::vec3(
+                inverseCameraView * glm::vec4(viewSpaceCenter, 1.0f));
 
-            float radius = 0.0f;
-            for (const glm::vec3 &corner : frustumCorners)
-            {
-                radius = std::max(radius, glm::length(corner - center));
-            }
+            const float farHalfHeight = tanHalfFov * cascadeFar;
+            const float farHalfWidth = farHalfHeight * camera.aspectRatio;
+            const float halfDepth = (cascadeFar - cascadeNear) * 0.5f;
+            float radius = glm::length(glm::vec3(farHalfWidth, farHalfHeight, halfDepth));
             radius = std::max(radius, 0.01f);
 
-            // 3.calculate the light view and projection matrices for this cascade
-            const glm::mat4 lightView = glm::lookAt(center - lightDirection * radius, center, lightUp);
-            glm::vec3 minBounds(std::numeric_limits<float>::max());
-            glm::vec3 maxBounds(std::numeric_limits<float>::lowest());
+            // Leave one texel of guard space so snapping the center cannot
+            // move a frustum corner outside the orthographic projection.
+            if (shadowResolution > 2u)
+            {
+                radius *= static_cast<float>(shadowResolution) /
+                          static_cast<float>(shadowResolution - 2u);
+            }
+
+            // 3. Snap the cascade center in the fixed light-space XY basis.
+            // Because radius is stable under camera rotation, the texel size
+            // below is stable too. The projection can therefore move only by
+            // whole texels instead of sliding or rescaling continuously over
+            // static world geometry. FOV, aspect or split changes may still
+            // change radius and intentionally rebuild the texel lattice.
+            const float worldUnitsPerTexel =
+                (2.0f * radius) / static_cast<float>(shadowResolution);
+            const float centerLightX = glm::dot(center, lightRight);
+            const float centerLightY = glm::dot(center, lightUp);
+            const float snappedCenterLightX =
+                std::round(centerLightX / worldUnitsPerTexel) * worldUnitsPerTexel;
+            const float snappedCenterLightY =
+                std::round(centerLightY / worldUnitsPerTexel) * worldUnitsPerTexel;
+            center += lightRight * (snappedCenterLightX - centerLightX);
+            center += lightUp * (snappedCenterLightY - centerLightY);
+
+            // 4. Keep the existing light-space Z fit. Z does not control the
+            // shadow texel lattice in XY, so it can stay tight for depth precision.
+            const glm::mat4 lightView = glm::lookAt(
+                center - lightDirection * radius,
+                center,
+                lightUp);
+            float minLightSpaceZ = std::numeric_limits<float>::max();
+            float maxLightSpaceZ = std::numeric_limits<float>::lowest();
             for (const glm::vec3 &corner : frustumCorners)
             {
                 const glm::vec3 lightSpaceCorner = glm::vec3(lightView * glm::vec4(corner, 1.0f));
-                minBounds = glm::min(minBounds, lightSpaceCorner);
-                maxBounds = glm::max(maxBounds, lightSpaceCorner);
+                minLightSpaceZ = std::min(minLightSpaceZ, lightSpaceCorner.z);
+                maxLightSpaceZ = std::max(maxLightSpaceZ, lightSpaceCorner.z);
             }
 
-            // 4.padding corners in light space to avoid shadow clipping artifacts
+            // 5. Pad the light-space depth range to avoid clipping casters.
             const float zPadding = radius;
-            const float zNear = std::max(0.001f, -maxBounds.z - zPadding);
-            const float zFar = std::max(zNear + 0.001f, -minBounds.z + zPadding);
+            const float zNear = std::max(0.001f, -maxLightSpaceZ - zPadding);
+            const float zFar = std::max(zNear + 0.001f, -minLightSpaceZ + zPadding);
             glm::mat4 lightProjection = glm::ortho(
-                minBounds.x,
-                maxBounds.x,
-                maxBounds.y,    // Flip Y for Vulkan
-                minBounds.y,
+                -radius,
+                radius,
+                radius,    // Flip Y for Vulkan
+                -radius,
                 zNear,
                 zFar);
             result[cascadeIndex] = lightProjection * lightView;
