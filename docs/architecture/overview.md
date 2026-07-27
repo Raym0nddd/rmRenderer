@@ -74,4 +74,4 @@ App
 
 ## 当前演进方向
 
-当前固定编排已经包含 shadow、forward HDR、skybox 与 tone mapping。Forward/Skybox 写入 scene-linear 浮点 HDR target，Tone Mapping Pass 再输出到 swapchain。后续 FXAA/TAA 和 UI 将继续扩展这条显式 pass chain；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，相关方案见 `docs/features/post-process.md` 和 `docs/features/render-graph.md`。
+当前固定编排已经包含 shadow、forward HDR、skybox 与 tone mapping。Forward/Skybox 写入 scene-linear 浮点 HDR target，Tone Mapping Pass 再输出到 swapchain。后续将以互斥的 FXAA、TAA、MSAA、SSAA mode 扩展 scene render/resolve 分支，再接入 UI；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`，独立设计见 `docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md` 与 `docs/features/ssaa.md`。

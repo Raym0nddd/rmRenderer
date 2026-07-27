@@ -22,7 +22,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 | 顺序 | 目标 | 关键前置 | 可观察结果 |
 |---:|---|---|---|
 | 1 | HDR 与 Tone Mapping Post-process Pass | 当前 pass 基线、swapchain resize | 可检查的线性 HDR attachment 与正确 sRGB 输出 |
-| 2 | FXAA 与 TAA 两套可切换 AA | HDR/Post-process；TAA 额外依赖 motion/history | `None / FXAA / TAA` 在同一场景可切换比较 |
+| 2 | FXAA、TAA、MSAA 与 SSAA 可切换 AA | HDR/Post-process；TAA 依赖 motion/history；MSAA/SSAA 依赖可配置 attachments | 五种模式在同一场景、相机和输出分辨率下切换比较 |
 | 3 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
 | 4 | ImGui 简易编辑器 | World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
 | 5 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
@@ -42,17 +42,19 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/post-process.md`。
 
-## 目标 2：FXAA 与 TAA
+## 目标 2：四种 AA 对比
 
-学习目标：比较单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
+学习目标：比较覆盖率多采样、全场景超采样、单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
 
 - [ ] FXAA：在 tone-mapped linear/LDR color 上执行边缘检测与方向性滤波。
 - [ ] TAA：在 tone mapping 前处理 jittered HDR color、depth、motion vector 和 history。
-- [ ] 提供互斥的 `None / FXAA / TAA` 运行模式；baseline 不叠加 FXAA 与 TAA。
+- [ ] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
+- [ ] SSAA：以 2× 线性分辨率渲染单采样 HDR/depth，在 tone mapping 前降采样到 native HDR。
+- [ ] 提供互斥的 `None / FXAA / TAA / MSAA / SSAA` 运行模式；baseline 不叠加多种 AA。
 - [ ] TAA 支持 resize、camera cut、场景重载、算法切换时的 history invalidation。
-- [ ] 对静止边缘、camera pan、运动物体、细线和高亮区域建立截图与 GPU 时间对比。
+- [ ] 对静止边缘、camera pan、运动物体、细线和高亮区域建立截图、视频、GPU 时间与资源成本对比。
 
-详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`。
+详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md`、`docs/features/ssaa.md`。
 
 ## 目标 3：EnTT Game World 与 Scene
 

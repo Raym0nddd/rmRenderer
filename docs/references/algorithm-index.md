@@ -9,7 +9,7 @@
 | Directional shadow | CSM + PCF | stable CSM、PCSS、EVSM | light frustum、depth bias、array sampling |
 | Point/spot shadow | cubemap/2D depth map | PCF/PCSS、cached shadow | per-light resource budget |
 | 后处理 | exposure + tone mapping + gamma | bloom、color grading、HDR display | HDR intermediate target |
-| 抗锯齿 | FXAA 与 TAA 两套互斥 baseline | SMAA、temporal upscaling、responsive mask/sharpen | HDR/Post-process；TAA 额外需要 motion、history、jitter |
+| 抗锯齿 | FXAA、TAA、MSAA、SSAA 四套互斥 baseline | SMAA、temporal upscaling、sample shading、alpha-to-coverage、宽核 downsample | HDR/Post-process；TAA 需要 motion/history/jitter；MSAA/SSAA 需要可配置 attachments/extent |
 | AO | SSAO | GTAO、temporal denoise | depth、normal、noise、blur |
 | 反射 | cubemap/IBL | SSR/SSSR、ray traced reflection | depth pyramid、roughness、history |
 | 透明 | sorted alpha blending | weighted/PPLL OIT | render queue、depth policy |

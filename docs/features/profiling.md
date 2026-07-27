@@ -28,7 +28,7 @@
 | `FrameProfile` | frame number、CPU/GPU event samples、availability | ring buffer |
 | `ProfileStatistics` | sliding-window mean/min/max/P95 | application/editor |
 
-事件名复用稳定 pass debug label，例如 `Shadow.All`、`Forward.Main`、`PostProcess.ToneMapping`、`AA.TAA` 和 `UI`。事件注册发生在 setup，而不是每帧动态分配字符串和 query slot。
+事件名复用稳定 pass debug label，例如 `Shadow.All`、`Forward.Main`、`AA.TAA`、`AA.SSAA.Downsample`、`PostProcess.ToneMapping` 和 `UI`。MSAA resolve 位于 Forward dynamic rendering 内，baseline 将其成本计入 `Forward.Main`，并在实验参数中记录实际 sample count。事件注册发生在 setup，而不是每帧动态分配字符串和 query slot。
 
 ## GPU 数据流
 
@@ -61,7 +61,7 @@ Khronos 的 [Timestamp Queries sample](https://docs.vulkan.org/samples/latest/sa
 
 每次性能记录至少保存：
 
-- scene、resolution、AA mode、light/draw count、build type。
+- scene、output/render resolution、AA mode、MSAA sample count 或 SSAA scale、light/draw count、build type。
 - GPU/driver、present mode、warm-up frame、sample frame count。
 - CPU frame 与各 GPU pass 的 current/mean/min/max/P95。
 - query unavailable 数量、resize/scene reload 等被排除的 frame。

@@ -8,7 +8,7 @@
 
 ## 要解决的问题
 
-FXAA 用单帧屏幕空间滤波减弱几何轮廓和高对比边缘的锯齿。它不需要 MSAA attachment、motion vector 或 history，适合作为低成本 baseline 和 TAA 的对照组，但无法稳定处理 temporal shimmering，且可能模糊纹理与 UI。
+FXAA 用单帧屏幕空间滤波减弱几何轮廓和高对比边缘的锯齿。它不需要 multisample attachment、high-resolution scene target、motion vector 或 history，适合作为低成本 baseline 和 MSAA/SSAA/TAA 的对照组，但无法稳定处理 temporal shimmering，且可能模糊纹理与 UI。
 
 ## 输入与输出
 
@@ -43,7 +43,7 @@ Forward/Skybox HDR
 - FXAA 位于 tone mapping 之后，以符合亮度边缘检测的 LDR 假设。
 - UI 在 FXAA 后绘制，避免文字和 gizmo 被滤波。
 - `None` 模式可让 tone mapping 直接写 swapchain；`FXAA` 模式需要一个 LDR intermediate。
-- FXAA 与 TAA 在 baseline 中互斥，不形成固定叠加链。
+- `None / FXAA / TAA / MSAA / SSAA` 在 baseline 中互斥，不形成固定叠加链。
 - resize 时重建 LDR intermediate 和 format-dependent pipeline，不保留历史。
 - FXAA 使用 graphics fullscreen pass，完整覆盖 swapchain color：`loadOp = DONT_CARE`、`storeOp = STORE`；随后 UI pass 以 `loadOp = LOAD` 叠加。
 

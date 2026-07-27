@@ -35,7 +35,7 @@ poll input
     -> present
 ```
 
-UI pass 应位于 tone mapping、FXAA/TAA 之后，使文字和 gizmo 不进入 HDR exposure、AA filter 或 TAA history。若首版直接在 swapchain attachment 上录制 ImGui，使用 `loadOp = LOAD` 并保持 `eColorAttachmentOptimal`，随后再 transition 到 present。
+UI pass 应位于 tone mapping 和最终 AA resolve/filter 之后，使文字和 gizmo 不进入 HDR exposure、MSAA/SSAA scene targets、FXAA filter 或 TAA history。若首版直接在 swapchain attachment 上录制 ImGui，使用 `loadOp = LOAD` 并保持 `eColorAttachmentOptimal`，随后再 transition 到 present。
 
 ## 模块职责
 

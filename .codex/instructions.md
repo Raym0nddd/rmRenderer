@@ -36,6 +36,12 @@
 
 回答顺序保持为：算法目标 -> 输入输出 -> 核心步骤与公式 -> 工业变体 -> rmRenderer 接入 -> 易错点 -> 分阶段实现 -> 验证。即使用户要求直接给代码，也先用简短段落建立正确的数据流和数学前提。
 
+### 外部实现深度讲解
+
+只有用户主动要求“详细解释目前主流设计或实现”、外部开源库源码、具体实现细节或设计所依据的参考内容时，使用 `$explain-rendering-implementation`。
+
+该 Skill 应逐个讲清参考来源、版本、源码位置、调用与资源数据流、Shader/同步/生命周期实现、质量性能取舍和本项目适配。它与 `$design-rendering-feature` 或 `$study-rendering-algorithm` 配合使用，不因普通设计或实现请求自动触发。
+
 ### Vulkan 正确性审计
 
 对资源生命周期、Synchronization2、image layout、queue ownership、descriptor、pipeline layout、push constant、采样纹理或 C++/GLSL 对齐进行 review 时，使用 `$audit-vulkan-contracts`。

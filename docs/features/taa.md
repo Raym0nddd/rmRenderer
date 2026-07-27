@@ -73,7 +73,7 @@ Baseline 先用 3x3 RGB min/max clamp 与固定 history weight；质量阶段再
 - history image 不能被仍在执行的 frame 覆盖。
 - 第一次有效帧只使用 current color 初始化 history。
 - TAA 位于 tone mapping 前；UI 不进入 motion/history。
-- `None / FXAA / TAA` 互斥，切出或切入 TAA 都使 history 失效。
+- `None / FXAA / TAA / MSAA / SSAA` 互斥；切出或切入 TAA，以及改变 render extent/sample mode，都使 history 失效。
 - 在 World/previous object transform 接入前，baseline 明确只保证静态 geometry + camera motion；被外部直接修改 transform 的物体必须拒绝 history。
 
 ## 生命周期与同步

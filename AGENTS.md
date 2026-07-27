@@ -20,6 +20,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 
 - Use `$design-rendering-feature` for broad renderer systems, pass/RDG architecture, GPU-driven work, clustered lighting, ray tracing, or structural resource/synchronization changes.
 - Use `$study-rendering-algorithm` for global illumination, materials/BRDF, shadows, post-processing, anti-aliasing, AO, reflections, transparency, denoising, and related algorithm study or implementation planning.
+- Use `$explain-rendering-implementation` only when the user explicitly requests a detailed explanation of mainstream designs, external open-source implementations, source-level implementation details, or the references behind a rendering design; combine it with the applicable design or algorithm Skill.
 - Use `$audit-vulkan-contracts` for focused review of resource lifetime, synchronization, descriptors, pipeline layouts, sampled images, and C++/GLSL interfaces.
 - Use `$diagnose-rendering-frame` for Validation Layer errors, crashes, visual artifacts, RenderDoc investigations, and rendering performance regressions.
 - Use `$validate-rendering-build` when the user explicitly asks to compile shaders, run `xmake build`, or verify that a rendering change compiles.

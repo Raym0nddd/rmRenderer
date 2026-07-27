@@ -39,6 +39,7 @@ namespace rmRenderer
         bool initRenderer();
 
         // Test scenes
+        bool setupTestSceneAntiAliasing();
         bool setupTestSceneSponzaAtrium();
         bool setupTestSceneSimpleHelmet();
 

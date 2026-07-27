@@ -1,0 +1,4 @@
+interface:
+  display_name: "Explain Rendering Implementation"
+  short_description: "Deep source walkthroughs of industrial rendering implementations"
+  default_prompt: "Use $explain-rendering-implementation to deeply explain the external rendering implementations and source details relevant to this topic."

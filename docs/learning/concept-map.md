@@ -13,6 +13,8 @@
 | IBL | 环境光如何近似 diffuse/specular integration | `IBL`、IBL compute shaders | importance sampling、probe GI |
 | Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources` | stable CSM、PCF/PCSS、VSM |
 | Tone mapping | HDR radiance 如何映射到显示范围 | 当前仍在 forward 路径附近 | `docs/features/post-process.md` |
+| MSAA | 如何用多个 coverage/depth sample 改善几何轮廓 | 未实现 | `docs/features/msaa.md` |
+| SSAA | 如何提高场景空间采样率并降采样到输出分辨率 | 未实现 | `docs/features/ssaa.md` |
 | FXAA | 如何用单帧亮度边缘滤波降低锯齿 | 未实现 | `docs/features/fxaa.md` |
 | Temporal AA | 如何利用历史帧降低锯齿 | 未实现 | `docs/features/taa.md` |
 | ECS World | 可编辑世界如何同步到 GPU render data | 未实现 | `docs/features/world-scene.md` |

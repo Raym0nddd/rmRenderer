@@ -84,13 +84,17 @@ glfwPollEvents()
 begin frame / acquire
     -> update frame data
     -> shadow passes
-    -> forward HDR pass（已接入）
-    -> optional TAA resolve
+    -> selected scene-rendering branch
+        None / FXAA: native single-sample Forward HDR
+        TAA: jittered native Forward HDR + motion/depth -> TAA resolve
+        MSAA: native multisample Forward HDR/depth -> inline color resolve
+        SSAA: high-resolution single-sample Forward HDR/depth -> SSAA downsample
+    -> native single-sample HDR
     -> tone mapping（已接入）
-    -> optional FXAA
+    -> FXAA only when selected
     -> UI/debug pass
     -> transition to present
     -> submit / present
 ```
 
-TAA 与 FXAA 是互斥 baseline：TAA 在线性 HDR 域并消费 history，FXAA 在 tone-mapped LDR 域工作。每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。
+五种 AA mode 是互斥 baseline：MSAA 在 Forward scope 内 resolve，SSAA 与 TAA 在线性 HDR 域分别做空间降采样和时间 resolve，FXAA 在 tone-mapped LDR 域工作。mode/resize 改变必须重建受影响的 extent/sample-count-dependent 资源与 pipeline，并在涉及 TAA 时使 history 失效。每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。
