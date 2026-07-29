@@ -6,10 +6,12 @@
 #include "light/lighting_resources.hpp"
 #include "light/shadow_resources.hpp"
 
+#include "renderer/anti_aliasing.hpp"
 #include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
 
 #include <stdexcept>
+#include <utility>
 
 namespace rmRenderer
 {
@@ -26,7 +28,9 @@ namespace rmRenderer
             UploadManager::getInstance().init();
 
             // Initialize application-owned render resources before creating the renderer.
-            if (!initLighting() || !setupTestSceneAntiAliasing() || !initRenderer())
+            if (!initLighting() ||
+                !setupTestSceneAntiAliasing() ||
+                !initRenderer())
             {
                 throw std::runtime_error("Failed to initialize test scene or renderer resources.");
             }
@@ -57,11 +61,16 @@ namespace rmRenderer
 
     bool App::initRenderer()
     {
-        renderer = std::make_unique<ForwardRenderer>(
+        auto forwardRenderer = std::make_unique<ForwardRenderer>(
             renderScene.getRenderInput(),
             lightResources,
             shadowResources);
-        renderer->setup();
+        forwardRenderer->setAntiAliasingSettings({
+            .mode = AntiAliasingMode::Msaa,
+            .msaaSamples = vk::SampleCountFlagBits::e4,
+        });
+        forwardRenderer->setup();
+        renderer = std::move(forwardRenderer);
         return true;
     }
 

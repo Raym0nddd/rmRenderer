@@ -33,7 +33,7 @@ GLTFLoader / GeometryFactory
 | 模块 | 当前职责 | 当前边界问题 |
 |---|---|---|
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
-| `ForwardRenderer` | camera、IBL、每个 swapchain image 的 HDR color/depth target、dynamic rendering 边界与固定 pass 编排 | 当前仍由固定顺序显式编排，尚未引入 resource usage metadata 或自动 barrier |
+| `ForwardRenderer` | camera、IBL、每个 in-flight frame 的原生 HDR/depth target、可选 MSAA HDR target、dynamic rendering 边界与固定 pass 编排 | 当前仍由固定顺序显式编排，尚未引入 resource usage metadata 或自动 barrier |
 | `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
 | `ForwardLightingPass` | forward pipeline、set 0～2 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
 | `SkyboxPass` | skybox pipeline、environment cubemap descriptor、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
@@ -74,4 +74,4 @@ App
 
 ## 当前演进方向
 
-当前固定编排已经包含 shadow、forward HDR、skybox 与 tone mapping。Forward/Skybox 写入 scene-linear 浮点 HDR target，Tone Mapping Pass 再输出到 swapchain。后续将以互斥的 FXAA、TAA、MSAA、SSAA mode 扩展 scene render/resolve 分支，再接入 UI；轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`，独立设计见 `docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md` 与 `docs/features/ssaa.md`。
+当前固定编排已经包含 shadow、forward HDR、skybox 与 tone mapping，并已通过集中 AA 配置接入互斥的 None/MSAA scene branch：None 直接写原生单采样 HDR，MSAA 在 Forward dynamic rendering 结束时 resolve 到同一原生 HDR。FXAA 与 TAA 仍只保留兼容接口和数据流规划，后续再接入具体 pass；UI 也尚未接入。轻量 Render Graph 的 resource usage metadata、依赖验证与 barrier 生成暂缓到手工依赖确实难以核对时。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`，独立设计见 `docs/features/fxaa.md`、`docs/features/taa.md` 与 `docs/features/msaa.md`。

@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Frame in flight | CPU 如何安全地领先 GPU | `Renderer::drawFrame` | timeline semaphore、多队列 |
 | Resource ownership | 谁创建、使用、同步、销毁 | `App::cleanup`、各 `cleanup()` | deferred destruction、RDG transient resources |
+| Input routing | 谁采集 GLFW 输入，谁决定 Camera、Renderer 与 Editor 是否消费 | 当前 Camera 直接查询 GLFW | `docs/learning/roadmap.md` 目标 2 |
 | Dynamic rendering | 不使用传统 render pass 对象如何声明 attachments | `ForwardRenderer::recordCmd` 与现有 pass classes | HDR/Post-process、deferred render graph |
 | Descriptor set | Shader 如何访问 buffer/image/sampler | `ForwardLightingPass::createDescriptorSetLayouts`、`ShadowResources` | descriptor indexing、bindless |
 | CPU/GPU layout | C++ 数据如何匹配 GLSL | `light.hpp`、`shadow.hpp`、common shaders | reflection、自动校验 |
@@ -14,7 +15,6 @@
 | Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources`（stable CSM） | cascade blend、PCSS、VSM |
 | Tone mapping | HDR radiance 如何映射到显示范围 | 当前仍在 forward 路径附近 | `docs/features/post-process.md` |
 | MSAA | 如何用多个 coverage/depth sample 改善几何轮廓 | 未实现 | `docs/features/msaa.md` |
-| SSAA | 如何提高场景空间采样率并降采样到输出分辨率 | 未实现 | `docs/features/ssaa.md` |
 | FXAA | 如何用单帧亮度边缘滤波降低锯齿 | 未实现 | `docs/features/fxaa.md` |
 | Temporal AA | 如何利用历史帧降低锯齿 | 未实现 | `docs/features/taa.md` |
 | ECS World | 可编辑世界如何同步到 GPU render data | 未实现 | `docs/features/world-scene.md` |

@@ -13,26 +13,21 @@ namespace rmRenderer
     void ToneMappingPass::setup(const SetupInfo &setupInfo)
     {
         device = setupInfo.device;
-        outputFormat = setupInfo.outputFormat;
-        outputColorSpace = setupInfo.outputColorSpace;
+        renderingConfig = setupInfo.renderingConfig;
+        encodeOutputSrgbInShader =
+            setupInfo.encodeOutputSrgbInShader;
 
         RM_ASSERT(
             device,
             "ToneMappingPass requires a valid Vulkan device.");
         RM_ASSERT(
-            outputFormat != vk::Format::eUndefined,
-            "ToneMappingPass requires a valid output format.");
-        RM_ASSERT(
-            outputColorSpace == vk::ColorSpaceKHR::eSrgbNonlinear,
-            "ToneMappingPass currently supports only an sRGB nonlinear "
-            "swapchain color space.");
+            renderingConfig.colorAttachmentFormats.size() == 1 &&
+                renderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ToneMappingPass requires exactly one valid color attachment format.");
         RM_ASSERT(
             !setupInfo.hdrInputViews.empty(),
             "ToneMappingPass requires at least one HDR input view.");
-
-        encodeOutputSrgb = requiresManualSrgbEncoding(
-            outputFormat,
-            outputColorSpace);
 
         createDescriptorResources();
         createInputDescriptorSets(setupInfo.hdrInputViews);
@@ -43,7 +38,7 @@ namespace rmRenderer
     {
         if (!recordInfo.commandBuffer ||
             !pipeline ||
-            recordInfo.imageIndex >= descriptorSets.size() ||
+            recordInfo.inputIndex >= descriptorSets.size() ||
             recordInfo.extent.width == 0 ||
             recordInfo.extent.height == 0)
         {
@@ -77,12 +72,13 @@ namespace rmRenderer
             vk::PipelineBindPoint::eGraphics,
             pipeline.getLayout(),
             0,
-            descriptorSets[recordInfo.imageIndex],
+            descriptorSets[recordInfo.inputIndex],
             {});
 
         const PushConstants pushConstants{
             .exposureEV = recordInfo.exposureEV,
-            .encodeOutputSrgb = encodeOutputSrgb ? 1u : 0u,
+            .encodeOutputSrgb =
+                encodeOutputSrgbInShader ? 1u : 0u,
         };
         recordInfo.commandBuffer.pushConstants(
             pipeline.getLayout(),
@@ -115,25 +111,22 @@ namespace rmRenderer
     }
 
     void ToneMappingPass::rebuildOutput(
-        vk::Format newOutputFormat,
-        vk::ColorSpaceKHR newOutputColorSpace)
+        const PipelineRenderingConfig &newRenderingConfig,
+        bool newEncodeOutputSrgbInShader)
     {
         RM_ASSERT(
-            newOutputFormat != vk::Format::eUndefined,
-            "ToneMappingPass requires a valid output format.");
-        RM_ASSERT(
-            newOutputColorSpace == vk::ColorSpaceKHR::eSrgbNonlinear,
-            "ToneMappingPass currently supports only an sRGB nonlinear "
-            "swapchain color space.");
+            newRenderingConfig.colorAttachmentFormats.size() == 1 &&
+                newRenderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ToneMappingPass requires exactly one valid color attachment format.");
 
-        const bool formatChanged = outputFormat != newOutputFormat;
-        outputFormat = newOutputFormat;
-        outputColorSpace = newOutputColorSpace;
-        encodeOutputSrgb = requiresManualSrgbEncoding(
-            outputFormat,
-            outputColorSpace);
+        const bool pipelineChanged =
+            renderingConfig != newRenderingConfig;
+        renderingConfig = newRenderingConfig;
+        encodeOutputSrgbInShader =
+            newEncodeOutputSrgbInShader;
 
-        if (!formatChanged && pipeline)
+        if (!pipelineChanged && pipeline)
         {
             return;
         }
@@ -158,27 +151,9 @@ namespace rmRenderer
 
         hdrSampler = nullptr;
         descriptorSetLayout = nullptr;
-        outputFormat = vk::Format::eUndefined;
-        outputColorSpace = vk::ColorSpaceKHR::eSrgbNonlinear;
-        encodeOutputSrgb = false;
+        renderingConfig = {};
+        encodeOutputSrgbInShader = false;
         device = nullptr;
-    }
-
-    bool ToneMappingPass::isSrgbFormat(vk::Format format)
-    {
-        return format == vk::Format::eB8G8R8A8Srgb ||
-               format == vk::Format::eR8G8B8A8Srgb;
-    }
-
-    bool ToneMappingPass::requiresManualSrgbEncoding(
-        vk::Format format,
-        vk::ColorSpaceKHR colorSpace)
-    {
-        RM_ASSERT(
-            colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear,
-            "Manual output encoding is defined only for an sRGB nonlinear "
-            "swapchain color space.");
-        return !isSrgbFormat(format);
     }
 
     void ToneMappingPass::createDescriptorResources()
@@ -352,7 +327,8 @@ namespace rmRenderer
 
         vk::PipelineMultisampleStateCreateInfo multisampling{};
         multisampling.setSampleShadingEnable(false)
-            .setRasterizationSamples(vk::SampleCountFlagBits::e1);
+            .setRasterizationSamples(
+                renderingConfig.rasterizationSamples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(false)
@@ -372,7 +348,14 @@ namespace rmRenderer
             .setAttachments(colorBlendAttachment);
 
         vk::PipelineRenderingCreateInfo renderingInfo{};
-        renderingInfo.setColorAttachmentFormats(outputFormat);
+        renderingInfo
+            .setColorAttachmentFormats(
+                renderingConfig.colorAttachmentFormats)
+            .setDepthAttachmentFormat(
+                renderingConfig.depthAttachmentFormat)
+            .setStencilAttachmentFormat(
+                renderingConfig.stencilAttachmentFormat)
+            .setViewMask(renderingConfig.viewMask);
 
         vk::GraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.setStages(shaderStages)

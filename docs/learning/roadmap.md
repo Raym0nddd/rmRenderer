@@ -22,19 +22,20 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 | 顺序 | 目标 | 关键前置 | 可观察结果 |
 |---:|---|---|---|
 | 1 | HDR 与 Tone Mapping Post-process Pass | 当前 pass 基线、swapchain resize | 可检查的线性 HDR attachment 与正确 sRGB 输出 |
-| 2 | FXAA、TAA、MSAA 与 SSAA 可切换 AA | HDR/Post-process；TAA 依赖 motion/history；MSAA/SSAA 依赖可配置 attachments | 五种模式在同一场景、相机和输出分辨率下切换比较 |
-| 3 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
-| 4 | ImGui 简易编辑器 | World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
-| 5 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
-| 6 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
+| 2 | App 输入模块 baseline | GLFW window/event loop、明确的 App 生命周期 | 集中采集键鼠状态，并能驱动 Camera 与 Renderer 设置 |
+| 3 | FXAA、TAA 与 MSAA 可切换 AA | HDR/Post-process、App 输入模块；TAA 依赖 motion/history；MSAA 依赖可配置 multisample attachments | 四种模式在同一场景、相机和输出分辨率下切换比较 |
+| 4 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
+| 5 | ImGui 简易编辑器 | App 输入模块、World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
+| 6 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
+| 7 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
 
-性能采样和验证夹具是横向基础设施，可在目标 1～4 推进期间逐步接入；它们不应阻塞最小可运行 baseline。
+性能采样和验证夹具是横向基础设施，可在目标 1～5 推进期间逐步接入；它们不应阻塞最小可运行 baseline。
 
 ## 目标 1：HDR 与后处理基础
 
 学习目标：理解 scene-referred HDR 到 display output 的完整颜色数据流。
 
-- [x] 为每个 swapchain image 创建 `R16G16B16A16_SFLOAT` HDR color target。
+- [x] 为每个 in-flight frame 创建 `R16G16B16A16_SFLOAT` 原生 HDR color target。
 - [x] Forward/Skybox 写入线性 HDR，独立 fullscreen post-process pass 采样它。
 - [x] 实现固定 exposure、Reinhard baseline 和正确的 sRGB swapchain 输出。
 - [ ] 将 UI/debug overlay 放在 tone mapping 与 AA 之后，避免 UI 进入 HDR/TAA history。
@@ -42,21 +43,32 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/post-process.md`。
 
-## 目标 2：四种 AA 对比
+## 目标 2：App 输入模块 baseline
 
-学习目标：比较覆盖率多采样、全场景超采样、单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
+学习目标：建立由 App 统一拥有、按帧更新且可显式路由的输入边界，避免 Camera、Renderer 和未来 Editor 分别查询 GLFW 或争抢 callback。
+
+- [ ] 由 App 拥有输入模块并统一安装/恢复 GLFW keyboard、mouse button、cursor、scroll、focus callback。
+- [ ] 记录按键与鼠标按钮的 `down / pressed / released` 状态，以及每帧 cursor delta、scroll delta 和窗口 focus。
+- [ ] 在 `glfwPollEvents()` 前清理瞬时状态，事件轮询后生成当帧只读输入状态；不跨帧保存事件裸指针。
+- [ ] App 或上层控制器把用户意图显式转换为 Camera 操作与 Renderer 设置；Renderer 不直接依赖 GLFW key code。
+- [ ] 首批接入自由/轨道 Camera 与 `None / MSAA` 运行时切换，验证持续输入、单次触发、失焦和恢复行为。
+- [ ] 为 Editor 保留输入路由策略：UI capture、viewport hover/focus 可阻止输入继续传给 Camera/Renderer，但 baseline 不提前引入通用事件总线、action mapping、gamepad 或文本输入系统。
+- [ ] cleanup 时恢复 callback/输入模式，确保 window 销毁前不残留指向 App、Camera 或 Editor 的悬空用户数据。
+
+## 目标 3：三种 AA 对比
+
+学习目标：比较覆盖率多采样、单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
 
 - [ ] FXAA：在 tone-mapped linear/LDR color 上执行边缘检测与方向性滤波。
 - [ ] TAA：在 tone mapping 前处理 jittered HDR color、depth、motion vector 和 history。
 - [ ] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
-- [ ] SSAA：以 2× 线性分辨率渲染单采样 HDR/depth，在 tone mapping 前降采样到 native HDR。
-- [ ] 提供互斥的 `None / FXAA / TAA / MSAA / SSAA` 运行模式；baseline 不叠加多种 AA。
+- [ ] 提供互斥的 `None / FXAA / TAA / MSAA` 运行模式；baseline 不叠加多种 AA。
 - [ ] TAA 支持 resize、camera cut、场景重载、算法切换时的 history invalidation。
 - [ ] 对静止边缘、camera pan、运动物体、细线和高亮区域建立截图、视频、GPU 时间与资源成本对比。
 
-详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md`、`docs/features/ssaa.md`。
+详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md`。
 
-## 目标 3：EnTT Game World 与 Scene
+## 目标 4：EnTT Game World 与 Scene
 
 学习目标：分离可编辑/可序列化的世界状态、资产导入结果和 GPU 渲染输入。
 
@@ -69,7 +81,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/world-scene.md`。
 
-## 目标 4：ImGui 简易编辑器
+## 目标 5：ImGui 简易编辑器
 
 学习目标：让编辑器只修改 World，Renderer 通过明确同步步骤消费变化。
 
@@ -81,7 +93,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/editor.md`。
 
-## 目标 5：Render Validation
+## 目标 6：Render Validation
 
 学习目标：区分 Vulkan 正确性、数据正确性、算法正确性和跨渲染器图像差异。
 
@@ -94,7 +106,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/validation/reference-rendering.md`。
 
-## 目标 6：基础性能工具
+## 目标 7：基础性能工具
 
 学习目标：用一致 workload 和非阻塞采样建立优化前 baseline。
 

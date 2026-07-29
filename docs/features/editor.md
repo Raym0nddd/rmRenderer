@@ -3,8 +3,8 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 4
-- 前置条件：可运行的 `World`、stable entity UUID、World 到 Renderer 的 dirty sync。
+- 关联里程碑：近期目标 5
+- 前置条件：App 输入模块、可运行的 `World`、stable entity UUID、World 到 Renderer 的 dirty sync。
 - 当前代码事实：xmake 已声明 `imgui` 和 `imguizmo`，当前 `src/`/`include/` 尚无运行时集成。
 
 ## 目标与非目标
@@ -35,7 +35,7 @@ poll input
     -> present
 ```
 
-UI pass 应位于 tone mapping 和最终 AA resolve/filter 之后，使文字和 gizmo 不进入 HDR exposure、MSAA/SSAA scene targets、FXAA filter 或 TAA history。若首版直接在 swapchain attachment 上录制 ImGui，使用 `loadOp = LOAD` 并保持 `eColorAttachmentOptimal`，随后再 transition 到 present。
+UI pass 应位于 tone mapping 和最终 AA resolve/filter 之后，使文字和 gizmo 不进入 HDR exposure、MSAA scene targets、FXAA filter 或 TAA history。若首版直接在 swapchain attachment 上录制 ImGui，使用 `loadOp = LOAD` 并保持 `eColorAttachmentOptimal`，随后再 transition 到 present。
 
 ## 模块职责
 

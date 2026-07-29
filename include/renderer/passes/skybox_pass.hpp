@@ -3,6 +3,7 @@
 #include "IBL/ibl.hpp"
 #include "camera.hpp"
 #include "renderer/pipeline/graphics_pipeline.hpp"
+#include "renderer/pipeline/pipeline_config.hpp"
 
 namespace rmRenderer
 {
@@ -12,14 +13,13 @@ namespace rmRenderer
         struct SetupInfo
         {
             vk::Device device = nullptr;
-            vk::Format colorFormat = vk::Format::eUndefined;
-            vk::Format depthFormat = vk::Format::eUndefined;
+            PipelineRenderingConfig renderingConfig{};
             IBLResource iblResource{};
         };
 
         void setup(const SetupInfo &setupInfo);
         void record(vk::CommandBuffer commandBuffer, const Camera &camera);
-        void rebuildPipeline(vk::Format colorFormat, vk::Format depthFormat);
+        void rebuildPipeline(const PipelineRenderingConfig &renderingConfig);
         void cleanup();
 
     private:
@@ -33,8 +33,7 @@ namespace rmRenderer
         void createPipeline();
 
         vk::Device device = nullptr;
-        vk::Format colorFormat = vk::Format::eUndefined;
-        vk::Format depthFormat = vk::Format::eUndefined;
+        PipelineRenderingConfig renderingConfig{};
         IBLResource iblResource{};
 
         vk::DescriptorPool descriptorPool = nullptr;

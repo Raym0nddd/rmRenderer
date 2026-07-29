@@ -66,7 +66,7 @@ forward depth target 使用 `D32_SFLOAT`、单 mip、单 layer、无 sampler，�
 
 ## 后续阶段
 
-1. 从 HDR、Tone Mapping、FXAA/TAA/MSAA/SSAA 与 UI pass 的真实资源契约提取 usage 描述：resource、subresource、sample count/extent、read/write、layout、stage/access。
+1. 从 HDR、Tone Mapping、FXAA/TAA/MSAA 与 UI pass 的真实资源契约提取 usage 描述：resource、subresource、sample count/extent、read/write、layout、stage/access。
 2. 先对现有固定顺序做 dependency validation，不改变 command recording 结果。
 3. 再生成可审计的 Synchronization2 barrier，并与手工 barrier 做 RenderDoc/Validation 对照。
 4. 只有出现真实需求后再考虑 transient lifetime、aliasing、pass culling 和 async compute。

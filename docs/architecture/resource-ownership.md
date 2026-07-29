@@ -12,16 +12,17 @@
 | graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
 | acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
 | render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
-| forward HDR color image/view | `ForwardRenderer`，每个 swapchain image 一份 | swapchain create callback | Forward/Skybox 写入，Tone Mapping 采样 | Tone Mapping descriptor 先释放，再由 swapchain destroy callback 销毁 |
-| forward depth image/view | `ForwardRenderer`，每个 swapchain image 一份 | swapchain create callback | Forward opaque/skybox depth test | swapchain destroy callback |
+| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | None：Forward/Skybox 写入；MSAA：resolve 写入；Tone Mapping 采样 | descriptor 先释放，再由 swapchain destroy callback 销毁 |
+| MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | `storeOp = DONT_CARE`；swapchain destroy callback 或 mode 切换时销毁 |
+| forward depth `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward opaque/skybox depth test | sample count 随 mode；swapchain destroy callback 或 mode 切换时销毁 |
 | per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | shadow graphics pipeline/layout | `ShadowPass` | `setup()` | directional/point/spot shadow recording | `cleanup()` |
-| forward graphics pipeline/layout | `ForwardLightingPass` | `setup()`，固定使用 HDR color/depth format | forward opaque recording | `cleanup()` |
-| skybox graphics pipeline/layout | `SkyboxPass` | `setup()`，固定使用 HDR color/depth format | skybox recording | `cleanup()` |
+| forward graphics pipeline/layout | `ForwardLightingPass` | `setup()`，由 `PipelineRenderingConfig` 指定 format/sample count | forward opaque recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
+| skybox graphics pipeline/layout | `SkyboxPass` | `setup()`，共享 `PipelineRenderingConfig` | skybox recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
 | tone mapping graphics pipeline/layout | `ToneMappingPass` | `setup()`；swapchain format 变化时重建 | fullscreen tone mapping | `cleanup()` |
 | forward set 0～2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
-| tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；HDR views 重建时重新分配 sets | HDR fragment sampling | descriptor sets 在 HDR views 前释放；其余在 `cleanup()` |
+| tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；per-frame 原生 HDR views 重建时重新分配 sets | HDR fragment sampling | descriptor sets 在 HDR views 前释放；其余在 `cleanup()` |
 
 ## Scene 与 Lighting 资源
 

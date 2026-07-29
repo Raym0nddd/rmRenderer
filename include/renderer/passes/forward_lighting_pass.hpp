@@ -4,6 +4,7 @@
 #include "camera.hpp"
 #include "render_scene.hpp"
 #include "renderer/pipeline/graphics_pipeline.hpp"
+#include "renderer/pipeline/pipeline_config.hpp"
 
 #include <vector>
 
@@ -17,8 +18,7 @@ namespace rmRenderer
             vk::Device device = nullptr;
             VmaAllocator allocator = nullptr;
             uint32_t frameCount = 0;
-            vk::Format colorFormat = vk::Format::eUndefined;
-            vk::Format depthFormat = vk::Format::eUndefined;
+            PipelineRenderingConfig renderingConfig{};
             RenderSceneInput renderSceneInput{};
             IBLResource iblResource{};
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
@@ -36,7 +36,7 @@ namespace rmRenderer
         void setup(const SetupInfo &setupInfo);
         void updateFrameData(uint32_t frameIndex, const Camera &camera);
         void record(const RecordInfo &recordInfo);
-        void rebuildPipeline(vk::Format colorFormat, vk::Format depthFormat);
+        void rebuildPipeline(const PipelineRenderingConfig &renderingConfig);
         void cleanup();
 
     private:
@@ -73,8 +73,7 @@ namespace rmRenderer
         vk::Device device = nullptr;
         VmaAllocator allocator = nullptr;
         uint32_t frameCount = 0;
-        vk::Format colorFormat = vk::Format::eUndefined;
-        vk::Format depthFormat = vk::Format::eUndefined;
+        PipelineRenderingConfig renderingConfig{};
 
         RenderSceneInput renderSceneInput{};
         IBLResource iblResource{};

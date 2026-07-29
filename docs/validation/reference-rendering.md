@@ -3,7 +3,7 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 5
+- 关联里程碑：近期目标 6
 - 目标：用确定性输入、可解释 AOV 和量化误差验证渲染算法，不把“画面看起来相近”当作唯一证据。
 
 ## 验证边界
@@ -86,5 +86,5 @@ HDR 接近零值时 relative error 不稳定，使用带 epsilon 的相对误差
 ## 风险与待确认
 
 - Mitsuba 与实时 glTF renderer 的材质、光源单位和 environment filtering 不天然等价，adapter 是主要风险。
-- TAA、FXAA、MSAA、SSAA、shadow filtering 等采样/图像空间算法应先做自身回归；固定 AA mode、sample count/render scale 与相机序列，不直接用 path-traced pixel equality 判定。
+- TAA、FXAA、MSAA、shadow filtering 等采样/图像空间算法应先做自身回归；固定 AA mode、MSAA sample count 与相机序列，不直接用 path-traced pixel equality 判定。
 - CI 是否具备稳定 Vulkan GPU/driver 尚未确定；首版应先支持本地离线 runner。

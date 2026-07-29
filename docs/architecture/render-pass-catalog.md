@@ -9,12 +9,12 @@
 | Directional shadow | graphics | scene vertex/index、model、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowPass` |
 | Point shadow | graphics | scene vertex/index、model、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowPass` |
 | Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
-| Forward opaque | graphics | scene/material/IBL/light/shadow/camera | HDR color、forward depth | color/depth attachment | `ForwardLightingPass` |
-| Skybox | graphics | environment cubemap、inverse camera matrices | 同一 HDR color | color attachment | `SkyboxPass` |
+| Forward opaque | graphics | scene/material/IBL/light/shadow/camera | 单采样或多采样 HDR color、匹配 sample count 的 depth | color/depth attachment | `ForwardLightingPass` |
+| Skybox | graphics | environment cubemap、inverse camera matrices | 同一 scene HDR color；MSAA 模式结束时一起 resolve | color attachment | `SkyboxPass` |
 | Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | swapchain color | shader read -> color attachment | `ToneMappingPass` |
 | Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
 
-`ForwardRenderer` 持有并按固定顺序调用四个 pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享第一个 dynamic rendering scope，Tone Mapping 使用第二个仅含 swapchain color attachment 的 dynamic rendering scope。
+`ForwardRenderer` 持有并按固定顺序调用四个 pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享第一个 dynamic rendering scope，Tone Mapping 使用第二个仅含 swapchain color attachment 的 dynamic rendering scope。MSAA resolve 是第一个 dynamic rendering scope 的结束操作，不是独立 pass；resolve 完成后，`ForwardRenderer` 对原生 HDR 记录 color-write 到 sampled-read barrier，再进入 Tone Mapping。
 
 ## 初始化阶段 Compute Pass
 

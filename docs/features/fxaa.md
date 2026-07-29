@@ -3,12 +3,12 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 2
+- 关联里程碑：近期目标 3
 - 前置条件：HDR/Tone Mapping baseline 能产生独立的 tone-mapped color。
 
 ## 要解决的问题
 
-FXAA 用单帧屏幕空间滤波减弱几何轮廓和高对比边缘的锯齿。它不需要 multisample attachment、high-resolution scene target、motion vector 或 history，适合作为低成本 baseline 和 MSAA/SSAA/TAA 的对照组，但无法稳定处理 temporal shimmering，且可能模糊纹理与 UI。
+FXAA 用单帧屏幕空间滤波减弱几何轮廓和高对比边缘的锯齿。它不需要 multisample attachment、motion vector 或 history，适合作为低成本 baseline 和 MSAA/TAA 的对照组，但无法稳定处理 temporal shimmering，且可能模糊纹理与 UI。
 
 ## 输入与输出
 
@@ -43,7 +43,8 @@ Forward/Skybox HDR
 - FXAA 位于 tone mapping 之后，以符合亮度边缘检测的 LDR 假设。
 - UI 在 FXAA 后绘制，避免文字和 gizmo 被滤波。
 - `None` 模式可让 tone mapping 直接写 swapchain；`FXAA` 模式需要一个 LDR intermediate。
-- `None / FXAA / TAA / MSAA / SSAA` 在 baseline 中互斥，不形成固定叠加链。
+- 当前不预存 FXAA 专用 frame plan。实现 FXAA 时由 renderer 根据 active mode 创建 linear LDR intermediate，并把通用 `PipelineRenderingConfig` 传给 Tone Mapping/FXAA pipeline；最终 swapchain sRGB 编码仍只发生一次。
+- `None / FXAA / TAA / MSAA` 在 baseline 中互斥，不形成固定叠加链。
 - resize 时重建 LDR intermediate 和 format-dependent pipeline，不保留历史。
 - FXAA 使用 graphics fullscreen pass，完整覆盖 swapchain color：`loadOp = DONT_CARE`、`storeOp = STORE`；随后 UI pass 以 `loadOp = LOAD` 叠加。
 

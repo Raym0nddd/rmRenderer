@@ -23,7 +23,7 @@
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
 |---:|---:|---|---|---|---|
-| 0 | 0 | 当前 swapchain image 对应的 scene-linear HDR color | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 descriptor |
+| 0 | 0 | 当前 in-flight frame 的原生 scene-linear HDR color；MSAA 模式下内容来自 inline resolve | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 per-frame descriptor |
 
 ## Push Constants
 
@@ -56,12 +56,18 @@
 | 2 | `texCoord` | `R32G32_SFLOAT` | `vec2 inTexCoord` |
 | 3 | `tangent` | `R32G32B32A32_SFLOAT` | `vec4 inTangent` |
 
+## Forward 插值约定
+
+- `pbr_forward.vert/.frag` 的 world position、normal、tangent、bitangent 在两端匹配使用 `centroid`，降低 MSAA 覆盖边缘处的三角形外插值风险。
+- UV 保持默认 smooth 插值，以维持纹理隐式导数和 mip LOD 的连续性。
+- sample count 为 1 时，`centroid` 与普通 smooth 插值具有相同有效采样位置；None、FXAA、TAA 不需要额外 Shader variant。
+
 ## 纹理和颜色假设
 
 - glTF base color/emissive 等颜色纹理由 loader 决定 sRGB；数据纹理保持 linear。
 - scene sampled images 在 forward descriptor 中声明为 `eShaderReadOnlyOptimal`。
 - IBL cubemap 使用线性 HDR `R16G16B16A16_SFLOAT`，prefiltered map 具有 mip chain。
-- Forward/Skybox 输出 scene-linear HDR 到每个 swapchain image 对应的 `R16G16B16A16_SFLOAT` target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。
+- Forward/Skybox 输出 scene-linear HDR 到每个 in-flight frame 的 `R16G16B16A16_SFLOAT` 原生 target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。MSAA 模式先写多采样 target，再在 dynamic rendering 结束时 resolve 到同一原生 target。
 - Tone Mapping set 0/binding 0 是 combined image sampler。sRGB swapchain format 由 attachment 自动编码；UNORM + `eSrgbNonlinear` fallback 由 shader 手动编码一次。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。

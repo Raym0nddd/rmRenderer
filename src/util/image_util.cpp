@@ -18,7 +18,7 @@ namespace rmRenderer::ImageUtil
             .setExtent({gpuImageDesc.width, gpuImageDesc.height, gpuImageDesc.depth})
             .setMipLevels(gpuImageDesc.mipLevels)
             .setArrayLayers(gpuImageDesc.arrayLayers)
-            .setSamples(vk::SampleCountFlagBits::e1)
+            .setSamples(gpuImageDesc.samples)
             .setTiling(vk::ImageTiling::eOptimal)
             .setUsage(gpuImageDesc.usage)
             .setSharingMode(vk::SharingMode::eExclusive)
@@ -42,7 +42,7 @@ namespace rmRenderer::ImageUtil
             .setViewType(gpuImageDesc.viewType)
             .setFormat(gpuImageDesc.format)
             .setSubresourceRange({
-                vk::ImageAspectFlagBits::eColor,
+                gpuImageDesc.viewAspect,
                 0,
                 gpuImageDesc.mipLevels,
                 0,

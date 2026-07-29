@@ -66,6 +66,9 @@ namespace rmRenderer
         bool supportsOptimalTilingFeatures(
             vk::Format format,
             vk::FormatFeatureFlags requiredFeatures) const;
+        vk::SampleCountFlags getSupportedImageSampleCounts(
+            vk::Format format,
+            vk::ImageUsageFlags usage) const;
         vk::ShaderModule createShaderModule(const char *filePath, const char *entry = "main");
 
     private:

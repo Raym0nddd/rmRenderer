@@ -702,6 +702,7 @@ namespace rmRenderer
             .format = resource.format,
             .imageType = vk::ImageType::e2D,
             .viewType = sampledViewType,
+            .viewAspect = vk::ImageAspectFlagBits::eDepth,
             .usage = vk::ImageUsageFlagBits::eDepthStencilAttachment | vk::ImageUsageFlagBits::eSampled,
             .flags = flags,
         };

@@ -851,6 +851,40 @@ namespace rmRenderer
                requiredFeatures;
     }
 
+    vk::SampleCountFlags VulkanManager::getSupportedImageSampleCounts(
+        vk::Format format,
+        vk::ImageUsageFlags usage) const
+    {
+        auto [result, properties] =
+            physicalDevice.getImageFormatProperties(
+                format,
+                vk::ImageType::e2D,
+                vk::ImageTiling::eOptimal,
+                usage,
+                {});
+        if (result == vk::Result::eErrorFormatNotSupported)
+        {
+            return {};
+        }
+        VK_CHECK(result);
+
+        vk::SampleCountFlags supportedSampleCounts =
+            properties.sampleCounts;
+        const vk::PhysicalDeviceLimits limits =
+            physicalDevice.getProperties().limits;
+        if (usage & vk::ImageUsageFlagBits::eColorAttachment)
+        {
+            supportedSampleCounts &=
+                limits.framebufferColorSampleCounts;
+        }
+        if (usage & vk::ImageUsageFlagBits::eDepthStencilAttachment)
+        {
+            supportedSampleCounts &=
+                limits.framebufferDepthSampleCounts;
+        }
+        return supportedSampleCounts;
+    }
+
 #pragma region callback management
     IdAllocator::Id VulkanManager::registerCreateDeviceCallback(std::function<void()> func)
     {

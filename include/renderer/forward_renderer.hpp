@@ -3,12 +3,16 @@
 #include "IBL/ibl.hpp"
 #include "camera.hpp"
 #include "render_scene.hpp"
+#include "render_resource.hpp"
+#include "renderer/anti_aliasing.hpp"
 #include "renderer/base_renderer.hpp"
+#include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/forward_lighting_pass.hpp"
 #include "renderer/passes/shadow_pass.hpp"
 #include "renderer/passes/skybox_pass.hpp"
 #include "renderer/passes/tone_mapping_pass.hpp"
 
+#include <array>
 #include <vector>
 
 namespace rmRenderer
@@ -35,34 +39,40 @@ namespace rmRenderer
         void drawFrame() override;
         void cleanup() override;
 
-    private:
-        struct ForwardColorTarget
+        void setAntiAliasingSettings(
+            const AntiAliasingSettings &settings);
+        const AntiAliasingSettings &getActiveAntiAliasingSettings() const
         {
-            vk::Image image = nullptr;
-            vk::ImageView view = nullptr;
-            VmaAllocation allocation = nullptr;
-            vk::ImageLayout layout = vk::ImageLayout::eUndefined;
-        };
+            return activeAntiAliasingSettings;
+        }
 
-        struct ForwardDepthTarget
+    private:
+        struct SceneFrameTargets
         {
-            vk::Image image = nullptr;
-            vk::ImageView view = nullptr;
-            VmaAllocation allocation = nullptr;
+            GPUImage nativeHdr;
+            GPUImage depth;
+            GPUImage multisampleHdr;
+            vk::ImageLayout nativeHdrLayout =
+                vk::ImageLayout::eUndefined;
         };
 
         static constexpr vk::Format ForwardColorFormat =
             vk::Format::eR16G16B16A16Sfloat;
         static constexpr vk::Format ForwardDepthFormat = vk::Format::eD32Sfloat;
 
-        void createForwardTargets();
-        void destroyForwardTargets();
-        void createForwardColorTargets();
-        void destroyForwardColorTargets();
-        void createForwardDepthTargets();
-        void destroyForwardDepthTargets();
-        std::vector<vk::ImageView> getForwardColorTargetViews() const;
-        void rebuildFormatDependentPipelines();
+        AntiAliasingSettings resolveAntiAliasingSettings(
+            const AntiAliasingSettings &settings) const;
+        void applyAntiAliasingSettings(
+            const AntiAliasingSettings &settings);
+        PipelineRenderingConfig getScenePipelineRenderingConfig() const;
+        PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
+        bool shouldEncodeToneMappingOutputSrgbInShader() const;
+
+        void createSceneFrameTargets();
+        void destroySceneFrameTargets();
+        std::vector<vk::ImageView> getSceneInputViews() const;
+        void rebuildDependentPipelines();
+        bool usesMultisampleResolve() const;
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;
@@ -70,10 +80,15 @@ namespace rmRenderer
         LightingResources &lightResources;
         ShadowResources &shadowResources;
 
+        AntiAliasingSettings requestedAntiAliasingSettings{};
+        AntiAliasingSettings activeAntiAliasingSettings{
+            .mode = AntiAliasingMode::None,
+            .msaaSamples = vk::SampleCountFlagBits::e1,
+        };
+
         IBL ibl;
         IBLResource iblResource{};
-        std::vector<ForwardColorTarget> colorTargets;
-        std::vector<ForwardDepthTarget> depthTargets;
+        std::array<SceneFrameTargets, MaxFramesInFlight> sceneFrameTargets{};
 
         ShadowPass shadowPass;
         ForwardLightingPass lightingPass;

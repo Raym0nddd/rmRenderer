@@ -1,6 +1,7 @@
 #pragma once
 
 #include "renderer/pipeline/graphics_pipeline.hpp"
+#include "renderer/pipeline/pipeline_config.hpp"
 
 #include <cstdint>
 #include <span>
@@ -14,16 +15,15 @@ namespace rmRenderer
         struct SetupInfo
         {
             vk::Device device = nullptr;
-            vk::Format outputFormat = vk::Format::eUndefined;
-            vk::ColorSpaceKHR outputColorSpace =
-                vk::ColorSpaceKHR::eSrgbNonlinear;
+            PipelineRenderingConfig renderingConfig{};
+            bool encodeOutputSrgbInShader = false;
             std::span<const vk::ImageView> hdrInputViews{};
         };
 
         struct RecordInfo
         {
             vk::CommandBuffer commandBuffer = nullptr;
-            uint32_t imageIndex = 0;
+            uint32_t inputIndex = 0;
             vk::Extent2D extent{};
             float exposureEV = 0.0f;
         };
@@ -34,8 +34,8 @@ namespace rmRenderer
             std::span<const vk::ImageView> hdrInputViews);
         void releaseInputDescriptors();
         void rebuildOutput(
-            vk::Format outputFormat,
-            vk::ColorSpaceKHR outputColorSpace);
+            const PipelineRenderingConfig &renderingConfig,
+            bool encodeOutputSrgbInShader);
         void cleanup();
 
     private:
@@ -47,21 +47,14 @@ namespace rmRenderer
 
         static_assert(sizeof(PushConstants) == 8);
 
-        static bool isSrgbFormat(vk::Format format);
-        static bool requiresManualSrgbEncoding(
-            vk::Format format,
-            vk::ColorSpaceKHR colorSpace);
-
         void createDescriptorResources();
         void createInputDescriptorSets(
             std::span<const vk::ImageView> hdrInputViews);
         void createPipeline();
 
         vk::Device device = nullptr;
-        vk::Format outputFormat = vk::Format::eUndefined;
-        vk::ColorSpaceKHR outputColorSpace =
-            vk::ColorSpaceKHR::eSrgbNonlinear;
-        bool encodeOutputSrgb = false;
+        PipelineRenderingConfig renderingConfig{};
+        bool encodeOutputSrgbInShader = false;
 
         vk::Sampler hdrSampler = nullptr;
         vk::DescriptorSetLayout descriptorSetLayout = nullptr;

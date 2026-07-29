@@ -6,11 +6,11 @@ layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inTexCoord;
 layout(location = 3) in vec4 inTangent;
 
-layout(location = 0) out vec3 outPos;
-layout(location = 1) out vec3 outNormal;
+layout(location = 0) centroid out vec3 outPos;
+layout(location = 1) centroid out vec3 outNormal;
 layout(location = 2) out vec2 outTexCoord;
-layout(location = 3) out vec3 outTangent;
-layout(location = 4) out vec3 outBitangent;
+layout(location = 3) centroid out vec3 outTangent;
+layout(location = 4) centroid out vec3 outBitangent;
 
 layout(set = 0, binding = 0) uniform UniformBufferObject
 {

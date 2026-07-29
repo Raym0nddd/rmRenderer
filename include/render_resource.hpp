@@ -22,7 +22,7 @@ namespace rmRenderer
     using RenderableHandle = uint32_t;
     inline constexpr MeshHandle InvalidMeshHandle = std::numeric_limits<MeshHandle>::max();
 
-    #pragma region CPU Resources Abstraction
+#pragma region CPU Resources Abstraction
     // CPU-side texture reference loaded by asset loaders.
     struct Texture
     {
@@ -164,9 +164,9 @@ namespace rmRenderer
         std::vector<RenderableData> renderables;
     };
 
-    #pragma endregion
+#pragma endregion
 
-    #pragma region Runtime Render Data
+#pragma region Runtime Render Data
     struct Mesh
     {
         uint32_t firstLod = 0;
@@ -199,9 +199,9 @@ namespace rmRenderer
         bool visible = true;
         bool castsShadow = true;
     };
-    #pragma endregion
+#pragma endregion
 
-    #pragma region GPU Resources Abstraction
+#pragma region GPU Resources Abstraction
     struct GPUImageDesc
     {
         uint32_t width = 0;
@@ -214,6 +214,10 @@ namespace rmRenderer
         vk::Format format = vk::Format::eUndefined;
         vk::ImageType imageType = vk::ImageType::e2D;
         vk::ImageViewType viewType = vk::ImageViewType::e2D;
+        vk::SampleCountFlagBits samples =
+            vk::SampleCountFlagBits::e1;
+        vk::ImageAspectFlags viewAspect =
+            vk::ImageAspectFlagBits::eColor;
         vk::ImageUsageFlags usage{};
         vk::ImageCreateFlags flags{};
     };
@@ -240,5 +244,5 @@ namespace rmRenderer
         VmaAllocation allocation = nullptr;
     };
 
-    #pragma endregion
+#pragma endregion
 } // namespace rmRenderer

@@ -5,17 +5,26 @@
 #include "vulkan_manager.hpp"
 
 #include <array>
+#include <vector>
 
 namespace rmRenderer
 {
     void SkyboxPass::setup(const SetupInfo &setupInfo)
     {
         device = setupInfo.device;
-        colorFormat = setupInfo.colorFormat;
-        depthFormat = setupInfo.depthFormat;
+        renderingConfig = setupInfo.renderingConfig;
         iblResource = setupInfo.iblResource;
 
         RM_ASSERT(device, "SkyboxPass requires a valid Vulkan device.");
+        RM_ASSERT(
+            !renderingConfig.colorAttachmentFormats.empty() &&
+                renderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "SkyboxPass requires a valid color attachment format.");
+        RM_ASSERT(
+            renderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "SkyboxPass requires a valid depth format.");
         RM_ASSERT(
             iblResource.environmentCubemap.imageView && iblResource.cubeSampler,
             "SkyboxPass requires a valid environment cubemap.");
@@ -60,18 +69,24 @@ namespace rmRenderer
     }
 
     void SkyboxPass::rebuildPipeline(
-        vk::Format newColorFormat,
-        vk::Format newDepthFormat)
+        const PipelineRenderingConfig &newRenderingConfig)
     {
-        if (colorFormat == newColorFormat &&
-            depthFormat == newDepthFormat &&
-            pipeline)
+        RM_ASSERT(
+            !newRenderingConfig.colorAttachmentFormats.empty() &&
+                newRenderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "SkyboxPass requires a valid color attachment format.");
+        RM_ASSERT(
+            newRenderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "SkyboxPass requires a valid depth format.");
+
+        if (renderingConfig == newRenderingConfig && pipeline)
         {
             return;
         }
 
-        colorFormat = newColorFormat;
-        depthFormat = newDepthFormat;
+        renderingConfig = newRenderingConfig;
         pipeline.cleanup();
         createPipeline();
     }
@@ -93,8 +108,7 @@ namespace rmRenderer
         descriptorSet = nullptr;
         descriptorSetLayout = nullptr;
         iblResource = {};
-        colorFormat = vk::Format::eUndefined;
-        depthFormat = vk::Format::eUndefined;
+        renderingConfig = {};
         device = nullptr;
     }
 
@@ -212,7 +226,8 @@ namespace rmRenderer
 
         vk::PipelineMultisampleStateCreateInfo multisampling{};
         multisampling.setSampleShadingEnable(false)
-            .setRasterizationSamples(vk::SampleCountFlagBits::e1);
+            .setRasterizationSamples(
+                renderingConfig.rasterizationSamples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
@@ -229,16 +244,27 @@ namespace rmRenderer
                 vk::ColorComponentFlagBits::eB |
                 vk::ColorComponentFlagBits::eA)
             .setBlendEnable(false);
+
+        const std::vector<vk::Format> &colorFormats =
+            renderingConfig.colorAttachmentFormats;
+        std::vector<vk::PipelineColorBlendAttachmentState>
+            colorBlendAttachments(
+                colorFormats.size(),
+                colorBlendAttachment);
+
         vk::PipelineColorBlendStateCreateInfo colorBlending{};
         colorBlending.setLogicOpEnable(false)
             .setLogicOp(vk::LogicOp::eCopy)
-            .setAttachments(colorBlendAttachment)
+            .setAttachments(colorBlendAttachments)
             .setBlendConstants({0.0f, 0.0f, 0.0f, 0.0f});
 
-        const std::array colorFormats = {colorFormat};
         vk::PipelineRenderingCreateInfo renderingInfo{};
         renderingInfo.setColorAttachmentFormats(colorFormats)
-            .setDepthAttachmentFormat(depthFormat);
+            .setDepthAttachmentFormat(
+                renderingConfig.depthAttachmentFormat)
+            .setStencilAttachmentFormat(
+                renderingConfig.stencilAttachmentFormat)
+            .setViewMask(renderingConfig.viewMask);
 
         vk::GraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.setStages(shaderStages)

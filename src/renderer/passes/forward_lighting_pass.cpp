@@ -17,8 +17,7 @@ namespace rmRenderer
         device = setupInfo.device;
         allocator = setupInfo.allocator;
         frameCount = setupInfo.frameCount;
-        colorFormat = setupInfo.colorFormat;
-        depthFormat = setupInfo.depthFormat;
+        renderingConfig = setupInfo.renderingConfig;
         renderSceneInput = setupInfo.renderSceneInput;
         iblResource = setupInfo.iblResource;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
@@ -27,6 +26,15 @@ namespace rmRenderer
         RM_ASSERT(device, "ForwardLightingPass requires a valid Vulkan device.");
         RM_ASSERT(allocator, "ForwardLightingPass requires a valid VMA allocator.");
         RM_ASSERT(frameCount > 0, "ForwardLightingPass requires at least one frame resource.");
+        RM_ASSERT(
+            !renderingConfig.colorAttachmentFormats.empty() &&
+                renderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid color attachment format.");
+        RM_ASSERT(
+            renderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid depth format.");
         RM_ASSERT(renderSceneInput.vertexBuffer, "ForwardLightingPass requires a valid scene vertex buffer.");
         RM_ASSERT(renderSceneInput.indexBuffer, "ForwardLightingPass requires a valid scene index buffer.");
         RM_ASSERT(renderSceneInput.materialTableBuffer, "ForwardLightingPass requires a valid material table buffer.");
@@ -151,18 +159,24 @@ namespace rmRenderer
     }
 
     void ForwardLightingPass::rebuildPipeline(
-        vk::Format newColorFormat,
-        vk::Format newDepthFormat)
+        const PipelineRenderingConfig &newRenderingConfig)
     {
-        if (colorFormat == newColorFormat &&
-            depthFormat == newDepthFormat &&
-            pipeline)
+        RM_ASSERT(
+            !newRenderingConfig.colorAttachmentFormats.empty() &&
+                newRenderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid color attachment format.");
+        RM_ASSERT(
+            newRenderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid depth format.");
+
+        if (renderingConfig == newRenderingConfig && pipeline)
         {
             return;
         }
 
-        colorFormat = newColorFormat;
-        depthFormat = newDepthFormat;
+        renderingConfig = newRenderingConfig;
         pipeline.cleanup();
         createPipeline();
     }
@@ -213,8 +227,7 @@ namespace rmRenderer
         iblResource = {};
         lightDescriptorSetLayout = nullptr;
         shadowDescriptorSetLayout = nullptr;
-        colorFormat = vk::Format::eUndefined;
-        depthFormat = vk::Format::eUndefined;
+        renderingConfig = {};
         frameCount = 0;
         allocator = nullptr;
         device = nullptr;
@@ -585,7 +598,8 @@ namespace rmRenderer
 
         vk::PipelineMultisampleStateCreateInfo multisampling{};
         multisampling.setSampleShadingEnable(false)
-            .setRasterizationSamples(vk::SampleCountFlagBits::e1);
+            .setRasterizationSamples(
+                renderingConfig.rasterizationSamples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
@@ -602,15 +616,27 @@ namespace rmRenderer
                 vk::ColorComponentFlagBits::eB |
                 vk::ColorComponentFlagBits::eA)
             .setBlendEnable(false);
+
+        const std::vector<vk::Format> &colorFormats =
+            renderingConfig.colorAttachmentFormats;
+        std::vector<vk::PipelineColorBlendAttachmentState>
+            colorBlendAttachments(
+                colorFormats.size(),
+                colorBlendAttachment);
+
         vk::PipelineColorBlendStateCreateInfo colorBlending{};
         colorBlending.setLogicOpEnable(false)
             .setLogicOp(vk::LogicOp::eCopy)
-            .setAttachments(colorBlendAttachment)
+            .setAttachments(colorBlendAttachments)
             .setBlendConstants({0.0f, 0.0f, 0.0f, 0.0f});
 
         vk::PipelineRenderingCreateInfo renderingInfo{};
-        renderingInfo.setColorAttachmentFormats(colorFormat)
-            .setDepthAttachmentFormat(depthFormat);
+        renderingInfo.setColorAttachmentFormats(colorFormats)
+            .setDepthAttachmentFormat(
+                renderingConfig.depthAttachmentFormat)
+            .setStencilAttachmentFormat(
+                renderingConfig.stencilAttachmentFormat)
+            .setViewMask(renderingConfig.viewMask);
 
         vk::GraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.setStages(shaderStages)

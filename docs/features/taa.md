@@ -3,7 +3,7 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 2
+- 关联里程碑：近期目标 3
 - 前置条件：独立 HDR/post-process pass、motion vector、稳定 depth、history resource 管理。
 
 ## 学习目标
@@ -38,11 +38,13 @@ jittered camera + current geometry
 
 Motion vector baseline 定义为 `previousUV - currentUV`，单位为 UV；Shader 采样 `historyUV = currentUV + motion`。计算必须使用 current/previous unjittered clip position，并显式补偿 projection jitter，避免静止场景产生伪运动。
 
-当前 forward depth target 只有 attachment usage 且 `storeOp = DONT_CARE`；TAA 接入必须增加 `SAMPLED` usage、`storeOp = STORE`、sampled view/sampler，以及 depth attachment write 到 fragment sampled read 的 barrier。motion target 按 swapchain image 创建为单 mip/单 layer，使用 color attachment + sampled usage、nearest clamp sampler。
+当前 forward depth target 只有 attachment usage 且 `storeOp = DONT_CARE`；TAA 接入必须增加 `SAMPLED` usage、`storeOp = STORE`、sampled view/sampler，以及 depth attachment write 到 fragment sampled read 的 barrier。motion target 按 in-flight frame 创建为单 mip/单 layer，使用 color attachment + sampled usage、nearest clamp sampler。
 
 Forward 完成后，depth 转到 `eDepthStencilReadOnlyOptimal`，motion 转到 `eShaderReadOnlyOptimal`；barrier 分别覆盖 depth attachment write/color attachment write 到 TAA fragment sampled read。下一帧再次写 depth/motion 前再转回 attachment layout。
 
 TAA 模式下 Forward dynamic rendering 增加 motion MRT，`ForwardLightingPass` 与 `SkyboxPass` 的 pipeline rendering formats/attachment blend state 必须一致更新。首版 skybox 写零 motion，并利用 depth 为 1 的判断拒绝 history；以后再加入 camera rotation 下的 skybox reprojection。
+
+当前不为尚未实现的 TAA 预存 `needsSampledDepth`、`needsMotionTarget` 或 temporal resolve 状态。接入 TAA 时由 active mode 直接派生资源与 pass 分支，并通过通用 `PipelineRenderingConfig::colorAttachmentFormats` 让 Forward/Skybox pipeline 按相同 MRT 契约重建；当前请求 TAA 仍会明确 fallback 到 None。
 
 ## 核心步骤
 
@@ -73,7 +75,7 @@ Baseline 先用 3x3 RGB min/max clamp 与固定 history weight；质量阶段再
 - history image 不能被仍在执行的 frame 覆盖。
 - 第一次有效帧只使用 current color 初始化 history。
 - TAA 位于 tone mapping 前；UI 不进入 motion/history。
-- `None / FXAA / TAA / MSAA / SSAA` 互斥；切出或切入 TAA，以及改变 render extent/sample mode，都使 history 失效。
+- `None / FXAA / TAA / MSAA` 互斥；切出或切入 TAA，以及改变 sample mode，都使 history 失效。
 - 在 World/previous object transform 接入前，baseline 明确只保证静态 geometry + camera motion；被外部直接修改 transform 的物体必须拒绝 history。
 
 ## 生命周期与同步

@@ -33,14 +33,14 @@ glfwPollEvents()
 2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
 3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO。
-5. 将当前 swapchain image 对应的 HDR color image 转到 `eColorAttachmentOptimal`，将 depth image 转到 `eDepthStencilAttachmentOptimal`。
-6. 开始 Forward dynamic rendering，清理 HDR color 和 depth attachment。
+5. 将当前 `currentFrame` 的原生 HDR 转到 `eColorAttachmentOptimal`；MSAA 模式还将多采样 HDR 转为 color attachment，并将匹配 sample count 的 depth 转为 depth attachment。
+6. 开始 Forward dynamic rendering，清理实际 scene color 与 depth；MSAA 模式把原生 HDR 同时声明为 `eAverage` resolve 目标。
 7. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
 8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
 9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景。
-10. 结束 Forward dynamic rendering，将 HDR color 从 color attachment 转为 fragment sampled image。
+10. 结束 Forward dynamic rendering；MSAA resolve 在该结束操作中完成。随后将原生单采样 HDR 从 color attachment 转为 fragment sampled image。
 11. 将 swapchain image 从 `eUndefined` 转到 `eColorAttachmentOptimal`。
-12. 开始 Tone Mapping dynamic rendering；`ToneMappingPass` 采样 HDR color，执行 fixed exposure 与 Reinhard，并绘制到 swapchain。
+12. 开始 Tone Mapping dynamic rendering；`ToneMappingPass` 按 `currentFrame` 采样原生 HDR，执行 fixed exposure 与 Reinhard，并绘制到 swapchain。
 13. 结束 Tone Mapping dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
 14. 结束 command buffer。
 
@@ -55,14 +55,14 @@ glfwPollEvents()
 | forward UBO | 2 | `currentFrame` | 避免覆盖 GPU 仍在读取的 camera 数据 |
 | shadow SSBO/descriptor set | 2 | `currentFrame` | 保存本帧 shadow matrices、split 和 bias |
 
-## Swapchain 相关资源
+## Swapchain 与场景输出资源
 
 `VulkanManager` 在重建 swapchain 时执行 destroy/create callbacks。当前 Renderer 通过回调维护：
 
 - 每个 swapchain image 对应的 render-finished semaphore。
-- `ForwardRenderer` 为每个 swapchain image 创建的同尺寸 depth image 和 view。
-- `ForwardRenderer` 为每个 swapchain image 创建的同尺寸 `R16G16B16A16_SFLOAT` HDR color image 和 view。
-- `ToneMappingPass` 为重建后的 HDR views 重新分配的 sampled descriptor sets。
+- `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
+- `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
+- `ToneMappingPass` 为每个 in-flight frame 的原生 HDR view 分配 sampled descriptor set，并在 resize 或 AA mode 改变后重建。
 
 增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
 
@@ -72,8 +72,8 @@ glfwPollEvents()
 - forward submit 在 `eColorAttachmentOutput` 等待 image-available semaphore；位于 swapchain 首次使用之前的 shadow commands 可以先执行。
 - upload 使用 transfer queue，并由 `UploadManager` 的单次提交路径等待完成。
 - shadow image layer 的 layout 状态保存在 `ShadowResources` 的 image resource 中，具体 transition barrier 由 `ShadowPass` 录制并更新。
-- HDR color target 的 layout 状态保存在 `ForwardColorTarget` 中。Forward 写入结束后通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
-- swapchain color 和 forward depth 每帧以 `eUndefined` 作为旧 layout，表示不保留上一帧内容。
+- 原生 HDR 的 layout 状态保存在 `SceneFrameTargets::nativeHdrLayout` 中；`GPUImage` 只封装 image、allocation、view 与创建描述，不混入随录制变化的 layout 状态。Forward 写入或 MSAA resolve 结束后，通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
+- swapchain color、forward depth 和不保留内容的 MSAA HDR 每帧以 `eUndefined` 作为旧 layout；原生 HDR 则跟踪 tone mapping 采样后的 layout，供下一次复用。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 
 ## 未来 pass 边界
@@ -87,8 +87,7 @@ begin frame / acquire
     -> selected scene-rendering branch
         None / FXAA: native single-sample Forward HDR
         TAA: jittered native Forward HDR + motion/depth -> TAA resolve
-        MSAA: native multisample Forward HDR/depth -> inline color resolve
-        SSAA: high-resolution single-sample Forward HDR/depth -> SSAA downsample
+        MSAA: native multisample Forward HDR/depth -> inline resolve to native single-sample HDR
     -> native single-sample HDR
     -> tone mapping（已接入）
     -> FXAA only when selected
@@ -97,4 +96,4 @@ begin frame / acquire
     -> submit / present
 ```
 
-五种 AA mode 是互斥 baseline：MSAA 在 Forward scope 内 resolve，SSAA 与 TAA 在线性 HDR 域分别做空间降采样和时间 resolve，FXAA 在 tone-mapped LDR 域工作。mode/resize 改变必须重建受影响的 extent/sample-count-dependent 资源与 pipeline，并在涉及 TAA 时使 history 失效。每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。
+四种 AA mode 是互斥 baseline：MSAA 在 Forward scope 内 resolve，TAA 在线性 HDR 域执行时间 resolve，FXAA 在 tone-mapped LDR 域工作。mode/resize 改变必须重建受影响的 sample-count-dependent 资源与 pipeline，并在涉及 TAA 时使 history 失效。每个 pass 需要声明输入、输出、期望 layout、访问类型和 queue；frame 层只编排顺序与提交。
