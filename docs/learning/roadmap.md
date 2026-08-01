@@ -59,7 +59,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 学习目标：比较覆盖率多采样、单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
 
-- [ ] FXAA：在 tone-mapped linear/LDR color 上执行边缘检测与方向性滤波。
+- [ ] FXAA：代码已在 tone-mapped linear/LDR color 上实现边缘检测、方向性端点搜索与 sub-pixel blend；待 build、Validation Layer、RenderDoc、视觉和性能验证后完成验收。
 - [ ] TAA：在 tone mapping 前处理 jittered HDR color、depth、motion vector 和 history。
 - [ ] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
 - [ ] 提供互斥的 `None / FXAA / TAA / MSAA` 运行模式；baseline 不叠加多种 AA。
@@ -122,6 +122,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 ## 后续方向
 
 - 轻量 Render Graph：resource usage metadata、dependency validation、barrier generation。
+- 系统级 bindless/global descriptor indexing：统一 GPU 资源索引、带 generation 的 slot 生命周期、in-flight 延迟复用，并让 RDG 将逻辑资源解析为全局 descriptor index。
 - SSAO/GTAO、Bloom、SSSR、透明渲染。
 - Clustered/Forward+、GPU-Driven、indirect draw、多线程 recording/upload。
 - Vulkan Ray Tracing、reflection、DDGI、ReSTIR 或 path tracing。

@@ -25,6 +25,12 @@
 |---:|---:|---|---|---|---|
 | 0 | 0 | 当前 in-flight frame 的原生 scene-linear HDR color；MSAA 模式下内容来自 inline resolve | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 per-frame descriptor |
 
+## FXAA Pipeline Descriptor Set
+
+| Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
+|---:|---:|---|---|---|---|
+| 0 | 0 | 当前 in-flight frame 的 tone-mapped linear LDR color | combined image sampler | fragment | `ForwardRenderer` view / `FXAAPass` linear clamp sampler 与 per-frame descriptor |
+
 ## Push Constants
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
@@ -33,6 +39,7 @@
 | Shadow depth | `ShadowPass::PushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
 | Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
 | Tone mapping | `ToneMappingPass::PushConstants` | `tone_mapping.frag` | fragment | exposure EV、是否手动执行 linear-to-sRGB |
+| FXAA | `FXAAPass::PushConstants` | `fxaa.frag` | fragment | inverse resolution、edge threshold、minimum threshold、sub-pixel quality、是否手动执行 linear-to-sRGB |
 | IBL equirect | `PushConstantsCubemap` | `equirec_to_cubic.comp` | compute | output size |
 | IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
@@ -69,8 +76,18 @@
 - IBL cubemap 使用线性 HDR `R16G16B16A16_SFLOAT`，prefiltered map 具有 mip chain。
 - Forward/Skybox 输出 scene-linear HDR 到每个 in-flight frame 的 `R16G16B16A16_SFLOAT` 原生 target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。MSAA 模式先写多采样 target，再在 dynamic rendering 结束时 resolve 到同一原生 target。
 - Tone Mapping set 0/binding 0 是 combined image sampler。sRGB swapchain format 由 attachment 自动编码；UNORM + `eSrgbNonlinear` fallback 由 shader 手动编码一次。
+- FXAA 输入为单 mip、单 layer、`R8G8B8A8_UNORM` linear LDR，使用 linear filtering、clamp-to-edge、无 mipmap，并处于 `eShaderReadOnlyOptimal`；最终输出沿用相同的 sRGB/UNORM fallback 编码规则。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
+
+## 未来 Descriptor 架构（未实现）
+
+当前 set 0～4、Tone Mapping set 0 和 FXAA set 0 仍是有效接口事实，不因未来规划改变。后续 RDG 资源模型稳定后，目标是将材质以外的 sampled image、sampler、storage image 和 buffer 逐步迁移到系统级 bindless/global descriptor indexing：
+
+- Shader/pass 通过稳定资源 index 访问全局 descriptor arrays；CPU handle 同时携带 generation，防止复用旧 slot。
+- slot 回收必须等待引用它的所有 in-flight frame 完成；update-after-bind 能力不能替代资源生命周期同步。
+- per-frame UBO/SSBO、TAA history 等可变数据继续保持 frame/version 维度；RDG 负责 logical resource 到物理资源和 descriptor index 的解析。
+- 详细阶段、feature/limit 前置和迁移顺序见 `docs/features/render-graph.md`。
 
 ## 更新规则
 
@@ -82,3 +99,4 @@
 4. GLSL block、set/binding 和 specialization constants。
 5. `sizeof`、`alignof`、offset 和 std140/std430 array stride。
 6. 本登记表、相关 feature 文档和验证步骤。
+7. 使用全局 descriptor index 时同时检查 slot generation、in-flight 延迟回收、non-uniform indexing 和 update-after-bind 同步契约。

@@ -12,7 +12,8 @@
 | graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
 | acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
 | render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
-| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | None：Forward/Skybox 写入；MSAA：resolve 写入；Tone Mapping 采样 | descriptor 先释放，再由 swapchain destroy callback 销毁 |
+| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | None：Forward/Skybox 写入；MSAA：resolve 写入；Tone Mapping 采样 | swapchain destroy callback 销毁；descriptor set 在下次录制前更新为新 view |
+| linear LDR `GPUImage` | `ForwardRenderer`，仅 FXAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Tone Mapping 写入；FXAA 采样 | swapchain destroy callback 或 mode 切换时销毁；layout 按 frame slot 跟踪 |
 | MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | `storeOp = DONT_CARE`；swapchain destroy callback 或 mode 切换时销毁 |
 | forward depth `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward opaque/skybox depth test | sample count 随 mode；swapchain destroy callback 或 mode 切换时销毁 |
 | per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
@@ -22,7 +23,8 @@
 | tone mapping graphics pipeline/layout | `ToneMappingPass` | `setup()`；swapchain format 变化时重建 | fullscreen tone mapping | `cleanup()` |
 | forward set 0～2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
-| tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；per-frame 原生 HDR views 重建时重新分配 sets | HDR fragment sampling | descriptor sets 在 HDR views 前释放；其余在 `cleanup()` |
+| tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；按 frame slot 分配 set | HDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
+| FXAA sampler/layout/pool/sets | `FXAAPass` | `setup()`；按 frame slot 分配 set | linear LDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
 
 ## Scene 与 Lighting 资源
 

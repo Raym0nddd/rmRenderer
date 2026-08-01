@@ -66,8 +66,7 @@ namespace rmRenderer
             lightResources,
             shadowResources);
         forwardRenderer->setAntiAliasingSettings({
-            .mode = AntiAliasingMode::Msaa,
-            .msaaSamples = vk::SampleCountFlagBits::e4,
+            .mode = AntiAliasingMode::Fxaa,
         });
         forwardRenderer->setup();
         renderer = std::move(forwardRenderer);

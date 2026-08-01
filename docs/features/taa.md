@@ -46,6 +46,36 @@ TAA 模式下 Forward dynamic rendering 增加 motion MRT，`ForwardLightingPass
 
 当前不为尚未实现的 TAA 预存 `needsSampledDepth`、`needsMotionTarget` 或 temporal resolve 状态。接入 TAA 时由 active mode 直接派生资源与 pass 分支，并通过通用 `PipelineRenderingConfig::colorAttachmentFormats` 让 Forward/Skybox pipeline 按相同 MRT 契约重建；当前请求 TAA 仍会明确 fallback 到 None。
 
+## Pass 资源设计前置
+
+TAA 会让 Tone Mapping 的 input 在 `nativeHdr` 与 temporal resolve/history output 之间切换，并且 history ping-pong 会使实际 view 随 temporal frame 改变。FXAA 阶段已经建立最小的逐帧 pass 资源契约，TAA 直接沿用：
+
+- `TaaPass::record` 显式接收 current HDR、motion、depth、previous history，并显式输出 current resolved/history target。
+- `ToneMappingPass::record` 每帧接收由 frame orchestration 选择的 post-AA HDR input，不长期假定它一定是 `nativeHdr`。
+- history image 仍由 frame/history resource 层拥有；pass binding 只引用当前 temporal frame 选出的非拥有 view、subresource、format、extent、layout 和读写 usage。
+- actual input view 变化但 sampled format/pipeline compatibility 不变时，不重建 Tone Mapping pipeline；需要选择或安全更新对应 descriptor。TAA 自身也按 previous/current history 版本绑定 descriptor，不能覆盖仍在执行的 descriptor。
+- TAA 的 history ping-pong 是 temporal resolve pass 的输入输出，不是 Forward/Skybox dynamic rendering scope 的额外 MRT。scene scope 首版只新增一个 motion color attachment。
+
+`PassImageBinding`、attachment binding 与 `DynamicRenderingScope` 已实现；TAA baseline 只扩展 current/history/motion/depth 组合及其状态跟踪，不同时实现完整 Render Graph。
+
+## Dynamic Rendering Scope、逻辑 Pass 与 Pipeline
+
+后续设计必须明确区分三层概念，不能假定它们一一对应：
+
+| 概念 | 职责 | 当前示例 |
+|---|---|---|
+| Dynamic Rendering Scope | 一次 `vkCmdBeginRendering` 到 `vkCmdEndRendering`；绑定实际 attachments、render area、load/store/resolve | scene scope 同时覆盖 opaque 与 skybox |
+| 逻辑 Pass/Render Phase | 一个具有明确算法职责和资源语义的录制阶段 | `ForwardLightingPass`、`SkyboxPass` |
+| Graphics Pipeline | draw state；其 rendering compatibility signature 必须与活动 scope 兼容 | forward pipeline、skybox pipeline |
+
+在 Vulkan 1.3 baseline 下，pipeline 声明的 color attachment count/formats 必须与活动 dynamic rendering scope 兼容。因此 scene scope 挂载 motion MRT 后，即使 skybox 算法本身不需要 motion，当前共享 scope 的 skybox pipeline 也必须兼容该 MRT 签名。下一轮比较以下方案：
+
+1. 保持共享 scope：Skybox 明确写零 motion，首版通过 background depth 拒绝 history；以后再补 camera rotation 对应的 skybox motion。这是改动最小的 baseline。
+2. 拆分 Skybox scope：skybox pipeline 可保持更窄的 attachment 签名，但会增加 begin/end rendering、load/store、layout/synchronization 组织；而且 background 的 temporal motion/rejection 仍需另行定义，不能仅靠拆 scope 解决。
+3. 可选启用 `VK_EXT_dynamic_rendering_unused_attachments`：支持时可放宽未使用 attachment 的 pipeline compatibility；不能作为 Vulkan 1.3 baseline 的必需条件，也不能替代清晰的 background motion 语义。
+
+下一轮应先规范 renderer 对 rendering scope、logical pass/phase 与 pipeline variant 的组织，再决定是否拆分 skybox。目标不是强制“一 pass 一 scope 一 pipeline”，而是让 scope 的 attachment 契约和每个 phase 的语义需求都显式可见。
+
 ## 核心步骤
 
 1. 用低差异序列 jitter projection，当前帧产生 sub-pixel shifted sample。
@@ -93,3 +123,5 @@ Baseline 先用 3x3 RGB min/max clamp 与固定 history weight；质量阶段再
 - Filament/Godot temporal pipeline：完整 frame 集成。
 - 原始论文/演讲：reprojection、clamp 和 reconstruction filter 的设计依据。
 - 每次实现前需记录具体版本、源码位置、motion convention 和 history ownership，不把上游默认参数当作通用理论。
+- [VkPipelineRenderingCreateInfo](https://docs.vulkan.org/refpages/latest/refpages/source/VkPipelineRenderingCreateInfo.html)，访问于 2026-07-30：用于核对 pipeline rendering compatibility signature。
+- [VK_EXT_dynamic_rendering_unused_attachments](https://docs.vulkan.org/features/latest/features/proposals/VK_EXT_dynamic_rendering_unused_attachments.html)，访问于 2026-07-30：仅作为可选 scope/pipeline 解耦方案，不作为 baseline 依赖。

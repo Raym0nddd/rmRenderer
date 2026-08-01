@@ -17,6 +17,7 @@ glfwPollEvents()
                 -> ForwardLightingPass
                 -> SkyboxPass
                 -> ToneMappingPass
+                -> optional FXAAPass
             -> graphics queue submit
             -> present queue present
             -> advance currentFrame modulo 2
@@ -39,10 +40,10 @@ glfwPollEvents()
 8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
 9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景。
 10. 结束 Forward dynamic rendering；MSAA resolve 在该结束操作中完成。随后将原生单采样 HDR 从 color attachment 转为 fragment sampled image。
-11. 将 swapchain image 从 `eUndefined` 转到 `eColorAttachmentOptimal`。
-12. 开始 Tone Mapping dynamic rendering；`ToneMappingPass` 按 `currentFrame` 采样原生 HDR，执行 fixed exposure 与 Reinhard，并绘制到 swapchain。
-13. 结束 Tone Mapping dynamic rendering，将 swapchain image 转到 `ePresentSrcKHR`。
-14. 结束 command buffer。
+11. None/MSAA：将 swapchain image 转到 color attachment，Tone Mapping 直接输出 swapchain。FXAA：将当前 frame 的 linear LDR 转到 color attachment，Tone Mapping 输出该 target。
+12. FXAA 模式将 linear LDR 从 color-write 转到 fragment sampled-read，同时将 swapchain image 转到 color attachment；`FXAAPass` 执行亮度边缘检测、方向性端点搜索和 sub-pixel blend。
+13. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
+14. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
 
 ## 帧同步对象
 
@@ -62,7 +63,8 @@ glfwPollEvents()
 - 每个 swapchain image 对应的 render-finished semaphore。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
-- `ToneMappingPass` 为每个 in-flight frame 的原生 HDR view 分配 sampled descriptor set，并在 resize 或 AA mode 改变后重建。
+- FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
+- `ToneMappingPass` 与 `FXAAPass` 各有一组 per-frame sampled descriptor set；在 frame fence 完成后按本帧显式 input binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
 
 增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
 
@@ -73,6 +75,7 @@ glfwPollEvents()
 - upload 使用 transfer queue，并由 `UploadManager` 的单次提交路径等待完成。
 - shadow image layer 的 layout 状态保存在 `ShadowResources` 的 image resource 中，具体 transition barrier 由 `ShadowPass` 录制并更新。
 - 原生 HDR 的 layout 状态保存在 `SceneFrameTargets::nativeHdrLayout` 中；`GPUImage` 只封装 image、allocation、view 与创建描述，不混入随录制变化的 layout 状态。Forward 写入或 MSAA resolve 结束后，通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
+- FXAA linear LDR 的 layout 状态保存在 `SceneFrameTargets::linearLdrLayout` 中；每次 slot reuse 执行 `FragmentShader/ShaderSampledRead -> ColorAttachmentOutput/ColorAttachmentWrite`，Tone Mapping 后再转回 sampled-read。
 - swapchain color、forward depth 和不保留内容的 MSAA HDR 每帧以 `eUndefined` 作为旧 layout；原生 HDR 则跟踪 tone mapping 采样后的 layout，供下一次复用。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 

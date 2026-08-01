@@ -4,6 +4,15 @@
 
 namespace rmRenderer
 {
+    struct FxaaSettings
+    {
+        float edgeThreshold = 0.166f;
+        float edgeThresholdMin = 0.0833f;
+        float subpixelQuality = 0.75f;
+
+        bool operator==(const FxaaSettings &) const = default;
+    };
+
     enum class AntiAliasingMode
     {
         None,
@@ -16,6 +25,7 @@ namespace rmRenderer
     {
         AntiAliasingMode mode = AntiAliasingMode::None;
         vk::SampleCountFlagBits msaaSamples = vk::SampleCountFlagBits::e4;
+        FxaaSettings fxaa{};
 
         bool operator==(const AntiAliasingSettings &) const = default;
     };

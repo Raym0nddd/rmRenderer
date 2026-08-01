@@ -6,6 +6,7 @@
 #include "render_resource.hpp"
 #include "renderer/anti_aliasing.hpp"
 #include "renderer/base_renderer.hpp"
+#include "renderer/passes/fxaa_pass.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/forward_lighting_pass.hpp"
 #include "renderer/passes/shadow_pass.hpp"
@@ -52,13 +53,18 @@ namespace rmRenderer
             GPUImage nativeHdr;
             GPUImage depth;
             GPUImage multisampleHdr;
+            GPUImage linearLdr;
             vk::ImageLayout nativeHdrLayout =
+                vk::ImageLayout::eUndefined;
+            vk::ImageLayout linearLdrLayout =
                 vk::ImageLayout::eUndefined;
         };
 
         static constexpr vk::Format ForwardColorFormat =
             vk::Format::eR16G16B16A16Sfloat;
         static constexpr vk::Format ForwardDepthFormat = vk::Format::eD32Sfloat;
+        static constexpr vk::Format LinearLdrFormat =
+            vk::Format::eR8G8B8A8Unorm;
 
         AntiAliasingSettings resolveAntiAliasingSettings(
             const AntiAliasingSettings &settings) const;
@@ -66,13 +72,14 @@ namespace rmRenderer
             const AntiAliasingSettings &settings);
         PipelineRenderingConfig getScenePipelineRenderingConfig() const;
         PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
-        bool shouldEncodeToneMappingOutputSrgbInShader() const;
+        PipelineRenderingConfig getFxaaPipelineRenderingConfig() const;
+        bool shouldEncodeFinalOutputSrgbInShader() const;
 
         void createSceneFrameTargets();
         void destroySceneFrameTargets();
-        std::vector<vk::ImageView> getSceneInputViews() const;
         void rebuildDependentPipelines();
         bool usesMultisampleResolve() const;
+        bool usesFxaa() const;
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;
@@ -94,6 +101,7 @@ namespace rmRenderer
         ForwardLightingPass lightingPass;
         SkyboxPass skyboxPass;
         ToneMappingPass toneMappingPass;
+        FXAAPass fxaaPass;
         bool passesInitialized = false;
 
         IdAllocator::Id createForwardResourceCallbackId =

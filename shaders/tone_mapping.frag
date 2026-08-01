@@ -1,6 +1,8 @@
 #version 460
 #pragma shader_stage(fragment)
 
+#include "common/color_space.glsl"
+
 layout(set = 0, binding = 0) uniform sampler2D hdrColor;
 
 layout(push_constant) uniform PushConstants
@@ -11,16 +13,6 @@ layout(push_constant) uniform PushConstants
 
 layout(location = 0) in vec2 inNdc;
 layout(location = 0) out vec4 outColor;
-
-vec3 LinearToSrgb(vec3 linearColor)
-{
-    bvec3 useLinearSegment =
-        lessThanEqual(linearColor, vec3(0.0031308));
-    vec3 linearSegment = linearColor * 12.92;
-    vec3 nonlinearSegment =
-        1.055 * pow(linearColor, vec3(1.0 / 2.4)) - 0.055;
-    return mix(nonlinearSegment, linearSegment, useLinearSegment);
-}
 
 void main()
 {

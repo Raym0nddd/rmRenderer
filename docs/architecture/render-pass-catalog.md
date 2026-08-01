@@ -11,10 +11,13 @@
 | Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
 | Forward opaque | graphics | scene/material/IBL/light/shadow/camera | 单采样或多采样 HDR color、匹配 sample count 的 depth | color/depth attachment | `ForwardLightingPass` |
 | Skybox | graphics | environment cubemap、inverse camera matrices | 同一 scene HDR color；MSAA 模式结束时一起 resolve | color attachment | `SkyboxPass` |
-| Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | swapchain color | shader read -> color attachment | `ToneMappingPass` |
+| Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | None/MSAA：swapchain；FXAA：per-frame linear LDR | shader read -> color attachment | `ToneMappingPass` |
+| FXAA | graphics | sampled `R8G8B8A8_UNORM` linear LDR、inverse resolution、thresholds | swapchain color | shader read -> color attachment | `FXAAPass` |
 | Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
 
-`ForwardRenderer` 持有并按固定顺序调用四个 pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享第一个 dynamic rendering scope，Tone Mapping 使用第二个仅含 swapchain color attachment 的 dynamic rendering scope。MSAA resolve 是第一个 dynamic rendering scope 的结束操作，不是独立 pass；resolve 完成后，`ForwardRenderer` 对原生 HDR 记录 color-write 到 sampled-read barrier，再进入 Tone Mapping。
+`ForwardRenderer` 持有并按固定顺序调用 shadow、forward、skybox、tone mapping 和 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；resolve 完成后，`ForwardRenderer` 对原生 HDR 记录 color-write 到 sampled-read barrier，再进入 Tone Mapping。
+
+当前类名中的 `Pass` 表示逻辑录制阶段，不保证与 dynamic rendering scope 或 graphics pipeline 一一对应。Forward opaque 与 Skybox 是两个逻辑阶段、各自持有 pipeline，但共享一个 scope；fullscreen post-process 各自拥有一个 scope。`PassImageBinding` 描述逐帧实际 image/view 与期望 usage，`DynamicRenderingScope` 负责 attachment、render area、load/store/resolve，pipeline 只保存与 scope 兼容的 format/sample count/view mask 等状态。固定 frame orchestration 仍显式记录 Synchronization2 barrier。
 
 ## 初始化阶段 Compute Pass
 
