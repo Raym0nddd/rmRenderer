@@ -6,7 +6,7 @@
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
 |---:|---:|---|---|---|---|
-| 0 | 0 | camera/view/projection/IBL mip count | uniform buffer | vertex + fragment | `ForwardLightingPass` per-frame UBO |
+| 0 | 0 | camera/view/jittered projection/current 与 previous unjittered VP/IBL mip count | uniform buffer | vertex + fragment | `ForwardLightingPass` per-frame UBO |
 | 1 | 0 | global material table | storage buffer | fragment | `RenderScene` / `ForwardLightingPass` descriptor |
 | 1 | 1 | global texture table | sampled image array | fragment | `RenderSceneInput::images` |
 | 1 | 2 | global sampler table | sampler array | fragment | `RenderSceneInput::samplers` |
@@ -23,7 +23,7 @@
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
 |---:|---:|---|---|---|---|
-| 0 | 0 | 当前 in-flight frame 的原生 scene-linear HDR color；MSAA 模式下内容来自 inline resolve | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 per-frame descriptor |
+| 0 | 0 | 当前 post-AA scene-linear HDR；None/MSAA/FXAA 来自原生 HDR，TAA 来自当前 history-write 输出 | combined image sampler | fragment | `ForwardRenderer` view / `ToneMappingPass` sampler 与 per-frame descriptor |
 
 ## FXAA Pipeline Descriptor Set
 
@@ -31,15 +31,26 @@
 |---:|---:|---|---|---|---|
 | 0 | 0 | 当前 in-flight frame 的 tone-mapped linear LDR color | combined image sampler | fragment | `ForwardRenderer` view / `FXAAPass` linear clamp sampler 与 per-frame descriptor |
 
+## TAA Pipeline Descriptor Set
+
+| Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
+|---:|---:|---|---|---|---|
+| 0 | 0 | 当前 in-flight frame 的 scene-linear HDR color | combined image sampler，linear clamp | fragment | `ForwardRenderer` view / `TaaPass` per-frame descriptor |
+| 0 | 1 | 当前 in-flight frame 的 UV motion vector | combined image sampler，nearest clamp | fragment | `ForwardRenderer` view / `TaaPass` per-frame descriptor |
+| 0 | 2 | 当前 in-flight frame 的 Vulkan `[0, 1]` depth | combined image sampler，nearest clamp | fragment | `ForwardRenderer` view / `TaaPass` per-frame descriptor |
+| 0 | 3 | previous temporal history；失效帧安全绑定 current HDR | combined image sampler，linear clamp | fragment | `ForwardRenderer` history version / `TaaPass` per-frame descriptor |
+| 0 | 4 | 上一有效 temporal frame slot 的 Vulkan `[0, 1]` depth；失效帧安全绑定 current depth | combined image sampler，nearest clamp | fragment | `ForwardRenderer` frame target / `TaaPass` per-frame descriptor |
+
 ## Push Constants
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
 |---|---|---|---|---|
 | Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
 | Shadow depth | `ShadowPass::PushConstants` | `shadow_depth.vert` | vertex | model、light view-projection |
-| Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse view、inverse projection |
+| Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse current jittered rotation-only VP、current-to-previous unjittered rotation-only clip transform |
 | Tone mapping | `ToneMappingPass::PushConstants` | `tone_mapping.frag` | fragment | exposure EV、是否手动执行 linear-to-sRGB |
 | FXAA | `FXAAPass::PushConstants` | `fxaa.frag` | fragment | inverse resolution、edge threshold、minimum threshold、sub-pixel quality、是否手动执行 linear-to-sRGB |
+| TAA | `TaaPass::PushConstants` | `taa.frag` | fragment | inverse resolution、history weight、history validity |
 | IBL equirect | `PushConstantsCubemap` | `equirec_to_cubic.comp` | compute | output size |
 | IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
@@ -49,7 +60,7 @@
 
 | CPU 结构 | GLSL 结构/Block | Layout | 关键约束 |
 |---|---|---|---|
-| `ForwardLightingPass::UBOData` | `UniformBufferObject` | std140 | `vec3` 后的 matrix/标量必须保持 16-byte 对齐语义 |
+| `ForwardLightingPass::UBOData` | `UniformBufferObject` | std140 | offsets 为 camera 0、view 16、jittered projection 80、current unjittered VP 144、previous unjittered VP 208、IBL mip count 272；总大小 288 bytes |
 | `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 当前为 80 bytes，见 `material.glsl` |
 | `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
 | `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |
@@ -67,6 +78,7 @@
 
 - `pbr_forward.vert/.frag` 的 world position、normal、tangent、bitangent 在两端匹配使用 `centroid`，降低 MSAA 覆盖边缘处的三角形外插值风险。
 - UV 保持默认 smooth 插值，以维持纹理隐式导数和 mip LOD 的连续性。
+- location 5/6 的 current/previous unjittered clip position 使用默认 smooth 插值；fragment Shader 分别透视除法后输出 `previousUnjitteredUV - currentUnjitteredUV` 到 motion MRT。实际 `gl_Position` 仍使用 jittered projection，因此 jitter 只影响当前帧光栅采样位置，不进入 resolved-history motion。
 - sample count 为 1 时，`centroid` 与普通 smooth 插值具有相同有效采样位置；None、FXAA、TAA 不需要额外 Shader variant。
 
 ## 纹理和颜色假设
@@ -77,12 +89,13 @@
 - Forward/Skybox 输出 scene-linear HDR 到每个 in-flight frame 的 `R16G16B16A16_SFLOAT` 原生 target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。MSAA 模式先写多采样 target，再在 dynamic rendering 结束时 resolve 到同一原生 target。
 - Tone Mapping set 0/binding 0 是 combined image sampler。sRGB swapchain format 由 attachment 自动编码；UNORM + `eSrgbNonlinear` fallback 由 shader 手动编码一次。
 - FXAA 输入为单 mip、单 layer、`R8G8B8A8_UNORM` linear LDR，使用 linear filtering、clamp-to-edge、无 mipmap，并处于 `eShaderReadOnlyOptimal`；最终输出沿用相同的 sRGB/UNORM fallback 编码规则。
+- TAA motion 为单 mip/单 layer `R16G16_SFLOAT`、nearest clamp；current/previous depth 为按 frame slot 复用的 `D32_SFLOAT`、nearest clamp、`eDepthStencilReadOnlyOptimal`；两张 history 为 scene-linear `R16G16B16A16_SFLOAT`、linear clamp、按 temporal frame index ping-pong。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
 
 ## 未来 Descriptor 架构（未实现）
 
-当前 set 0～4、Tone Mapping set 0 和 FXAA set 0 仍是有效接口事实，不因未来规划改变。后续 RDG 资源模型稳定后，目标是将材质以外的 sampled image、sampler、storage image 和 buffer 逐步迁移到系统级 bindless/global descriptor indexing：
+当前 set 0～4、Tone Mapping/FXAA/TAA set 0 仍是有效接口事实，不因未来规划改变。后续 RDG 资源模型稳定后，目标是将材质以外的 sampled image、sampler、storage image 和 buffer 逐步迁移到系统级 bindless/global descriptor indexing：
 
 - Shader/pass 通过稳定资源 index 访问全局 descriptor arrays；CPU handle 同时携带 generation，防止复用旧 slot。
 - slot 回收必须等待引用它的所有 in-flight frame 完成；update-after-bind 能力不能替代资源生命周期同步。

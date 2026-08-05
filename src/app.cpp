@@ -66,7 +66,7 @@ namespace rmRenderer
             lightResources,
             shadowResources);
         forwardRenderer->setAntiAliasingSettings({
-            .mode = AntiAliasingMode::Fxaa,
+            .mode = AntiAliasingMode::Taa,
         });
         forwardRenderer->setup();
         renderer = std::move(forwardRenderer);

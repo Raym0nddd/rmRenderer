@@ -18,16 +18,21 @@ namespace rmRenderer
         };
 
         void setup(const SetupInfo &setupInfo);
-        void record(vk::CommandBuffer commandBuffer, const Camera &camera);
+        void record(
+            vk::CommandBuffer commandBuffer,
+            const glm::mat4 &clipToWorldDirection,
+            const glm::mat4 &currentToPreviousClip);
         void rebuildPipeline(const PipelineRenderingConfig &renderingConfig);
         void cleanup();
 
     private:
         struct PushConstants
         {
-            glm::mat4 invView{1.0f};
-            glm::mat4 invProjection{1.0f};
+            glm::mat4 clipToWorldDirection{1.0f};
+            glm::mat4 currentToPreviousClip{1.0f};
         };
+
+        static_assert(sizeof(PushConstants) == 128);
 
         void createDescriptorResources();
         void createPipeline();

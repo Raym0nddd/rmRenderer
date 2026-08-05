@@ -33,7 +33,10 @@ namespace rmRenderer
         createPipeline();
     }
 
-    void SkyboxPass::record(vk::CommandBuffer commandBuffer, const Camera &camera)
+    void SkyboxPass::record(
+        vk::CommandBuffer commandBuffer,
+        const glm::mat4 &clipToWorldDirection,
+        const glm::mat4 &currentToPreviousClip)
     {
         if (!commandBuffer || !pipeline || !descriptorSet)
         {
@@ -51,8 +54,8 @@ namespace rmRenderer
             pipeline.getPipeline());
 
         PushConstants pushConstants{};
-        pushConstants.invView = glm::inverse(camera.getViewMatrix());
-        pushConstants.invProjection = glm::inverse(camera.getProjectionMatrix());
+        pushConstants.clipToWorldDirection = clipToWorldDirection;
+        pushConstants.currentToPreviousClip = currentToPreviousClip;
         commandBuffer.pushConstants(
             pipeline.getLayout(),
             vk::ShaderStageFlagBits::eFragment,

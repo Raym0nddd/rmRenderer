@@ -33,12 +33,13 @@ GLTFLoader / GeometryFactory
 | 模块 | 当前职责 | 当前边界问题 |
 |---|---|---|
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
-| `ForwardRenderer` | camera、IBL、每个 in-flight frame 的原生 HDR/depth target、可选 MSAA HDR/FXAA linear LDR target、dynamic rendering 边界与固定 pass 编排 | 当前由固定顺序和 usage metadata 显式编排，尚未引入自动 barrier |
+| `ForwardRenderer` | camera、IBL、每个 in-flight frame 的原生 HDR/depth target、可选 motion/MSAA HDR/FXAA linear LDR target、全局双 TAA history、dynamic rendering 边界与固定 pass 编排 | 当前由固定顺序和 usage metadata 显式编排，尚未引入自动 barrier |
 | `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
 | `ForwardLightingPass` | forward pipeline、set 0～2 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
-| `SkyboxPass` | skybox pipeline、environment cubemap descriptor、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
+| `SkyboxPass` | skybox pipeline、environment cubemap descriptor、jittered 天空采样与 rotation-only motion、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
 | `ToneMappingPass` | HDR sampled descriptor/sampler、tone mapping pipeline、显式 input/output、fullscreen scope 和 draw recording | HDR/LDR image 所有权与 pass 间 barrier 仍由 `ForwardRenderer` 提供 |
 | `FXAAPass` | linear LDR sampled descriptor/sampler、FXAA pipeline、fullscreen scope 和 draw recording | LDR image 所有权和 pass 间 barrier 仍由 `ForwardRenderer` 提供 |
+| `TaaPass` | current HDR/motion/current depth/previous history/previous depth sampled descriptor、HDR temporal resolve pipeline、fullscreen scope 和 draw recording | history/motion/depth 所有权、版本选择与 barrier 由 `ForwardRenderer` 提供 |
 | `LightingResources` | CPU light 列表、`GPULightData` 构建与上传、light descriptor | 当前使用一个持久映射 SSBO 和一个 descriptor set |
 | `ShadowResources` | shadow slot、shadow image/sampler/view、per-frame shadow SSBO 与 light-view-projection 数据 | 不再持有 pipeline 或录制 pass |
 | `IBL` | 将 equirectangular HDR 预处理成 environment/irradiance/prefiltered cubemap 和 BRDF LUT | 初始化阶段同步完成计算并由 `ForwardRenderer` 持有 |
@@ -62,7 +63,8 @@ App
     ├── ForwardLightingPass (owned)
     ├── SkyboxPass (owned)
     ├── ToneMappingPass (owned)
-    └── FXAAPass (owned)
+    ├── FXAAPass (owned)
+    └── TaaPass (owned)
 ```
 
 ## 架构不变量
@@ -76,4 +78,4 @@ App
 
 ## 当前演进方向
 
-当前固定编排已经包含 shadow、forward HDR、skybox、tone mapping 与 FXAA，并通过集中 AA 配置接入互斥的 None/MSAA/FXAA branch：None 直接写原生单采样 HDR，MSAA 在 scene dynamic rendering 结束时 resolve 到同一原生 HDR，FXAA 在 tone-mapped linear LDR 上执行后再输出 swapchain。逐帧 pass image binding 与 dynamic rendering scope 封装已经落地；TAA、UI、自动依赖验证与 barrier generation 尚未实现。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`。
+当前固定编排已经包含 shadow、forward HDR、skybox、TAA、tone mapping 与 FXAA，并通过集中 AA 配置接入互斥的 None/MSAA/FXAA/TAA branch：None 直接写原生单采样 HDR，MSAA 在 scene dynamic rendering 结束时 resolve 到同一原生 HDR，TAA 以 jittered HDR、motion、current/previous depth 和双 history 在线性 HDR 域 resolve，FXAA 在 tone-mapped linear LDR 上执行后再输出 swapchain。逐帧 pass image binding 与 dynamic rendering scope 封装已经落地；UI、自动依赖验证与 barrier generation 尚未实现。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`。

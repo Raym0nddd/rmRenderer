@@ -13,6 +13,13 @@ namespace rmRenderer
         bool operator==(const FxaaSettings &) const = default;
     };
 
+    struct TaaSettings
+    {
+        float historyWeight = 0.9f;
+
+        bool operator==(const TaaSettings &) const = default;
+    };
+
     enum class AntiAliasingMode
     {
         None,
@@ -26,6 +33,7 @@ namespace rmRenderer
         AntiAliasingMode mode = AntiAliasingMode::None;
         vk::SampleCountFlagBits msaaSamples = vk::SampleCountFlagBits::e4;
         FxaaSettings fxaa{};
+        TaaSettings taa{};
 
         bool operator==(const AntiAliasingSettings &) const = default;
     };

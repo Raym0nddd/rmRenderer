@@ -50,7 +50,12 @@ namespace rmRenderer
         createPipeline();
     }
 
-    void ForwardLightingPass::updateFrameData(uint32_t frameIndex, const Camera &camera)
+    void ForwardLightingPass::updateFrameData(
+        uint32_t frameIndex,
+        const Camera &camera,
+        const glm::mat4 &jitteredProjection,
+        const glm::mat4 &currentViewProjection,
+        const glm::mat4 &previousViewProjection)
     {
         if (frameIndex >= uboHandles.size() || !uboHandles[frameIndex].mappedPtr)
         {
@@ -61,7 +66,9 @@ namespace rmRenderer
         UBOData uboData{};
         uboData.cameraPos = camera.getPosition();
         uboData.view = camera.getViewMatrix();
-        uboData.proj = camera.getProjectionMatrix();
+        uboData.proj = jitteredProjection;
+        uboData.currentViewProjection = currentViewProjection;
+        uboData.previousViewProjection = previousViewProjection;
         uboData.iblPrefilterMipLevels = iblResource.prefilteredMapMipLevels;
 
         std::memcpy(uboHandles[frameIndex].mappedPtr, &uboData, sizeof(UBOData));

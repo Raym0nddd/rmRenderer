@@ -12,10 +12,12 @@
 | graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
 | acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
 | render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
-| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | None：Forward/Skybox 写入；MSAA：resolve 写入；Tone Mapping 采样 | swapchain destroy callback 销毁；descriptor set 在下次录制前更新为新 view |
+| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | None/FXAA/TAA：Forward/Skybox 写入；MSAA：resolve 写入；TAA 或 Tone Mapping 采样 | swapchain destroy callback 销毁；descriptor set 在下次录制前更新为新 view |
 | linear LDR `GPUImage` | `ForwardRenderer`，仅 FXAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Tone Mapping 写入；FXAA 采样 | swapchain destroy callback 或 mode 切换时销毁；layout 按 frame slot 跟踪 |
 | MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | `storeOp = DONT_CARE`；swapchain destroy callback 或 mode 切换时销毁 |
-| forward depth `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward opaque/skybox depth test | sample count 随 mode；swapchain destroy callback 或 mode 切换时销毁 |
+| forward depth `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward opaque/skybox depth test；TAA 采样 current depth，并复用上一有效 temporal frame slot 作为 previous depth | sample count 随 mode；TAA 时增加 sampled usage、`storeOp = STORE` 并跟踪 attachment/read-only layout；重建时销毁 |
+| motion `GPUImage` | `ForwardRenderer`，仅 TAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox MRT 写入；`TaaPass` nearest 采样 | `R16G16_SFLOAT`、单 mip/单 layer；按 frame slot 跟踪 attachment/sampled layout；重建时销毁 |
+| TAA history `GPUImage[2]` | `ForwardRenderer`，全局 temporal versions，不隶属于 frame slot | setup、swapchain create callback 或 AA mode 切换 | `TaaPass` 交替读取上一 version、写入当前 version；Tone Mapping 读取当前输出 | `R16G16B16A16_SFLOAT`、单 mip/单 layer；按 temporal frame index ping-pong，显式同步 sampled read 与 color write；重建/失效时重置状态 |
 | per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | shadow graphics pipeline/layout | `ShadowPass` | `setup()` | directional/point/spot shadow recording | `cleanup()` |
 | forward graphics pipeline/layout | `ForwardLightingPass` | `setup()`，由 `PipelineRenderingConfig` 指定 format/sample count | forward opaque recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
@@ -25,6 +27,7 @@
 | skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
 | tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；按 frame slot 分配 set | HDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
 | FXAA sampler/layout/pool/sets | `FXAAPass` | `setup()`；按 frame slot 分配 set | linear LDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
+| TAA samplers/layout/pool/sets | `TaaPass` | `setup()`；按 frame slot 分配 set | current/history 使用 linear clamp，motion/current depth/previous depth 使用 nearest clamp | 对应 frame fence 完成后绑定本帧 current/motion/current depth、previous depth 和 temporal history version；`cleanup()` 销毁 |
 
 ## Scene 与 Lighting 资源
 

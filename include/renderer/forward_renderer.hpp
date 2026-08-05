@@ -7,6 +7,7 @@
 #include "renderer/anti_aliasing.hpp"
 #include "renderer/base_renderer.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
+#include "renderer/passes/taa_pass.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/forward_lighting_pass.hpp"
 #include "renderer/passes/shadow_pass.hpp"
@@ -14,6 +15,7 @@
 #include "renderer/passes/tone_mapping_pass.hpp"
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace rmRenderer
@@ -46,25 +48,40 @@ namespace rmRenderer
         {
             return activeAntiAliasingSettings;
         }
+        void invalidateTemporalHistory();
 
     private:
         struct SceneFrameTargets
         {
             GPUImage nativeHdr;
             GPUImage depth;
+            GPUImage motion;
             GPUImage multisampleHdr;
             GPUImage linearLdr;
             vk::ImageLayout nativeHdrLayout =
+                vk::ImageLayout::eUndefined;
+            vk::ImageLayout depthLayout =
+                vk::ImageLayout::eUndefined;
+            vk::ImageLayout motionLayout =
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout linearLdrLayout =
                 vk::ImageLayout::eUndefined;
         };
 
+        struct TemporalHistoryTarget
+        {
+            GPUImage image;
+            vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+        };
+
         static constexpr vk::Format ForwardColorFormat =
             vk::Format::eR16G16B16A16Sfloat;
         static constexpr vk::Format ForwardDepthFormat = vk::Format::eD32Sfloat;
+        static constexpr vk::Format MotionFormat =
+            vk::Format::eR16G16Sfloat;
         static constexpr vk::Format LinearLdrFormat =
             vk::Format::eR8G8B8A8Unorm;
+        static_assert(MaxFramesInFlight >= 2);
 
         AntiAliasingSettings resolveAntiAliasingSettings(
             const AntiAliasingSettings &settings) const;
@@ -73,13 +90,16 @@ namespace rmRenderer
         PipelineRenderingConfig getScenePipelineRenderingConfig() const;
         PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
         PipelineRenderingConfig getFxaaPipelineRenderingConfig() const;
+        PipelineRenderingConfig getTaaPipelineRenderingConfig() const;
         bool shouldEncodeFinalOutputSrgbInShader() const;
+        glm::mat4 getJitteredProjection(vk::Extent2D extent) const;
 
         void createSceneFrameTargets();
         void destroySceneFrameTargets();
         void rebuildDependentPipelines();
         bool usesMultisampleResolve() const;
         bool usesFxaa() const;
+        bool usesTaa() const;
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;
@@ -96,12 +116,19 @@ namespace rmRenderer
         IBL ibl;
         IBLResource iblResource{};
         std::array<SceneFrameTargets, MaxFramesInFlight> sceneFrameTargets{};
+        std::array<TemporalHistoryTarget, 2> temporalHistoryTargets{};
+        uint64_t temporalFrameIndex = 0;
+        uint32_t previousTemporalDepthFrameIndex = 0;
+        bool temporalHistoryValid = false;
+        glm::mat4 previousViewProjection{1.0f};
+        glm::mat4 previousSkyboxViewProjection{1.0f};
 
         ShadowPass shadowPass;
         ForwardLightingPass lightingPass;
         SkyboxPass skyboxPass;
         ToneMappingPass toneMappingPass;
         FXAAPass fxaaPass;
+        TaaPass taaPass;
         bool passesInitialized = false;
 
         IdAllocator::Id createForwardResourceCallbackId =

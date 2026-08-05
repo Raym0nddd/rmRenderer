@@ -16,6 +16,7 @@ glfwPollEvents()
                 -> ShadowPass
                 -> ForwardLightingPass
                 -> SkyboxPass
+                -> optional TaaPass
                 -> ToneMappingPass
                 -> optional FXAAPass
             -> graphics queue submit
@@ -33,17 +34,18 @@ glfwPollEvents()
 1. 重置并开始 command buffer，开启 frame debug label。
 2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
 3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
-4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO。
-5. 将当前 `currentFrame` 的原生 HDR 转到 `eColorAttachmentOptimal`；MSAA 模式还将多采样 HDR 转为 color attachment，并将匹配 sample count 的 depth 转为 depth attachment。
-6. 开始 Forward dynamic rendering，清理实际 scene color 与 depth；MSAA 模式把原生 HDR 同时声明为 `eAverage` resolve 目标。
+4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
+5. 将当前 `currentFrame` 的原生 HDR 转到 `eColorAttachmentOptimal`；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion，depth 转为匹配分支的 attachment layout。
+6. 开始 Forward dynamic rendering，清理实际 scene color 与 depth；MSAA 模式把原生 HDR 声明为 `eAverage` resolve 目标，TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
 7. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～4。
 8. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
-9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景。
+9. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景；颜色使用 jittered rotation-only VP，motion 使用 current/previous unjittered rotation-only VP。
 10. 结束 Forward dynamic rendering；MSAA resolve 在该结束操作中完成。随后将原生单采样 HDR 从 color attachment 转为 fragment sampled image。
-11. None/MSAA：将 swapchain image 转到 color attachment，Tone Mapping 直接输出 swapchain。FXAA：将当前 frame 的 linear LDR 转到 color attachment，Tone Mapping 输出该 target。
-12. FXAA 模式将 linear LDR 从 color-write 转到 fragment sampled-read，同时将 swapchain image 转到 color attachment；`FXAAPass` 执行亮度边缘检测、方向性端点搜索和 sub-pixel blend。
-13. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
-14. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
+11. TAA 模式再把 motion/current depth 转为 sampled layout，把按 temporal frame index 选出的 history-write 转为 color attachment；`TaaPass` 读取 current HDR、motion、current depth、previous history 和上一有效 temporal frame slot 的 previous depth，写入另一张 history。
+12. TAA 输出从 color-write 转为 sampled-read，既作为 Tone Mapping input，也作为后续 temporal frame 的 previous history；首次/失效帧绑定 current HDR 作为安全的 history descriptor 并只输出 current color。
+13. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
+14. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
+15. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
 
 ## 帧同步对象
 
@@ -64,7 +66,8 @@ glfwPollEvents()
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
 - FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
-- `ToneMappingPass` 与 `FXAAPass` 各有一组 per-frame sampled descriptor set；在 frame fence 完成后按本帧显式 input binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
+- TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion，并让 `D32_SFLOAT` depth 支持 sampled usage；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。
+- `ToneMappingPass`、`FXAAPass` 与 `TaaPass` 各有一组 per-frame sampled descriptor set；在 frame fence 完成后按本帧显式 input binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
 
 增加 swapchain 相关资源时，应明确：注册者、回调句柄所有者、destroy/create 顺序、cleanup 时取消注册的位置。
 
@@ -76,10 +79,11 @@ glfwPollEvents()
 - shadow image layer 的 layout 状态保存在 `ShadowResources` 的 image resource 中，具体 transition barrier 由 `ShadowPass` 录制并更新。
 - 原生 HDR 的 layout 状态保存在 `SceneFrameTargets::nativeHdrLayout` 中；`GPUImage` 只封装 image、allocation、view 与创建描述，不混入随录制变化的 layout 状态。Forward 写入或 MSAA resolve 结束后，通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
 - FXAA linear LDR 的 layout 状态保存在 `SceneFrameTargets::linearLdrLayout` 中；每次 slot reuse 执行 `FragmentShader/ShaderSampledRead -> ColorAttachmentOutput/ColorAttachmentWrite`，Tone Mapping 后再转回 sampled-read。
-- swapchain color、forward depth 和不保留内容的 MSAA HDR 每帧以 `eUndefined` 作为旧 layout；原生 HDR 则跟踪 tone mapping 采样后的 layout，供下一次复用。
+- TAA motion/depth 的 layout 按 frame slot 跟踪，并单独记录上一有效 temporal depth 的 frame slot；双 history 的 layout 独立按 history version 跟踪。全局 history 与 previous depth 依赖同一 graphics queue 的 submission 顺序和显式 barrier，不增加 CPU wait。
+- swapchain color、不保留内容的非 TAA depth 和 MSAA HDR 每帧以 `eUndefined` 作为旧 layout；原生 HDR 与 TAA 资源跟踪最后一次 sampled/attachment layout，供下一次复用。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 
-## 未来 pass 边界
+## 当前 pass 边界
 
 目标 frame 结构应逐步演进为：
 

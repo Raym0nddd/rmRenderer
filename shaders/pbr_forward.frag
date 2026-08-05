@@ -25,9 +25,12 @@ layout(location = 1) centroid in vec3 inNormal;
 layout(location = 2) in vec2 inUV;
 layout(location = 3) centroid in vec3 inTangent;
 layout(location = 4) centroid in vec3 inBitangent;
+layout(location = 5) in vec4 inCurrentClip;
+layout(location = 6) in vec4 inPreviousClip;
 
 // Frag output
 layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec2 outMotion;
 
 // Push Constants
 layout(push_constant) uniform PushConstants
@@ -42,6 +45,8 @@ layout(std140, set = 0, binding = 0) uniform UniformBufferObject
     vec3 cameraPos;
     mat4 view;
     mat4 proj;
+    mat4 currentViewProjection;
+    mat4 previousViewProjection;
     uint iblPrefilterMipLevels;
 };
 
@@ -411,4 +416,14 @@ void main()
 
     vec3 color = ambient + Lo + emissive;
     outColor = vec4(color, 1.0);
+
+    outMotion = vec2(0.0);
+    if (inCurrentClip.w > 0.0 && inPreviousClip.w > 0.0)
+    {
+        vec2 currentNdc = inCurrentClip.xy / inCurrentClip.w;
+        vec2 previousNdc = inPreviousClip.xy / inPreviousClip.w;
+        vec2 currentUv = currentNdc * 0.5 + 0.5;
+        vec2 previousUv = previousNdc * 0.5 + 0.5;
+        outMotion = previousUv - currentUv;
+    }
 }

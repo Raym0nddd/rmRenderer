@@ -18,7 +18,7 @@
 shadow passes
     -> scene rendering branch
         None / FXAA: native-resolution single-sample HDR
-        TAA: jittered native-resolution HDR + motion/depth -> temporal resolve
+        TAA: jittered native-resolution HDR + motion/current/previous depth -> temporal resolve
         MSAA: native-resolution multisample HDR/depth -> inline color resolve
     -> native-resolution single-sample HDR
     -> exposure + tone mapping
@@ -35,9 +35,9 @@ TAA 与 MSAA 都在 tone mapping 前产出 native-resolution 单采样 HDR；FXA
 
 | 资源/模块 | 所有者 | Format/采样 | 生产者 | 消费者 |
 |---|---|---|---|---|
-| native HDR targets | `ForwardRenderer`，每个 in-flight frame 一份 | `R16G16B16A16_SFLOAT`、native extent、1 sample | Forward、未来 TAA 或 MSAA resolve | Tone Mapping |
+| native HDR targets | `ForwardRenderer`，每个 in-flight frame 一份 | `R16G16B16A16_SFLOAT`、native extent、1 sample | Forward 或 MSAA resolve | TAA 或 Tone Mapping |
 | MSAA HDR/depth targets | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | native extent、优先 4 samples | Forward + Skybox | inline color resolve；depth baseline 不 resolve |
-| TAA motion/history | frame/history resource 层，仅 TAA 模式 | native extent、单采样 | Forward/TAA | TAA resolve |
+| TAA motion/depth/history | motion/depth 按 frame slot，history 为全局双版本，仅 TAA 模式 | native extent、单采样 | Forward/TAA | TAA resolve |
 | HDR sampled views / sampler | views：`ForwardRenderer`；sampler：`ToneMappingPass` | 2D view、linear、clamp-to-edge、无 mip | 同上 | Post-process fragment |
 | `ToneMappingPass` | `ForwardRenderer` | fullscreen triangle | native single-sample HDR | LDR intermediate 或 swapchain |
 | LDR intermediate | `ForwardRenderer`，仅 FXAA 模式 | 首版 `R8G8B8A8_UNORM`、linear | Tone Mapping | FXAA |
@@ -50,11 +50,11 @@ None 分支的原生 HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`�
 
 ## Post-AA HDR 边界
 
-`Post-AA HDR` 是各 AA 分支交给 Tone Mapping 的逻辑契约，不是固定新增的 pass，也不要求专门的 `SceneHdrOutput` 结构体。当前 None 分支直接写 `SceneFrameTargets::nativeHdr`，MSAA 分支在 `vkCmdEndRendering` 对应的结束操作中 resolve 到同一 target；Tone Mapping 始终按 `currentFrame` 读取这组 view。未来 TAA 只需让 frame orchestration 选择 temporal resolve 输出作为 Tone Mapping 输入，FXAA 则位于 Tone Mapping 之后，因此无需推翻现有 HDR 资源接口。
+`Post-AA HDR` 是各 AA 分支交给 Tone Mapping 的逻辑契约，不是固定新增的 pass，也不要求专门的 `SceneHdrOutput` 结构体。None 分支直接使用 `SceneFrameTargets::nativeHdr`，MSAA 分支在 `vkCmdEndRendering` 对应的结束操作中 resolve 到同一 target，TAA 分支使用当前 temporal history-write 输出；frame orchestration 每帧通过 `PassImageBinding` 选择 Tone Mapping input。FXAA 位于 Tone Mapping 之后。
 
-## 下一阶段：最小 Pass 资源契约
+## 最小 Pass 资源契约
 
-TAA/FXAA 会让后处理的实际输入或输出 `imageView` 随 active mode、history ping-pong 和 `currentFrame` 改变。下一阶段应先引入类似 RDG pass input/output、但仍保持手工编排的最小资源契约：
+TAA/FXAA 会让后处理的实际输入或输出 `imageView` 随 active mode、history ping-pong 和 `currentFrame` 改变。当前使用类似 RDG pass input/output、但仍保持手工编排的最小资源契约：
 
 - frame/resource 层继续拥有 `GPUImage`、view、sampler 和生命周期；pass 只接收非拥有的逐帧资源绑定。
 - pass 的 record 接口显式接收本次执行的 input/output。绑定至少能表达实际 image/view、subresource、extent、format、sample count、读写语义和期望 layout；输出还要表达 load/store/clear。
@@ -71,7 +71,7 @@ selected scene/AA branch
     -> optional FXAAPass::record(input LDR, output swapchain)
 ```
 
-该最小资源契约已经由 FXAA 实现验证：descriptor 采用 per-frame set，在对应 frame fence 完成后比较本次 `PassImageBinding::imageView`；只有首次绑定、view 改变或资源重建失效后才执行 descriptor write。它仍不包含资源别名、pass culling、自动调度或隐式资源所有权；TAA 可以沿用相同 binding，但 history 的跨帧状态与 descriptor 组合需独立设计。
+该最小资源契约已经由 FXAA 与 TAA 接入：descriptor 采用 per-frame set，在对应 frame fence 完成后比较本次 `PassImageBinding::imageView`；只有首次绑定、view 改变或资源重建失效后才执行 descriptor write。TAA 的 history version 选择、layout tracking 和 invalidation 保持在 `ForwardRenderer`，契约仍不包含资源别名、pass culling、自动调度或隐式资源所有权。
 
 ## Tone Mapping Baseline
 

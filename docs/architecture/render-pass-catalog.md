@@ -9,13 +9,14 @@
 | Directional shadow | graphics | scene vertex/index、model、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowPass` |
 | Point shadow | graphics | scene vertex/index、model、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowPass` |
 | Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
-| Forward opaque | graphics | scene/material/IBL/light/shadow/camera | 单采样或多采样 HDR color、匹配 sample count 的 depth | color/depth attachment | `ForwardLightingPass` |
-| Skybox | graphics | environment cubemap、inverse camera matrices | 同一 scene HDR color；MSAA 模式结束时一起 resolve | color attachment | `SkyboxPass` |
-| Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | None/MSAA：swapchain；FXAA：per-frame linear LDR | shader read -> color attachment | `ToneMappingPass` |
+| Forward opaque | graphics | scene/material/IBL/light/shadow/camera；TAA 时含 jittered projection 与 current/previous unjittered VP | 单采样或多采样 HDR color、匹配 sample count 的 depth；TAA 时含 motion MRT | color/depth attachment | `ForwardLightingPass` |
+| Skybox | graphics | environment cubemap、inverse current jittered rotation-only VP、current-to-previous unjittered rotation-only clip transform | 同一 scene HDR color；MSAA 模式结束时一起 resolve；TAA 时写 rotation-only motion | color attachment | `SkyboxPass` |
+| TAA resolve | graphics | sampled scene-linear HDR、motion、current depth、previous history、previous temporal depth | 当前 temporal frame 的 HDR history | sampled read -> color attachment -> sampled read | `TaaPass` |
+| Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | None/MSAA/TAA：swapchain；FXAA：per-frame linear LDR | shader read -> color attachment | `ToneMappingPass` |
 | FXAA | graphics | sampled `R8G8B8A8_UNORM` linear LDR、inverse resolution、thresholds | swapchain color | shader read -> color attachment | `FXAAPass` |
 | Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
 
-`ForwardRenderer` 持有并按固定顺序调用 shadow、forward、skybox、tone mapping 和 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；resolve 完成后，`ForwardRenderer` 对原生 HDR 记录 color-write 到 sampled-read barrier，再进入 Tone Mapping。
+`ForwardRenderer` 持有并按固定顺序调用 shadow、forward、skybox、可选 TAA、tone mapping 和可选 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；TAA、Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；TAA resolve 则是 tone mapping 前独立的 scene-linear HDR pass。
 
 当前类名中的 `Pass` 表示逻辑录制阶段，不保证与 dynamic rendering scope 或 graphics pipeline 一一对应。Forward opaque 与 Skybox 是两个逻辑阶段、各自持有 pipeline，但共享一个 scope；fullscreen post-process 各自拥有一个 scope。`PassImageBinding` 描述逐帧实际 image/view 与期望 usage，`DynamicRenderingScope` 负责 attachment、render area、load/store/resolve，pipeline 只保存与 scope 兼容的 format/sample count/view mask 等状态。固定 frame orchestration 仍显式记录 Synchronization2 barrier。
 

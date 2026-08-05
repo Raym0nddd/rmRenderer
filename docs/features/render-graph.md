@@ -127,7 +127,7 @@ graphics pipeline
 
 1. 已完成：从 Tone Mapping/FXAA 建立逐帧 pass input/output binding，不改变资源所有权和固定执行顺序。
 2. 已完成：分离 logical pass/render phase、dynamic rendering scope 与 pipeline compatibility signature，并覆盖共享 scene scope 与独立 fullscreen scopes。
-3. 下一步：在 TAA 接入时扩展 motion/depth/history usage，并对固定顺序做 dependency validation。
+3. 已完成：TAA 扩展 motion/current depth/previous depth/history usage，并保持固定顺序下的显式 dependency。
 4. 后续增加 Debug-only scope/pipeline rendering signature 核对，不改变 Release draw 路径。
 5. 再生成可审计的 Synchronization2 barrier，并与手工 barrier 做 RenderDoc/Validation 对照。
 6. RDG 资源模型稳定后，按上述阶段迁移到系统级 bindless/global descriptor indexing。

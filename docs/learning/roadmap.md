@@ -60,7 +60,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 学习目标：比较覆盖率多采样、单帧屏幕空间边缘滤波与时间重建的质量、稳定性、资源和性能成本。
 
 - [ ] FXAA：代码已在 tone-mapped linear/LDR color 上实现边缘检测、方向性端点搜索与 sub-pixel blend；待 build、Validation Layer、RenderDoc、视觉和性能验证后完成验收。
-- [ ] TAA：在 tone mapping 前处理 jittered HDR color、depth、motion vector 和 history。
+- [ ] TAA：baseline 已在 tone mapping 前接入 jittered HDR color、depth、motion vector 和双 history；待 build、Validation Layer、RenderDoc、视觉与性能验证。
 - [ ] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
 - [ ] 提供互斥的 `None / FXAA / TAA / MSAA` 运行模式；baseline 不叠加多种 AA。
 - [ ] TAA 支持 resize、camera cut、场景重载、算法切换时的 history invalidation。

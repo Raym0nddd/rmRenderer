@@ -6,6 +6,7 @@
 #include "renderer/pipeline/graphics_pipeline.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
 
+#include <cstddef>
 #include <vector>
 
 namespace rmRenderer
@@ -34,7 +35,12 @@ namespace rmRenderer
         };
 
         void setup(const SetupInfo &setupInfo);
-        void updateFrameData(uint32_t frameIndex, const Camera &camera);
+        void updateFrameData(
+            uint32_t frameIndex,
+            const Camera &camera,
+            const glm::mat4 &jitteredProjection,
+            const glm::mat4 &currentViewProjection,
+            const glm::mat4 &previousViewProjection);
         void record(const RecordInfo &recordInfo);
         void rebuildPipeline(const PipelineRenderingConfig &renderingConfig);
         void cleanup();
@@ -45,8 +51,18 @@ namespace rmRenderer
             glm::vec3 cameraPos{};
             alignas(16) glm::mat4 view{1.0f};
             alignas(16) glm::mat4 proj{1.0f};
-            alignas(16) uint32_t iblPrefilterMipLevels = 0;
+            alignas(16) glm::mat4 currentViewProjection{1.0f};
+            alignas(16) glm::mat4 previousViewProjection{1.0f};
+            uint32_t iblPrefilterMipLevels = 0;
         };
+
+        static_assert(offsetof(UBOData, cameraPos) == 0);
+        static_assert(offsetof(UBOData, view) == 16);
+        static_assert(offsetof(UBOData, proj) == 80);
+        static_assert(offsetof(UBOData, currentViewProjection) == 144);
+        static_assert(offsetof(UBOData, previousViewProjection) == 208);
+        static_assert(offsetof(UBOData, iblPrefilterMipLevels) == 272);
+        static_assert(sizeof(UBOData) == 288);
 
         struct UBOHandle
         {
