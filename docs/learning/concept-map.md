@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Frame in flight | CPU 如何安全地领先 GPU | `Renderer::drawFrame` | timeline semaphore、多队列 |
 | Resource ownership | 谁创建、使用、同步、销毁 | `App::cleanup`、各 `cleanup()` | deferred destruction、RDG transient resources |
-| Input routing | 谁采集 GLFW 输入，谁决定 Camera、Renderer 与 Editor 是否消费 | 当前 Camera 直接查询 GLFW | `docs/learning/roadmap.md` 目标 2 |
+| Input routing | 谁采集 GLFW 输入，谁决定 Camera、Renderer 与 Editor 是否消费 | `InputSystem` 采集并发布帧状态，`App::processInput` 映射当前 Camera/AA 交互 | `docs/features/input-system.md`、后续 Editor capture |
 | Dynamic rendering | 不使用传统 render pass 对象如何声明 attachments | `ForwardRenderer::recordCmd` 与现有 pass classes | HDR/Post-process、deferred render graph |
 | Descriptor set | Shader 如何访问 buffer/image/sampler | `ForwardLightingPass::createDescriptorSetLayouts`、`ShadowResources` | descriptor indexing、bindless |
 | CPU/GPU layout | C++ 数据如何匹配 GLSL | `light.hpp`、`shadow.hpp`、common shaders | reflection、自动校验 |

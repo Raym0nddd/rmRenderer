@@ -59,7 +59,7 @@ MSAA color/depth image 按 `MaxFramesInFlight` 分配并由 `currentFrame` 索�
 
 ## 配置与 Shader 插值约定
 
-- `include/renderer/anti_aliasing.hpp` 只定义 AA mode 与 MSAA sample count。`ForwardRenderer` 分别保存 requested/active 两份同类型设置，用于表达设备能力 fallback，不再引入额外的 ActiveState 或 FramePlan。`AppInitInfo` 不携带 AA；当前测试入口在 `App::initRenderer()` 创建 renderer 后直接调用 `setAntiAliasingSettings`。`PipelineRenderingConfig` 位于 pipeline 目录，只描述 color/depth/stencil format、sample count 与 view mask，可供 Forward、Skybox、Tone Mapping 以及后续 pass 复用。
+- `include/renderer/anti_aliasing.hpp` 只定义 AA mode 与 MSAA sample count。`ForwardRenderer` 分别保存 requested/active 两份同类型设置，用于表达设备能力 fallback，不再引入额外的 ActiveState 或 FramePlan。`AppInitInfo` 不携带 AA；当前测试入口在 `App::initRenderer()` 创建 renderer 后直接调用 `setAntiAliasingSettings`，运行时由 App 输入映射使用数字键 `1/2/3/4` 选择 None、请求 4x 的 MSAA、FXAA 或 TAA。`PipelineRenderingConfig` 位于 pipeline 目录，只描述 color/depth/stencil format、sample count 与 view mask，可供 Forward、Skybox、Tone Mapping 以及后续 pass 复用。
 - `pbr_forward` 的 world position、normal、tangent、bitangent 在 VS/FS 两端统一使用 `centroid`，避免 MSAA coverage 仍存在但默认插值点落在三角形外部时产生外插值。单采样、FXAA 或 TAA 模式下 `centroid` 的有效结果等同普通平滑插值，不需要切换 Shader 变体。
 - UV 保持默认 smooth 插值：纹理采样依赖导数进行 mip LOD，统一改成 centroid 可能让边缘处导数不连续。若以后发现特定 alpha-tested/material 路径确有 UV 外插值问题，应只为该路径增加受控 Shader variant，而不是全局切换所有 varying。
 
@@ -72,7 +72,7 @@ MSAA color/depth image 按 `MaxFramesInFlight` 分配并由 `currentFrame` 索�
 
 ## 分阶段实现
 
-1. 已实现：查询共同 sample count、记录请求/实际状态，并提供 `None / MSAA` 切换。
+1. 已实现：查询共同 sample count、记录请求/实际状态，并将 MSAA 接入四种 AA mode 的运行时选择。
 2. 已实现：创建 per-frame MSAA HDR/depth targets，接入 Forward/Skybox pipeline sample count 和 inline color resolve。
 3. 待验证：resize、mode switch、unsupported fallback 和资源清理。
 4. 在 AA Test Scene 中比较斜边、细栅栏、球体内部高光和相机移动。

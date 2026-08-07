@@ -7,9 +7,9 @@
 #include "light/shadow_resources.hpp"
 
 #include "renderer/anti_aliasing.hpp"
-#include "renderer/base_renderer.hpp"
 #include "renderer/forward_renderer.hpp"
 
+#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
@@ -24,6 +24,10 @@ namespace rmRenderer
         try
         {
             isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
+            if (!isWindowInitialized || !initInput())
+            {
+                throw std::runtime_error("Failed to initialize the window input system.");
+            }
             initVulkan();
             UploadManager::getInstance().init();
 
@@ -46,9 +50,20 @@ namespace rmRenderer
     {
         try
         {
+            double previousTime = glfwGetTime();
             while (glfwWindowShouldClose(window) == GLFW_FALSE)
             {
+                const double currentTime = glfwGetTime();
+                const float deltaTime = std::clamp(
+                    static_cast<float>(currentTime - previousTime),
+                    0.0f,
+                    0.1f);
+                previousTime = currentTime;
+
+                inputSystem.beginFrame();
                 glfwPollEvents();
+                const InputState &inputState = inputSystem.publishFrame();
+                processInput(inputState, deltaTime);
                 renderer->drawFrame();
             }
         }
@@ -66,11 +81,107 @@ namespace rmRenderer
             lightResources,
             shadowResources);
         forwardRenderer->setAntiAliasingSettings({
-            .mode = AntiAliasingMode::Taa,
+            .mode = AntiAliasingMode::None,
         });
         forwardRenderer->setup();
         renderer = std::move(forwardRenderer);
         return true;
+    }
+
+    void App::processInput(
+        const InputState &inputState,
+        float deltaTime)
+    {
+        if (!renderer)
+        {
+            return;
+        }
+
+        if (!inputState.focused)
+        {
+            inputSystem.setCursorCaptured(false);
+            return;
+        }
+
+        if (inputState.isKeyPressed(GLFW_KEY_C))
+        {
+            const Camera::Mode nextMode =
+                renderer->getCameraMode() == Camera::Mode::Free
+                    ? Camera::Mode::Orbit
+                    : Camera::Mode::Free;
+            renderer->setCameraMode(nextMode);
+        }
+
+        const AntiAliasingMode activeAntiAliasingMode =
+            renderer->getActiveAntiAliasingSettings().mode;
+        AntiAliasingMode requestedAntiAliasingMode =
+            activeAntiAliasingMode;
+        if (inputState.isKeyPressed(GLFW_KEY_1))
+        {
+            requestedAntiAliasingMode = AntiAliasingMode::None;
+        }
+        else if (inputState.isKeyPressed(GLFW_KEY_2))
+        {
+            requestedAntiAliasingMode = AntiAliasingMode::Msaa;
+        }
+        else if (inputState.isKeyPressed(GLFW_KEY_3))
+        {
+            requestedAntiAliasingMode = AntiAliasingMode::Fxaa;
+        }
+        else if (inputState.isKeyPressed(GLFW_KEY_4))
+        {
+            requestedAntiAliasingMode = AntiAliasingMode::Taa;
+        }
+
+        // Ignore repeated selection so it does not rebuild AA resources or log.
+        if (requestedAntiAliasingMode != activeAntiAliasingMode)
+        {
+            renderer->setAntiAliasingSettings({
+                .mode = requestedAntiAliasingMode,
+                .msaaSamples = vk::SampleCountFlagBits::e4,
+            });
+        }
+
+        const Camera::Mode cameraMode = renderer->getCameraMode();
+        const bool primaryMouseDown =
+            inputState.isMouseButtonDown(GLFW_MOUSE_BUTTON_LEFT);
+        const bool secondaryMouseDown =
+            inputState.isMouseButtonDown(GLFW_MOUSE_BUTTON_RIGHT);
+        const bool shouldCaptureCursor =
+            cameraMode == Camera::Mode::Free
+                ? secondaryMouseDown
+                : primaryMouseDown || secondaryMouseDown;
+        const bool captureChanged =
+            inputSystem.setCursorCaptured(shouldCaptureCursor);
+
+        CameraControlInput cameraInput{};
+        cameraInput.movement.x =
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_D)) -
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_A));
+        cameraInput.movement.y =
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_Q)) -
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_E));
+        cameraInput.movement.z =
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_W)) -
+            static_cast<float>(inputState.isKeyDown(GLFW_KEY_S));
+        cameraInput.fastMove =
+            inputState.isKeyDown(GLFW_KEY_LEFT_SHIFT) ||
+            inputState.isKeyDown(GLFW_KEY_RIGHT_SHIFT);
+        cameraInput.pointerDelta = captureChanged
+            ? glm::vec2(0.0f)
+            : glm::vec2(
+                  static_cast<float>(inputState.cursorDelta.x),
+                  -static_cast<float>(inputState.cursorDelta.y));
+        cameraInput.zoomDelta =
+            static_cast<float>(inputState.scrollDelta.y);
+        cameraInput.rotateView =
+            cameraMode == Camera::Mode::Free
+                ? secondaryMouseDown
+                : primaryMouseDown;
+        cameraInput.panView =
+            cameraMode == Camera::Mode::Orbit && secondaryMouseDown;
+
+        renderer->updateCamera(cameraInput, deltaTime);
     }
 
     bool App::initLighting()
@@ -120,6 +231,26 @@ namespace rmRenderer
         return true;
     }
 
+    bool App::initInput()
+    {
+        if (!inputSystem.init(window))
+        {
+            return false;
+        }
+
+        previousKeyCallback = glfwSetKeyCallback(window, keyCallback);
+        previousMouseButtonCallback =
+            glfwSetMouseButtonCallback(window, mouseButtonCallback);
+        previousCursorPositionCallback =
+            glfwSetCursorPosCallback(window, cursorPositionCallback);
+        previousScrollCallback =
+            glfwSetScrollCallback(window, scrollCallback);
+        previousFocusCallback =
+            glfwSetWindowFocusCallback(window, focusCallback);
+        isInputInitialized = true;
+        return true;
+    }
+
     bool App::initVulkan()
     {
         if (!isWindowInitialized)
@@ -160,6 +291,8 @@ namespace rmRenderer
         // clean Vulkan resources first, as they may depend on the window
         VulkanManager::getInstance().cleanup();
 
+        cleanupInput();
+
         if (window)
         {
             glfwDestroyWindow(window);
@@ -174,5 +307,117 @@ namespace rmRenderer
 
         LOG_INFO("Window and GLFW resources cleaned up successfully");
         return true;
+    }
+
+    void App::cleanupInput()
+    {
+        if (!isInputInitialized || window == nullptr)
+        {
+            return;
+        }
+
+        inputSystem.cleanup();
+        glfwSetKeyCallback(window, previousKeyCallback);
+        glfwSetMouseButtonCallback(window, previousMouseButtonCallback);
+        glfwSetCursorPosCallback(window, previousCursorPositionCallback);
+        glfwSetScrollCallback(window, previousScrollCallback);
+        glfwSetWindowFocusCallback(window, previousFocusCallback);
+
+        previousKeyCallback = nullptr;
+        previousMouseButtonCallback = nullptr;
+        previousCursorPositionCallback = nullptr;
+        previousScrollCallback = nullptr;
+        previousFocusCallback = nullptr;
+        isInputInitialized = false;
+    }
+
+    void App::keyCallback(
+        GLFWwindow *window,
+        int key,
+        int scancode,
+        int action,
+        int mods)
+    {
+        App *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+        if (app == nullptr)
+        {
+            return;
+        }
+
+        if (app->previousKeyCallback != nullptr)
+        {
+            app->previousKeyCallback(window, key, scancode, action, mods);
+        }
+        app->inputSystem.handleKey(key, action);
+    }
+
+    void App::mouseButtonCallback(
+        GLFWwindow *window,
+        int button,
+        int action,
+        int mods)
+    {
+        App *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+        if (app == nullptr)
+        {
+            return;
+        }
+
+        if (app->previousMouseButtonCallback != nullptr)
+        {
+            app->previousMouseButtonCallback(window, button, action, mods);
+        }
+        app->inputSystem.handleMouseButton(button, action);
+    }
+
+    void App::cursorPositionCallback(
+        GLFWwindow *window,
+        double x,
+        double y)
+    {
+        App *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+        if (app == nullptr)
+        {
+            return;
+        }
+
+        if (app->previousCursorPositionCallback != nullptr)
+        {
+            app->previousCursorPositionCallback(window, x, y);
+        }
+        app->inputSystem.handleCursorPosition(x, y);
+    }
+
+    void App::scrollCallback(
+        GLFWwindow *window,
+        double xOffset,
+        double yOffset)
+    {
+        App *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+        if (app == nullptr)
+        {
+            return;
+        }
+
+        if (app->previousScrollCallback != nullptr)
+        {
+            app->previousScrollCallback(window, xOffset, yOffset);
+        }
+        app->inputSystem.handleScroll(xOffset, yOffset);
+    }
+
+    void App::focusCallback(GLFWwindow *window, int focused)
+    {
+        App *app = static_cast<App *>(glfwGetWindowUserPointer(window));
+        if (app == nullptr)
+        {
+            return;
+        }
+
+        if (app->previousFocusCallback != nullptr)
+        {
+            app->previousFocusCallback(window, focused);
+        }
+        app->inputSystem.handleFocus(focused == GLFW_TRUE);
     }
 } // namespace rmRenderer

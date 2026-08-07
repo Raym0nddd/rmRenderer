@@ -24,14 +24,14 @@ The project favors visible data flow and verifiable milestones over production-s
 - Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
 - Pass/Pipeline responsibility baseline: `ForwardRenderer` schedules pass objects, while each pass owns its pipeline state and recording details.
 - Per-swapchain floating-point HDR color targets and an independent fullscreen `ToneMappingPass` with fixed exposure, Reinhard, and sRGB output handling.
+- App-owned frame input state with Free/Orbit Camera controls and runtime-selectable None/MSAA/FXAA/TAA modes.
 
 ## Current Focus
 
 The initial Pass/Pipeline abstraction is complete and is no longer a near-term roadmap milestone. The current sequence is:
 
 ```text
-HDR + tone mapping
-    -> selectable FXAA and TAA
+App input baseline and selectable AA validation
     -> EnTT World + JSON scenes
     -> ImGui transform editor
     -> reference-render validation
@@ -63,6 +63,10 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 - `$review-rendering-change`: explicitly requested teaching-oriented understanding checks.
 
 ## Documentation
+
+### Usage
+
+- [Input and interaction controls](docs/features/input-system.md)
 
 ### Architecture
 

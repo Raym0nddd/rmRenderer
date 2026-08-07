@@ -51,7 +51,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 - [ ] 记录按键与鼠标按钮的 `down / pressed / released` 状态，以及每帧 cursor delta、scroll delta 和窗口 focus。
 - [ ] 在 `glfwPollEvents()` 前清理瞬时状态，事件轮询后生成当帧只读输入状态；不跨帧保存事件裸指针。
 - [ ] App 或上层控制器把用户意图显式转换为 Camera 操作与 Renderer 设置；Renderer 不直接依赖 GLFW key code。
-- [ ] 首批接入自由/轨道 Camera 与 `None / MSAA` 运行时切换，验证持续输入、单次触发、失焦和恢复行为。
+- [ ] 首批接入自由/轨道 Camera 与 `None / MSAA / FXAA / TAA` 运行时选择，验证持续输入、单次触发、失焦和恢复行为。
 - [ ] 为 Editor 保留输入路由策略：UI capture、viewport hover/focus 可阻止输入继续传给 Camera/Renderer，但 baseline 不提前引入通用事件总线、action mapping、gamepad 或文本输入系统。
 - [ ] cleanup 时恢复 callback/输入模式，确保 window 销毁前不残留指向 App、Camera 或 Editor 的悬空用户数据。
 

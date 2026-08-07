@@ -70,7 +70,7 @@ FXAA 接入前先让 fullscreen post-process 使用显式的逐帧 input/output�
 
 ## 分阶段实现与验证
 
-1. Baseline：已实现可选择的 `None / FXAA`；当前 AA 测试场景默认选择 FXAA，仍需用斜边、细线与高对比棋盘完成运行时验证。
+1. Baseline：已实现四种 AA mode 的运行时选择；当前 App 默认选择 None，仍需用斜边、细线与高对比棋盘完成 FXAA 运行时验证。
 2. 正确性：可视化 luma、edge direction 和最终 offset。
 3. 质量：测试低对比边缘、纹理细节和 UI，调整默认阈值。
 4. 性能：记录 FXAA pass GPU timestamp、纹理采样数和分辨率。

@@ -9,8 +9,6 @@
 #include "util/math_util.hpp"
 #include "vulkan_manager.hpp"
 
-#include <GLFW/glfw3.h>
-
 #include <algorithm>
 #include <array>
 #include <string>
@@ -18,6 +16,26 @@
 
 namespace rmRenderer
 {
+    namespace
+    {
+        const char *getAntiAliasingModeName(AntiAliasingMode mode)
+        {
+            switch (mode)
+            {
+            case AntiAliasingMode::None:
+                return "None";
+            case AntiAliasingMode::Msaa:
+                return "MSAA";
+            case AntiAliasingMode::Fxaa:
+                return "FXAA";
+            case AntiAliasingMode::Taa:
+                return "TAA";
+            }
+
+            return "Unknown";
+        }
+    } // namespace
+
     void ForwardRenderer::setup()
     {
         Renderer::setup();
@@ -985,18 +1003,6 @@ namespace rmRenderer
         VK_CHECK(result);
     }
 
-    void ForwardRenderer::drawFrame()
-    {
-        static float lastFrameTime = 0.0f;
-        const float currentFrameTime =
-            static_cast<float>(glfwGetTime());
-        const float deltaTime = currentFrameTime - lastFrameTime;
-        lastFrameTime = currentFrameTime;
-
-        Renderer::drawFrame();
-        camera.update(deltaTime);
-    }
-
     void ForwardRenderer::cleanup()
     {
         VulkanManager::getInstance().waitIdle();
@@ -1028,6 +1034,24 @@ namespace rmRenderer
         iblResource = {};
 
         Renderer::cleanup();
+    }
+
+    void ForwardRenderer::updateCamera(
+        const CameraControlInput &input,
+        float deltaTime)
+    {
+        camera.update(input, deltaTime);
+    }
+
+    void ForwardRenderer::setCameraMode(Camera::Mode mode)
+    {
+        if (camera.getMode() == mode)
+        {
+            return;
+        }
+
+        camera.setMode(mode);
+        invalidateTemporalHistory();
     }
 
     void ForwardRenderer::setAntiAliasingSettings(
@@ -1210,6 +1234,10 @@ namespace rmRenderer
         {
             rebuildDependentPipelines();
         }
+
+        LOG_INFO(
+            "Anti-aliasing mode changed to {}.",
+            getAntiAliasingModeName(activeAntiAliasingSettings.mode));
     }
 
     PipelineRenderingConfig

@@ -5,27 +5,34 @@
 ## CPU 主循环
 
 ```text
-glfwPollEvents()
-    -> ForwardRenderer::drawFrame()
-        -> Renderer::drawFrame()
-            -> skip minimized window
-            -> wait current-frame fence
-            -> reset current-frame fence
-            -> acquire swapchain image
-            -> ForwardRenderer::recordCmd()
-                -> ShadowPass
-                -> ForwardLightingPass
-                -> SkyboxPass
-                -> optional TaaPass
-                -> ToneMappingPass
-                -> optional FXAAPass
-            -> graphics queue submit
-            -> present queue present
-            -> advance currentFrame modulo 2
-        -> update camera for the next frame
+App::run()
+    -> calculate clamped delta time
+    -> InputSystem::beginFrame()
+    -> glfwPollEvents()
+        -> App GLFW callbacks
+        -> InputSystem pending state
+    -> InputSystem::publishFrame()
+    -> App::processInput()
+        -> update Camera for this frame
+        -> optional Camera mode / AA mode change
+    -> Renderer::drawFrame()
+        -> skip minimized window
+        -> wait current-frame fence
+        -> reset current-frame fence
+        -> acquire swapchain image
+        -> ForwardRenderer::recordCmd()
+            -> ShadowPass
+            -> ForwardLightingPass
+            -> SkyboxPass
+            -> optional TaaPass
+            -> ToneMappingPass
+            -> optional FXAAPass
+        -> graphics queue submit
+        -> present queue present
+        -> advance currentFrame modulo 2
 ```
 
-当前 camera 在本帧提交后更新，因此录制时使用的是上一次更新后的 camera 状态。
+Camera 在 command recording 前消费当帧发布的输入，因此 shadow、forward、skybox 与 motion vector 使用同一份当前 Camera 状态。`ForwardRenderer` 在帧末保存 current view-projection，供下一帧 TAA motion 使用。
 
 ## Command buffer 录制顺序
 

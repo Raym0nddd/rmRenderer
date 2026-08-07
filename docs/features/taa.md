@@ -16,7 +16,7 @@
 
 - 已实现 16-sample Halton(2,3) projection jitter、静态物体的 camera motion、Skybox rotation-only motion、3x3 closest-depth motion 选择、RGB neighborhood clamp 和固定 history weight resolve。
 - 已实现 per-frame motion/sampleable current/previous depth、全局双 HDR history、前景/背景 history 分类拒绝（混合轮廓邻域允许 accumulation）、同 graphics queue 上的显式 Synchronization2 barrier，以及 resize/AA mode/resource rebuild history invalidation。
-- `ForwardRenderer::invalidateTemporalHistory()` 为 camera cut 和场景重载提供显式失效入口；当前 App 测试分支默认选择 TAA。
+- `ForwardRenderer::invalidateTemporalHistory()` 为 camera cut、Camera mode 切换和场景重载提供显式失效入口；当前 App 输入 baseline 默认选择 None，并使用数字键 `1/2/3/4` 选择 None、MSAA、FXAA 或 TAA。
 - 尚未实现 previous object transform、同类 geometry 的精细 depth disocclusion test、透明/reactive mask、YCoCg/variance clip、Catmull-Rom history sampling、锐化或 temporal upscaling。
 
 ## 目标数据流

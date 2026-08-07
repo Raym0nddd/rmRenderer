@@ -6,11 +6,12 @@
 
 | 模块 | 当前职责 | 主要所有权 |
 |---|---|---|
-| `App` | 初始化窗口、Vulkan、上传系统、场景、光照、阴影和 Renderer；运行主循环；按依赖逆序清理 | `RenderScene`、`LightingResources`、`ShadowResources`、`Renderer` |
+| `App` | 初始化窗口、输入、Vulkan、上传系统、场景、光照、阴影和 Renderer；发布帧输入并映射 Camera/AA 交互；按依赖逆序清理 | `InputSystem`、`RenderScene`、`LightingResources`、`ShadowResources`、`ForwardRenderer` |
+| `InputSystem` | 累计 GLFW keyboard/mouse/cursor/scroll/focus callback，发布帧级只读状态并管理 cursor capture | pending input state、published frame state |
 | `VulkanManager` | 创建 Vulkan 1.3 instance/device/swapchain/queue/command pool/VMA；提交与 present；swapchain 生命周期回调；debug utils | Vulkan device 级对象和 swapchain |
 | `UploadManager` | 使用 transfer queue、staging buffer 和一次性 command buffer 上传 buffer/image 数据 | 上传命令与 staging buffer |
 
-`App` 是当前最高层生命周期所有者。清理顺序是 Renderer、Shadow/Lighting、Mipmap、RenderScene、UploadManager、VulkanManager、GLFW，保证 GPU 资源在 device 销毁前释放。
+`App` 是当前最高层生命周期所有者。清理顺序是 Renderer、Shadow/Lighting、Mipmap、RenderScene、UploadManager、VulkanManager、InputSystem、GLFW，保证 GPU 资源在 device 销毁前释放，并在 window 销毁前恢复 cursor mode 和 GLFW callbacks。
 
 ## 场景与 GPU 输入
 
@@ -49,6 +50,7 @@ GLTFLoader / GeometryFactory
 
 ```text
 App
+├── InputSystem
 ├── VulkanManager
 ├── UploadManager
 ├── RenderScene

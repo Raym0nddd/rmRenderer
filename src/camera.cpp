@@ -1,29 +1,9 @@
 #include "camera.hpp"
-#include "macro.hpp"
-#include "vulkan_manager.hpp"
-#include <GLFW/glfw3.h>
 #include <algorithm>
 #include <cmath>
 
 namespace rmRenderer
 {
-    Camera *Camera::activeScrollCamera = nullptr;
-    GLFWwindow *Camera::scrollCallbackWindow = nullptr;
-    Camera::ScrollCallback Camera::previousScrollCallback = nullptr;
-
-    void Camera::cameraScrollCallback(GLFWwindow *window, double xoffset, double yoffset)
-    {
-        if (previousScrollCallback != nullptr)
-        {
-            previousScrollCallback(window, xoffset, yoffset);
-        }
-
-        if (activeScrollCamera != nullptr)
-        {
-            activeScrollCamera->addScrollOffset(static_cast<float>(yoffset));
-        }
-    }
-
     Camera::Camera(float fov, float aspectRatio, float nearPlane, float farPlane)
         : fov(fov),
           aspectRatio(aspectRatio),
@@ -39,11 +19,6 @@ namespace rmRenderer
         orbitTarget = position + front;
         orbitDistance = glm::length(orbitTarget - position);
         updateViewProjectionMatrix();
-    }
-
-    Camera::~Camera()
-    {
-        unregisterScrollCallback();
     }
 
     Camera& Camera::setPosition(const glm::vec3 &pos)
@@ -89,21 +64,7 @@ namespace rmRenderer
 
     Camera& Camera::setMode(Mode mode)
     {
-        const Mode previousMode = this->mode;
         this->mode = mode;
-        isFirstMouseSample = true;
-        pendingScrollYOffset = 0.0f;
-
-        if (previousMode == Mode::Orbit && mode != Mode::Orbit)
-        {
-            GLFWwindow *window = VulkanManager::getInstance().getWindow();
-            if (window != nullptr && isCapturingMouse)
-            {
-                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            }
-            unregisterScrollCallback();
-        }
-        isCapturingMouse = false;
 
         if (mode == Mode::Orbit)
         {
@@ -138,209 +99,62 @@ namespace rmRenderer
         return *this;
     }
 
-    void Camera::collectInput(float deltaTime)
+    void Camera::applyFreeControl(
+        const CameraControlInput &input,
+        float deltaTime)
     {
-        GLFWwindow *window = VulkanManager::getInstance().getWindow();
-        if (window == nullptr)
+        if (input.rotateView)
         {
-            LOG_ERROR("Camera input update skipped: GLFW window is not initialized");
-            return;
-        }
-
-        if (mode == Mode::Orbit)
-        {
-            registerScrollCallback();
-            collectOrbitInput(window);
-            return;
-        }
-
-        collectFreeInput(window, deltaTime);
-    }
-
-    void Camera::collectFreeInput(GLFWwindow *window, float deltaTime)
-    {
-        // 1. handle mouse input to rotate view direction while RMB is held in a focused window
-        const bool shouldCaptureMouse =
-            glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE &&
-            glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-
-        if (shouldCaptureMouse && !isCapturingMouse)
-        {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-
-            double xpos, ypos;
-            glfwGetCursorPos(window, &xpos, &ypos);
-            lastCursorX = static_cast<float>(xpos);
-            lastCursorY = static_cast<float>(ypos);
-            isFirstMouseSample = false;
-            isCapturingMouse = true;
-        }
-
-        if (!shouldCaptureMouse && isCapturingMouse)
-        {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            isFirstMouseSample = true;
-            isCapturingMouse = false;
-        }
-
-        if (shouldCaptureMouse)
-        {
-            double xpos, ypos;
-            glfwGetCursorPos(window, &xpos, &ypos);
-            if (isFirstMouseSample)
-            {
-                lastCursorX = static_cast<float>(xpos);
-                lastCursorY = static_cast<float>(ypos);
-                isFirstMouseSample = false;
-            }
-
-            float xoffset = static_cast<float>(xpos) - lastCursorX;
-            float yoffset = lastCursorY - static_cast<float>(ypos); // reversed since y-coordinates go from bottom to top
-            lastCursorX = static_cast<float>(xpos);
-            lastCursorY = static_cast<float>(ypos);
-
-            yaw += xoffset * MOUSE_LOOK_SENSITIVITY;
-            pitch += yoffset * MOUSE_LOOK_SENSITIVITY;
+            yaw += input.pointerDelta.x * MOUSE_LOOK_SENSITIVITY;
+            pitch += input.pointerDelta.y * MOUSE_LOOK_SENSITIVITY;
             pitch = std::clamp(pitch, -89.0f, 89.0f);
             updateDirectionFromAngles();
         }
 
-        // 2. handle keyboard input to move the camera
-        glm::vec3 inputDirection(0.0f);
-        if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-            inputDirection += front;
-
-        if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-            inputDirection -= front;
-
-        if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-            inputDirection -= right;
-
-        if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-            inputDirection += right;
-
-        if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
-            inputDirection += WORLD_UP;
-
-        if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
-            inputDirection -= WORLD_UP;
-
+        glm::vec3 inputDirection =
+            right * input.movement.x +
+            WORLD_UP * input.movement.y +
+            front * input.movement.z;
         if (glm::length(inputDirection) > 0.0f)
+        {
             inputDirection = glm::normalize(inputDirection);
+        }
 
-        // 3. move at either normal speed or fast speed when shift is held
-        const bool isFastMoving =
-            glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-            glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
-        const float moveSpeed = isFastMoving ? FAST_MOVE_SPEED : NORMAL_MOVE_SPEED;
+        const float moveSpeed =
+            input.fastMove ? FAST_MOVE_SPEED : NORMAL_MOVE_SPEED;
         position += inputDirection * moveSpeed * deltaTime;
         orbitTarget = position + front * orbitDistance;
     }
 
-    void Camera::collectOrbitInput(GLFWwindow *window)
+    void Camera::applyOrbitControl(const CameraControlInput &input)
     {
-        const bool windowFocused = glfwGetWindowAttrib(window, GLFW_FOCUSED) == GLFW_TRUE;
-        const bool isRotating = windowFocused && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) == GLFW_PRESS;
-        const bool isPanning = windowFocused && glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_RIGHT) == GLFW_PRESS;
-        const bool shouldCaptureMouse = isRotating || isPanning;
-
-        if (shouldCaptureMouse && !isCapturingMouse)
+        if (input.rotateView)
         {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-
-            double xpos, ypos;
-            glfwGetCursorPos(window, &xpos, &ypos);
-            lastCursorX = static_cast<float>(xpos);
-            lastCursorY = static_cast<float>(ypos);
-            isFirstMouseSample = false;
-            isCapturingMouse = true;
+            yaw += input.pointerDelta.x * MOUSE_LOOK_SENSITIVITY;
+            pitch += input.pointerDelta.y * MOUSE_LOOK_SENSITIVITY;
+            pitch = std::clamp(pitch, -89.0f, 89.0f);
+            updateDirectionFromAngles();
+        }
+        else if (input.panView)
+        {
+            const float panScale =
+                orbitDistance * ORBIT_PAN_SENSITIVITY;
+            orbitTarget -= right * input.pointerDelta.x * panScale;
+            orbitTarget -= up * input.pointerDelta.y * panScale;
         }
 
-        if (!shouldCaptureMouse && isCapturingMouse)
+        if (std::abs(input.zoomDelta) > 0.0f)
         {
-            glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
-            isFirstMouseSample = true;
-            isCapturingMouse = false;
-        }
-
-        if (shouldCaptureMouse)
-        {
-            double xpos, ypos;
-            glfwGetCursorPos(window, &xpos, &ypos);
-            if (isFirstMouseSample)
-            {
-                lastCursorX = static_cast<float>(xpos);
-                lastCursorY = static_cast<float>(ypos);
-                isFirstMouseSample = false;
-            }
-
-            const float xoffset = static_cast<float>(xpos) - lastCursorX;
-            const float yoffset = lastCursorY - static_cast<float>(ypos);
-            lastCursorX = static_cast<float>(xpos);
-            lastCursorY = static_cast<float>(ypos);
-
-            if (isRotating)
-            {
-                yaw += xoffset * MOUSE_LOOK_SENSITIVITY;
-                pitch += yoffset * MOUSE_LOOK_SENSITIVITY;
-                pitch = std::clamp(pitch, -89.0f, 89.0f);
-                updateDirectionFromAngles();
-            }
-            else if (isPanning)
-            {
-                const float panScale = orbitDistance * ORBIT_PAN_SENSITIVITY;
-                orbitTarget -= right * xoffset * panScale;
-                orbitTarget -= up * yoffset * panScale;
-            }
-        }
-
-        if (std::abs(pendingScrollYOffset) > 0.0f)
-        {
-            const float zoomScale = std::pow(1.0f - ORBIT_ZOOM_SENSITIVITY, pendingScrollYOffset);
-            orbitDistance = std::clamp(orbitDistance * zoomScale, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
-            pendingScrollYOffset = 0.0f;
+            const float zoomScale = std::pow(
+                1.0f - ORBIT_ZOOM_SENSITIVITY,
+                input.zoomDelta);
+            orbitDistance = std::clamp(
+                orbitDistance * zoomScale,
+                MIN_ORBIT_DISTANCE,
+                MAX_ORBIT_DISTANCE);
         }
 
         updateOrbitPositionFromAngles();
-    }
-
-    void Camera::registerScrollCallback()
-    {
-        GLFWwindow *window = VulkanManager::getInstance().getWindow();
-        if (window == nullptr)
-        {
-            return;
-        }
-
-        activeScrollCamera = this;
-        if (scrollCallbackWindow == window)
-        {
-            return;
-        }
-
-        previousScrollCallback = glfwSetScrollCallback(window, cameraScrollCallback);
-        scrollCallbackWindow = window;
-    }
-
-    void Camera::unregisterScrollCallback()
-    {
-        if (activeScrollCamera != this || scrollCallbackWindow == nullptr)
-        {
-            return;
-        }
-
-        glfwSetScrollCallback(scrollCallbackWindow, previousScrollCallback);
-        activeScrollCamera = nullptr;
-        scrollCallbackWindow = nullptr;
-        previousScrollCallback = nullptr;
-    }
-
-    void Camera::addScrollOffset(float yoffset)
-    {
-        if (mode == Mode::Orbit)
-        {
-            pendingScrollYOffset += yoffset;
-        }
     }
 
     void Camera::syncAnglesFromFront()
@@ -378,9 +192,18 @@ namespace rmRenderer
         viewProjectionMatrix = projectionMatrix * viewMatrix;
     }
 
-    void Camera::update(float deltaTime)
+    void Camera::update(
+        const CameraControlInput &input,
+        float deltaTime)
     {
-        collectInput(deltaTime);
+        if (mode == Mode::Orbit)
+        {
+            applyOrbitControl(input);
+        }
+        else
+        {
+            applyFreeControl(input, deltaTime);
+        }
         updateViewProjectionMatrix();
     }
 } // namespace rmRenderer

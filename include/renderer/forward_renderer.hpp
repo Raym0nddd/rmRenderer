@@ -39,8 +39,13 @@ namespace rmRenderer
 
         void setup() override;
         void recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex) override;
-        void drawFrame() override;
         void cleanup() override;
+
+        void updateCamera(
+            const CameraControlInput &input,
+            float deltaTime);
+        void setCameraMode(Camera::Mode mode);
+        Camera::Mode getCameraMode() const { return camera.getMode(); }
 
         void setAntiAliasingSettings(
             const AntiAliasingSettings &settings);
