@@ -3,7 +3,7 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 7
+- 关联里程碑：近期目标 13
 - 当前代码事实：已有稳定的 frame/pass debug labels，尚无 CPU event aggregation 或 Vulkan timestamp query。
 
 ## 目标与非目标

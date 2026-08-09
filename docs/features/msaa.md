@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：In Progress（代码已接入，尚未执行构建、运行时与 RenderDoc 验证）
+- 当前状态：Implemented baseline（代码已接入，尚未执行构建、运行时与 RenderDoc 验证）
 - 关联里程碑：近期目标 3
 - 前置条件：Forward HDR dynamic rendering、swapchain 相关资源重建和 format-dependent pipeline 重建。
 

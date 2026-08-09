@@ -12,16 +12,18 @@
 | CPU/GPU layout | C++ 数据如何匹配 GLSL | `light.hpp`、`shadow.hpp`、common shaders | reflection、自动校验 |
 | glTF PBR | 材质纹理和因子如何进入 BRDF | `GLTFLoader`、`RenderScene`、`pbr_forward.frag` | material variants、clear coat |
 | IBL | 环境光如何近似 diffuse/specular integration | `IBL`、IBL compute shaders | importance sampling、probe GI |
-| Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources`（stable CSM） | cascade blend、PCSS、VSM |
-| Tone mapping | HDR radiance 如何映射到显示范围 | 当前仍在 forward 路径附近 | `docs/features/post-process.md` |
-| MSAA | 如何用多个 coverage/depth sample 改善几何轮廓 | 未实现 | `docs/features/msaa.md` |
+| Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources`（stable CSM） | `docs/features/shadow-quality.md` |
+| Tone mapping | HDR radiance 如何映射到显示范围 | `ToneMappingPass`、`tone_mapping.frag`、`ForwardRenderer::recordCmd` | `docs/features/post-process.md` |
+| MSAA | 如何用多个 coverage/depth sample 改善几何轮廓 | `ForwardRenderer` inline color resolve baseline，待验证 | `docs/features/msaa.md`、depth resolve/alpha-to-coverage |
 | FXAA | 如何用单帧亮度边缘滤波降低锯齿 | `FXAAPass`、`fxaa.frag`、`ForwardRenderer::recordCmd` | 可视化 luma/edge offset、GPU timing |
 | Temporal AA | 如何利用历史帧降低锯齿 | `ForwardRenderer`、`TaaPass`、`taa.frag` baseline，待验证 | `docs/features/taa.md` |
 | ECS World | 可编辑世界如何同步到 GPU render data | 未实现 | `docs/features/world-scene.md` |
 | Editor | UI 如何修改 World 而不直接耦合 Renderer | 未实现 | `docs/features/editor.md` |
 | Render validation | 如何用确定性输入和参考输出量化颜色误差 | 手工视觉检查 | `docs/validation/reference-rendering.md` |
 | CPU/GPU profiling | 如何区分 CPU scope 与 GPU pass cost | debug labels，无 timestamp | `docs/features/profiling.md` |
-| Ambient occlusion | 如何近似局部可见性 | 未实现 | `docs/features/gtao.md` |
+| Ambient occlusion | 如何近似局部可见性并只遮蔽间接环境光 | 未实现；已完成 SSAO/GTAO 初步数据流设计 | `docs/features/gtao.md`、CACAO-inspired 优化、bent normal/GTSO |
+| Transparency | 如何处理 alpha test、混合顺序和交叠半透明 | 未实现 | `docs/features/transparency.md` |
+| Screen-space reflection | 如何用当前帧可见几何近似动态反射并回退到 IBL | 未实现 | `docs/features/screen-space-reflections.md` |
 | Clustered lighting | 如何限制每个像素需要遍历的灯光 | 未实现 | `docs/features/clustered-lighting.md` |
 | Render Graph | 如何声明 pass/resource 依赖并生成同步 | Pass/Pipeline baseline 已实现，metadata 未实现 | `docs/features/render-graph.md` |
 

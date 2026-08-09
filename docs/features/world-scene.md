@@ -3,7 +3,7 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 4
+- 关联里程碑：近期目标 10
 - 当前代码事实：`App` 直接构造测试场景；`RenderScene` 同时保存导入后的 CPU 数据和 GPU render data；目前只有 glTF loader 进入运行时，xmake 已声明 `tinyobjloader`，尚未接入 EnTT、JSON 或 FBX importer。
 
 ## 目标与非目标

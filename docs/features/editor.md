@@ -3,7 +3,7 @@
 ## 状态
 
 - 当前状态：Proposed
-- 关联里程碑：近期目标 5
+- 关联里程碑：近期目标 11
 - 前置条件：App 输入模块、可运行的 `World`、stable entity UUID、World 到 Renderer 的 dirty sync。
 - 当前代码事实：xmake 已声明 `imgui` 和 `imguizmo`，当前 `src/`/`include/` 尚无运行时集成。
 

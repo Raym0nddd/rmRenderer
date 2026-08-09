@@ -23,7 +23,7 @@ The project favors visible data flow and verifiable milestones over production-s
 - `VK_EXT_debug_utils` object naming and command-buffer labels for frame, shadow, forward, skybox, post-process, IBL, and mipmap work.
 - Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
 - Pass/Pipeline responsibility baseline: `ForwardRenderer` schedules pass objects, while each pass owns its pipeline state and recording details.
-- Per-swapchain floating-point HDR color targets and an independent fullscreen `ToneMappingPass` with fixed exposure, Reinhard, and sRGB output handling.
+- Per-in-flight-frame floating-point HDR color targets and an independent fullscreen `ToneMappingPass` with fixed exposure, Reinhard, and sRGB output handling.
 - App-owned frame input state with Free/Orbit Camera controls and runtime-selectable None/MSAA/FXAA/TAA modes.
 
 ## Current Focus
@@ -32,6 +32,12 @@ The initial Pass/Pipeline abstraction is complete and is no longer a near-term r
 
 ```text
 App input baseline and selectable AA validation
+    -> SSAO + GTAO
+    -> HDR post-process quality stack
+    -> Clustered Forward+ lighting
+    -> transparency / Weighted Blended OIT
+    -> Hi-Z / SSR / SSSR
+    -> shadow quality
     -> EnTT World + JSON scenes
     -> ImGui transform editor
     -> reference-render validation
@@ -84,17 +90,25 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 - [Industrial renderer pattern map](docs/references/engine-pattern-map.md)
 - [Rendering algorithm index](docs/references/algorithm-index.md)
 
-### Planned Features
+### Implemented Baselines Pending Validation
 
 - [HDR and Post Process](docs/features/post-process.md)
 - [Fast Approximate Anti-Aliasing](docs/features/fxaa.md)
 - [Temporal Anti-Aliasing](docs/features/taa.md)
+- [Multisample Anti-Aliasing](docs/features/msaa.md)
+- [Input and Interaction](docs/features/input-system.md)
+
+### Proposed Features
+
+- [SSAO and GTAO](docs/features/gtao.md)
+- [Clustered / Forward+ Lighting](docs/features/clustered-lighting.md)
+- [Transparency and Weighted Blended OIT](docs/features/transparency.md)
+- [Hi-Z and Screen-Space Reflections](docs/features/screen-space-reflections.md)
+- [Shadow Quality](docs/features/shadow-quality.md)
 - [EnTT Game World and Scene](docs/features/world-scene.md)
 - [ImGui Editor](docs/features/editor.md)
 - [CPU/GPU Profiling](docs/features/profiling.md)
 - [Deferred Render Graph](docs/features/render-graph.md)
-- [SSAO and GTAO](docs/features/gtao.md)
-- [Clustered / Forward+ Lighting](docs/features/clustered-lighting.md)
 
 ### Engineering Practice
 

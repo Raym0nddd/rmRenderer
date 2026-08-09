@@ -2,8 +2,8 @@
 
 ## 状态
 
-- 当前状态：In Progress
-- 关联里程碑：近期目标 1
+- 当前状态：Implemented baseline，待 build、Validation Layer、RenderDoc、视觉与生命周期验证
+- 关联里程碑：近期目标 1（HDR/Tone Mapping baseline）与目标 5（HDR 后处理质量栈）
 - 当前实现：Forward/Skybox 已写入 per-frame 原生 HDR target；MSAA 可在同一 dynamic rendering scope 内 resolve；None/MSAA 由 `ToneMappingPass` 直接输出 swapchain，FXAA 由 Tone Mapping 写入 per-frame linear LDR 后再输出 swapchain；尚未完成构建、运行时与 RenderDoc 验证。
 
 ## 学习目标
@@ -95,7 +95,7 @@ Tone Mapping 与 FXAA 通过 `shaders/common/color_space.glsl` 共享标准 line
 2. 独立 Tone Mapping pass + fixed exposure + Reinhard。
 3. 正确处理 sRGB/fallback swapchain format 与 resize。
 4. 作为 FXAA/TAA/MSAA 的共同汇合点接入互斥 AA mode。
-5. baseline 稳定后再研究 ACES、auto exposure 和 Bloom。
+5. 在近期目标 5 中分别实现 Bloom、auto exposure、ACES fitted curve 和 3D LUT color grading；每项保持独立开关与验证边界。
 
 ## 验证
 

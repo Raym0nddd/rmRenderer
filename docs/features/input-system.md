@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：In Progress，baseline 已实现，待 build、运行和失焦行为验证。
+- 当前状态：Implemented baseline，待 build、运行和失焦行为验证。
 - 关联里程碑：`docs/learning/roadmap.md` 目标 2。
 - 当前范围：单 GLFW window、键盘、鼠标、自由/轨道 Camera 和 AA 测试开关。
 

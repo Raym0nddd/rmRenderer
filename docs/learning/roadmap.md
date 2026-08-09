@@ -2,6 +2,8 @@
 
 本路线同时服务两个目标：逐步建设现代 Vulkan Renderer，以及让学习者能够解释每个系统的原理、工程边界和验证方法。完成状态必须以当前代码和实际验证结果为准。
 
+路线图使用两层状态：单个 checklist 项表示对应实现或验证工作是否完成；整个目标只有满足文末“每个里程碑的完成标准”后才标记为 Complete。`Implemented baseline` 表示代码路径已经接入但仍可能缺少 build、Validation Layer、RenderDoc、视觉、性能或生命周期验收，不能与 Complete 混用。
+
 ## 当前基础
 
 - Vulkan 1.3、dynamic rendering、Synchronization2 和 VMA。
@@ -24,12 +26,18 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 | 1 | HDR 与 Tone Mapping Post-process Pass | 当前 pass 基线、swapchain resize | 可检查的线性 HDR attachment 与正确 sRGB 输出 |
 | 2 | App 输入模块 baseline | GLFW window/event loop、明确的 App 生命周期 | 集中采集键鼠状态，并能驱动 Camera 与 Renderer 设置 |
 | 3 | FXAA、TAA 与 MSAA 可切换 AA | HDR/Post-process、App 输入模块；TAA 依赖 motion/history；MSAA 依赖可配置 multisample attachments | 四种模式在同一场景、相机和输出分辨率下切换比较 |
-| 4 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
-| 5 | ImGui 简易编辑器 | App 输入模块、World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
-| 6 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
-| 7 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
+| 4 | SSAO 与 GTAO | 单采样 AO depth、view-space 重建、AO/Forward 合成边界 | 可切换 SSAO/GTAO，并只遮蔽间接环境光 |
+| 5 | HDR 后处理质量栈 | HDR intermediate、Tone Mapping baseline、稳定 AA 汇合点 | Bloom、自动曝光、ACES 与 color grading 可独立开关和对照 |
+| 6 | Clustered Forward+ Lighting | depth 输入、稳定 light buffer、compute 与 overflow 统计 | 大量动态光源时只遍历当前 cluster 的 light list |
+| 7 | 透明渲染与 Weighted Blended OIT | glTF alpha mode、HDR/depth load、透明 render queue | OPAQUE/MASK/BLEND 正确，交叠透明无需全局精确排序 |
+| 8 | Hi-Z 与 SSR/SSSR | 可采样 depth、depth pyramid、normal/roughness、motion/history | 屏幕空间动态反射可回退到现有 IBL，并可观察命中置信度 |
+| 9 | 阴影质量升级 | 现有 Stable CSM、point/spot shadow、统一 shadow sampling | cascade 过渡稳定，PCSS 产生可控 contact-hardening soft shadow |
+| 10 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
+| 11 | ImGui 简易编辑器 | App 输入模块、World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
+| 12 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
+| 13 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
 
-性能采样和验证夹具是横向基础设施，可在目标 1～5 推进期间逐步接入；它们不应阻塞最小可运行 baseline。
+性能采样和验证夹具是横向基础设施，应在目标 5～9 的性能敏感算法开始前逐步具备最小能力；编号表示完整里程碑的验收顺序，不禁止提前接入 timestamp、固定测试场景和 debug view。
 
 ## 目标 1：HDR 与后处理基础
 
@@ -47,13 +55,14 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 学习目标：建立由 App 统一拥有、按帧更新且可显式路由的输入边界，避免 Camera、Renderer 和未来 Editor 分别查询 GLFW 或争抢 callback。
 
-- [ ] 由 App 拥有输入模块并统一安装/恢复 GLFW keyboard、mouse button、cursor、scroll、focus callback。
-- [ ] 记录按键与鼠标按钮的 `down / pressed / released` 状态，以及每帧 cursor delta、scroll delta 和窗口 focus。
-- [ ] 在 `glfwPollEvents()` 前清理瞬时状态，事件轮询后生成当帧只读输入状态；不跨帧保存事件裸指针。
-- [ ] App 或上层控制器把用户意图显式转换为 Camera 操作与 Renderer 设置；Renderer 不直接依赖 GLFW key code。
-- [ ] 首批接入自由/轨道 Camera 与 `None / MSAA / FXAA / TAA` 运行时选择，验证持续输入、单次触发、失焦和恢复行为。
+- [x] 由 App 拥有输入模块并统一安装/恢复 GLFW keyboard、mouse button、cursor、scroll、focus callback。
+- [x] 记录按键与鼠标按钮的 `down / pressed / released` 状态，以及每帧 cursor delta、scroll delta 和窗口 focus。
+- [x] 在 `glfwPollEvents()` 前建立新帧边界，事件轮询后发布当帧只读输入状态；不跨帧保存事件裸指针。
+- [x] App 把用户意图显式转换为 Camera 操作与 Renderer 设置；Renderer 不直接依赖 GLFW key code。
+- [x] 已接入自由/轨道 Camera 与 `None / MSAA / FXAA / TAA` 运行时选择。
+- [ ] 验证持续输入、单次触发、同帧 press/release、失焦、恢复和 cursor capture 行为。
 - [ ] 为 Editor 保留输入路由策略：UI capture、viewport hover/focus 可阻止输入继续传给 Camera/Renderer，但 baseline 不提前引入通用事件总线、action mapping、gamepad 或文本输入系统。
-- [ ] cleanup 时恢复 callback/输入模式，确保 window 销毁前不残留指向 App、Camera 或 Editor 的悬空用户数据。
+- [x] cleanup 时恢复 callback/输入模式，确保 window 销毁前不残留指向 App、Camera 或 Editor 的悬空用户数据。
 
 ## 目标 3：三种 AA 对比
 
@@ -61,14 +70,88 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 - [ ] FXAA：代码已在 tone-mapped linear/LDR color 上实现边缘检测、方向性端点搜索与 sub-pixel blend；待 build、Validation Layer、RenderDoc、视觉和性能验证后完成验收。
 - [ ] TAA：baseline 已在 tone mapping 前接入 jittered HDR color、depth、motion vector 和双 history；待 build、Validation Layer、RenderDoc、视觉与性能验证。
-- [ ] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
-- [ ] 提供互斥的 `None / FXAA / TAA / MSAA` 运行模式；baseline 不叠加多种 AA。
+- [x] MSAA：以 native resolution 创建 multisampled HDR/depth attachments，并在 Forward dynamic rendering 内 resolve 到单采样 HDR。
+- [x] 提供互斥的 `None / FXAA / TAA / MSAA` 运行模式；baseline 不叠加多种 AA。
 - [ ] TAA 支持 resize、camera cut、场景重载、算法切换时的 history invalidation。
 - [ ] 对静止边缘、camera pan、运动物体、细线和高亮区域建立截图、视频、GPU 时间与资源成本对比。
 
 详细设计：`docs/features/fxaa.md`、`docs/features/taa.md`、`docs/features/msaa.md`。
 
-## 目标 4：EnTT Game World 与 Scene
+## 目标 4：SSAO 与 GTAO
+
+学习目标：理解 AO 半球可见度、屏幕空间 height-field 近似、view-space 重建、空间滤波，以及 AO 在前向 PBR 中只调制间接环境光的合成边界。
+
+- [x] 完成 SSAO/GTAO 的初步算法范围、pass 顺序、资源所有权、同步、MSAA/TAA 兼容和分阶段验证设计。
+- [ ] 建立单采样 AO depth prepass，并可视化 Vulkan depth、view-space position、view-space normal 和重建误差。
+- [ ] 实现 correctness-first SSAO、旋转采样核和 depth/normal-aware bilateral filter。
+- [ ] 参考 FidelityFX CACAO 评估半分辨率、depth mip/de-interleave、edge-aware upsample 与自适应采样；不直接引入完整 FidelityFX SDK 抽象。
+- [ ] 实现基础 GTAO horizon slice/integration，并参考 XeGTAO 的 depth prefilter、采样分布和空间降噪。
+- [ ] Forward PBR 采样最终 AO visibility，只调制 diffuse IBL；材质 AO 与 screen-space AO 明确组合，direct lighting 与 emissive 不受影响。
+- [ ] 提供互斥的 `None / SSAO / GTAO` AO mode，并完成 None/MSAA/FXAA/TAA 组合、resize、mode switch、Validation Layer、RenderDoc、视觉与性能验证。
+
+详细设计：`docs/features/gtao.md`。
+
+## 目标 5：HDR 后处理质量栈
+
+学习目标：在 scene-linear HDR、display-referred linear color 与最终输出编码之间建立可解释的后处理顺序。
+
+- [ ] 实现带 threshold 与 soft-knee 的 Bloom prefilter、downsample/upsample mip chain，并在 tone mapping 前合成回 scene-linear HDR。
+- [ ] 通过 luminance histogram 或等价可验证方案计算自动曝光，支持 percentile clipping、明暗适应速度和 camera cut/reset。
+- [ ] 在保留 Reinhard 对照路径的同时实现 ACES fitted tone mapping，明确 working space、白点和输出编码假设。
+- [ ] 实现 3D LUT color grading baseline，固定其位于 tone-mapped linear color 与最终 sRGB/显示编码之间的合成位置。
+- [ ] 为 Bloom、exposure、tone mapper 与 color grading 提供独立开关、中间纹理可视化、GPU timing 和固定 HDR 测试图。
+
+现有 baseline 与质量阶段共同记录在 `docs/features/post-process.md`；实现前补齐 histogram、Bloom mip 资源和 3D LUT 的具体 Vulkan 契约。
+
+## 目标 6：Clustered Forward+ Lighting
+
+学习目标：理解 screen tile、view-space depth slice、light bounds、compact light list 和 Forward fragment light lookup。
+
+- [ ] 保留当前固定容量 Forward light loop 作为 correctness 与性能对照。
+- [ ] 建立 3D cluster indexing、depth slice 和 point/spot light conservative bounds，并提供 cluster ID/light count 可视化。
+- [ ] 实现 compute light assignment、cluster offset/count 与 light index buffers，明确容量、overflow 统计和 fallback。
+- [ ] 记录 compute write 到 fragment read 的 Synchronization2 barrier，以及 per-frame buffer 创建、复用和销毁责任。
+- [ ] 在固定 draw count 下递增 light count，对比当前 Forward loop 与 Clustered Forward+ 的 GPU 时间和带宽。
+
+详细设计：`docs/features/clustered-lighting.md`。
+
+## 目标 7：透明渲染与 Weighted Blended OIT
+
+学习目标：区分 alpha test、传统 alpha blend、精确排序与有界内存的 order-independent approximation。
+
+- [ ] 正确导入和分类 glTF `OPAQUE / MASK / BLEND`，让 MASK material 的 discard、depth 与 shadow 行为保持一致。
+- [ ] 实现 back-to-front sorted alpha blend baseline；透明 pass 读取 opaque HDR/depth、关闭 depth write，并在 TAA/tone mapping 前合成。
+- [ ] 实现 Weighted Blended OIT accumulation/revealage attachments 与独立 composite pass，明确 HDR blend equation 和 attachment format。
+- [ ] 定义透明 motion、TAA history rejection/reactive 标记、折射与阴影的首版边界；未支持项必须显式记录。
+- [ ] 使用多层交叠玻璃、粒子、薄片和不同 opacity 的场景，对比排序透明与 WBOIT 的顺序误差、显存和 GPU 时间。
+
+开始实现前建立 `docs/features/transparency.md`，固定 pass 顺序、blend state、attachment 生命周期和 TAA 交互。
+
+## 目标 8：Hi-Z 与 SSR/SSSR
+
+学习目标：理解 hierarchical depth、屏幕空间 ray march、命中置信度、粗糙反射滤波和 temporal denoise。
+
+- [ ] 建立可复用 depth pyramid，明确当前 depth convention 下每级的 reduction 语义、format、mip barrier 和 debug view。
+- [ ] 先实现固定步长 SSR correctness baseline，验证 view-space reflection ray、screen projection、thickness 和边界退出。
+- [ ] 升级为 Hi-Z traversal/SSSR，并用 tile classification、roughness cutoff 与 confidence 控制无效工作。
+- [ ] 对命中 radiance 做 depth/normal/roughness-aware spatial filter 和 temporal accumulation，明确 disocclusion、camera cut 与 resize invalidation。
+- [ ] 未命中、屏幕外和高 roughness 区域回退到现有 prefiltered environment IBL，不把 screen-space result 当作完整场景反射。
+
+开始实现前建立 `docs/features/screen-space-reflections.md`，并评估 AO linear-depth mip 与 SSR Hi-Z 是否能共享语义而不是只因格式相近强行复用。
+
+## 目标 9：阴影质量升级
+
+学习目标：在现有 Stable CSM、point cubemap 与 spot shadow 基础上比较固定 PCF、PCSS 和 moment-based filtering 的质量/成本。
+
+- [ ] 为 directional CSM 增加 cascade overlap/blend，消除切换边界并验证 stable projection 不回归。
+- [ ] 实现 PCSS blocker search、receiver-blocker distance penumbra estimate 与可配置 filtering，先覆盖 directional/spot light。
+- [ ] 统一 bias、normal bias、filter radius 与 light size 的空间/单位约定，避免参数随 shadow resolution 或 cascade 漂移。
+- [ ] 仅在 PCSS 基线和性能数据稳定后评估 EVSM；明确 moment format、blur/mipmap、light bleeding 与数值范围风险。
+- [ ] 对接触区、远处 penumbra、cascade 边界、薄几何、peter-panning 和不同 shadow resolution 建立对照与 GPU timing。
+
+开始实现前建立 `docs/features/shadow-quality.md`，保留当前 PCF 路径作为 correctness 与性能 fallback。
+
+## 目标 10：EnTT Game World 与 Scene
 
 学习目标：分离可编辑/可序列化的世界状态、资产导入结果和 GPU 渲染输入。
 
@@ -81,7 +164,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/world-scene.md`。
 
-## 目标 5：ImGui 简易编辑器
+## 目标 11：ImGui 简易编辑器
 
 学习目标：让编辑器只修改 World，Renderer 通过明确同步步骤消费变化。
 
@@ -93,7 +176,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/editor.md`。
 
-## 目标 6：Render Validation
+## 目标 12：Render Validation
 
 学习目标：区分 Vulkan 正确性、数据正确性、算法正确性和跨渲染器图像差异。
 
@@ -106,7 +189,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/validation/reference-rendering.md`。
 
-## 目标 7：基础性能工具
+## 目标 13：基础性能工具
 
 学习目标：用一致 workload 和非阻塞采样建立优化前 baseline。
 
@@ -119,15 +202,30 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 详细设计：`docs/features/profiling.md`。
 
-## 后续方向
+## 未来目标候选池
+
+本节只保存尚未进入近期里程碑的候选项，不重复目标 1～13。候选项没有承诺顺序；提升为近期目标前必须完成外部调研、建立 feature 页面，并明确输入输出、资源所有权、同步、生命周期、验证与性能预算。
+
+### 光栅化与屏幕空间算法
+
+- GPU-Driven visibility：复用目标 8 的 depth pyramid，增加 GPU frustum/Hi-Z occlusion culling、draw compaction 与 multi-draw indirect；meshlet/mesh shader 只在 stable draw metadata 后评估。
+- Temporal Upscaling：在目标 3 的 TAA motion/history 契约上增加 TAAU 或 FSR2-inspired reconstruction、render/display resolution 映射、reactive mask、history rejection 与 sharpening。
+- glTF 高级 PBR：clearcoat、sheen、anisotropy、specular/IOR、transmission 与 volume；按扩展逐个增加 loader、material table、BRDF 和 IBL 契约。
+- Volumetric Fog/Lighting：froxel extinction/scattering、clustered light injection、volumetric shadow、integration 与 temporal reprojection。
+- Screen-Space GI：screen-space diffuse ray march、scene-color sampling、spatial/temporal denoise，并始终保留 IBL/probe fallback。
+- Local Reflection Probes：probe selection/blending、box-projected cubemap/parallax correction 与 probe update policy。
+- Motion Blur 与 Depth of Field：复用 motion/depth，但分别建立 tile-max velocity 和 circle-of-confusion/前后景分离数据流。
+- SMAA、alpha-to-coverage 与 sample shading：作为现有 FXAA/TAA/MSAA 之外的专项 AA/coverage 对照，不取代当前三套 baseline。
+- Screen-Space Contact Shadows：按灯光沿 depth 短距离 march，只补足 shadow-map 接触细节，不作为完整阴影替代。
+- Variable Rate Shading：基于 `VK_KHR_fragment_shading_rate` 的 capability-gated 优化，先证明目标 workload fragment-bound。
+- Virtual Shadow Maps（Virtual SM，非 Variance SM）：page table、physical page cache、feedback/marking 与 invalidation；只有大场景和 GPU-Driven 基础成熟后再评估。
+
+### 渲染架构与混合路径
 
 - 轻量 Render Graph：resource usage metadata、dependency validation、barrier generation。
 - 系统级 bindless/global descriptor indexing：统一 GPU 资源索引、带 generation 的 slot 生命周期、in-flight 延迟复用，并让 RDG 将逻辑资源解析为全局 descriptor index。
-- SSAO/GTAO、Bloom、SSSR、透明渲染。
-- Clustered/Forward+、GPU-Driven、indirect draw、多线程 recording/upload。
-- Vulkan Ray Tracing、reflection、DDGI、ReSTIR 或 path tracing。
-
-这些方向在近期基础稳定并出现真实需求后再重新排序。
+- 多线程 command recording/upload 与 async compute：只在 profiling 证明 CPU recording 或 queue utilization 是瓶颈后推进。
+- Vulkan Ray Tracing、ray-traced reflection/shadow、DDGI、ReSTIR 或 path tracing：作为混合/非纯光栅方向独立规划，不与上述 screen-space baseline 合并验收。
 
 ## 每个里程碑的完成标准
 

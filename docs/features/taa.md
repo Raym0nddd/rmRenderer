@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：In Progress（baseline 已接入，待构建与运行验证）
+- 当前状态：Implemented baseline（baseline 已接入，待构建与运行验证）
 - 关联里程碑：近期目标 3
 - 前置条件：独立 HDR/post-process pass、motion vector、稳定 depth、history resource 管理。
 

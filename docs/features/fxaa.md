@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Implemented，尚未完成 build、Validation Layer、RenderDoc、视觉和性能验证
+- 当前状态：Implemented baseline，尚未完成 build、Validation Layer、RenderDoc、视觉和性能验证
 - 关联里程碑：近期目标 3
 - 前置条件：HDR/Tone Mapping baseline 能产生独立的 tone-mapped color。
 
