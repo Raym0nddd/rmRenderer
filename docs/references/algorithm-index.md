@@ -26,4 +26,8 @@
 - 一至两个工业 renderer/engine 的具体实现。
 - 一份针对 rmRenderer 的输入、输出、资源和验证方案。
 
+[Khronos Vulkan Tutorial 总参考](khronos-vulkan-tutorial.md) 的全部条目可作为 Vulkan 集成、debugging 和工具链伴随参考；实现相关功能时必须检查对应章节。它不替代下列算法证据组合，也不自动决定 rmRenderer 的 feature 优先级。
+
+[Khronos Vulkan Tutorial: Simple Engine](khronos-vulkan-tutorial-simple-engine.md) 可作为 HDR composite、Clustered Forward+ 接线、sorted transparency、glTF material、streaming descriptor 和 Ray Query 的 Vulkan 集成伴随参考。它不替代算法论文或成熟引擎：其 IBL、AO、TAA、SSR/SSSR、PCSS、WBOIT、GPU-Driven 等实现不足以作为对应目标的主要算法来源。
+
 AO 当前资料组合固定为：Activision GTAO 原论文用于积分与近场假设，AMD FidelityFX CACAO 1.4 文档/Shader 用于 SSAO 资源准备、质量档与滤波参考，Intel XeGTAO archived `master` 用于基础 GTAO 的 depth prefilter、horizon sampling、空间降噪与可选 bent normal 实现参考。CACAO 和 XeGTAO 的 RHI/SDK 包装不直接复制到 rmRenderer；本项目保留原生 Vulkan 资源所有权和 Synchronization2 barrier。

@@ -32,12 +32,21 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 | 7 | 透明渲染与 Weighted Blended OIT | glTF alpha mode、HDR/depth load、透明 render queue | OPAQUE/MASK/BLEND 正确，交叠透明无需全局精确排序 |
 | 8 | Hi-Z 与 SSR/SSSR | 可采样 depth、depth pyramid、normal/roughness、motion/history | 屏幕空间动态反射可回退到现有 IBL，并可观察命中置信度 |
 | 9 | 阴影质量升级 | 现有 Stable CSM、point/spot shadow、统一 shadow sampling | cascade 过渡稳定，PCSS 产生可控 contact-hardening soft shadow |
-| 10 | EnTT Game World 与 Scene | JSON schema、资产引用与 Renderer 同步边界 | JSON 场景可存取，并能初始化模型、灯光和摄像机 |
+| 10 | 资源管线与 EnTT GameWorld 场景图 | stable asset/version、JSON schema、层级 transform 与 Renderer 同步边界 | JSON 场景可存取；层级与资源 reload 可增量同步模型、灯光和摄像机 |
 | 11 | ImGui 简易编辑器 | App 输入模块、World、实体选择、transform dirty 同步 | 可选择实体并修改平移和旋转 |
 | 12 | Render Validation 管线 | 确定性场景、线性输出、参考渲染器适配 | 生成差异图、统计误差及最大误差位置 |
 | 13 | 基础性能工具 | 稳定 pass label、per-frame 生命周期 | CPU scope 与 GPU pass timestamp 可延迟读取和汇总 |
 
 性能采样和验证夹具是横向基础设施，应在目标 5～9 的性能敏感算法开始前逐步具备最小能力；编号表示完整里程碑的验收顺序，不禁止提前接入 timestamp、固定测试场景和 debug view。
+
+## Vulkan Tutorial 逐项学习与重构轨道
+
+[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 的全部导航条目都进入长期学习范围。按教程逐项检查时，已有功能先做差异审计再决定是否重构；未有功能先建立 feature 设计。教程顺序是学习/审计顺序，不自动改写上表的实现优先级。
+
+- [ ] 资源管线与 GameWorld 场景图：目标 10 实现时必须参考 “Advanced glTF: High-Performance Character Pipelines”；首阶段固定 asset/import/World/RenderWorldSync 边界，后续再分别推进 compute skinning、animation、physics/IK、morph 和 tooling。
+- [ ] [AI-Assisted Vulkan 开发基础设施](../features/ai-assisted-vulkan-tooling.md)：参考 AI + RenderDoc、Vulkan Registry/GPUInfo MCP 和 Agentic Automation；先做只读、可追溯的本地诊断工具。
+- [ ] [Synchronization2 最佳实践](../features/synchronization2-best-practices.md)：系统审计 barrier、layout、queue ownership、frames in flight、upload 和 resource retirement；timeline/multi-queue 只在契约与 profiling 支持时引入。
+- [ ] 其余教程条目按固定版本 nav 顺序登记阅读结果；涉及算法、架构或新扩展时补充论文、Specification/Khronos sample 与成熟 engine 证据。
 
 ## 目标 1：HDR 与后处理基础
 
@@ -151,16 +160,19 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 开始实现前建立 `docs/features/shadow-quality.md`，保留当前 PCF 路径作为 correctness 与性能 fallback。
 
-## 目标 10：EnTT Game World 与 Scene
+## 目标 10：资源管线与 EnTT GameWorld 场景图
 
-学习目标：分离可编辑/可序列化的世界状态、资产导入结果和 GPU 渲染输入。
+学习目标：分离 source asset、可验证导入结果、可编辑/可序列化的层级世界状态和 GPU 渲染输入。
 
+- [ ] 实现 stable asset handle、导入状态/version 和 `ImportedSceneData` 验证；hot reload 失败不破坏旧版本。
 - [ ] 引入 `World`，由 `entt::registry` 管理 entity/component。
-- [ ] 最小组件集：`NameComponent`、`TransformComponent`、`MeshRendererComponent`、灯光组件和 `CameraComponent`。
-- [ ] 定义带 `schemaVersion` 的 JSON 场景格式，保存稳定 UUID、组件数据和资产 URI，不序列化 Vulkan handle。
+- [ ] 最小组件集：`NameComponent`、TRS `TransformComponent`、`HierarchyComponent`、`MeshRendererComponent`、灯光组件和 `CameraComponent`。
+- [ ] 用 stable UUID parent、cycle validation、dirty subtree 和拓扑有序 flat cache 实现 GameWorld scene graph。
+- [ ] 定义带 `schemaVersion` 的 JSON 场景格式，保存稳定 UUID、parent、组件数据和资产 URI，不序列化 Vulkan handle。
 - [ ] 支持从 JSON 新建/读档/存档，并由 World 构建或更新 `RenderScene`、`LightingResources` 与 active camera。
 - [ ] 保留现有 glTF 路径；接入 OBJ；FBX 先经统一 importer 或离线转换进入相同 `ImportedSceneData`，不让格式分支进入 Renderer。
-- [ ] 明确实体删除、资产重载和 transform/light/camera dirty update 的生命周期。
+- [ ] 明确实体删除/reparent、资产重载/version replacement 和 transform/light/camera dirty update 的生命周期。
+- [ ] 实现时必须复查 Vulkan Tutorial Advanced glTF 的 Scene Graph Hierarchy 文档和附件源码；后续 compute skinning 等章节另建阶段设计。
 
 详细设计：`docs/features/world-scene.md`。
 
