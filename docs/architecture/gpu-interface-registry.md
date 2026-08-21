@@ -8,6 +8,7 @@
 |---:|---:|---|---|---|---|
 | 0 | 0 | camera/view/jittered projection/current 与 previous unjittered VP/IBL mip count | uniform buffer | vertex + fragment | `ForwardLightingPass` per-frame UBO |
 | 1 | 0 | global material table | storage buffer | fragment | `RenderScene` / `ForwardLightingPass` descriptor |
+| 5 | 0 | 当前 frame filtered GTAO visibility 或 1x1 white fallback | combined image sampler，nearest clamp | fragment | `ForwardRenderer` view / `ForwardLightingPass` per-frame descriptor |
 | 1 | 1 | global texture table | sampled image array | fragment | `RenderSceneInput::images` |
 | 1 | 2 | global sampler table | sampler array | fragment | `RenderSceneInput::samplers` |
 | 2 | 0 | irradiance cubemap | combined image sampler | fragment | `IBLResource` |
@@ -61,7 +62,8 @@
 | CPU 结构 | GLSL 结构/Block | Layout | 关键约束 |
 |---|---|---|---|
 | `ForwardLightingPass::UBOData` | `UniformBufferObject` | std140 | offsets 为 camera 0、view 16、jittered projection 80、current unjittered VP 144、previous unjittered VP 208、IBL mip count 272；总大小 288 bytes |
-| `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 当前为 80 bytes，见 `material.glsl` |
+| `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 96 bytes；独立 occlusion texture/sampler indices 与 strength，见 `material.glsl` |
+| `AmbientOcclusionPass::UBOData` | `GtaoData` | std140 | projection 0、inverse projection 64、viewport 128、params 144、sample params 160；`sampleParams.z` 为 TAA temporal noise index（非 TAA 固定 0）；总大小 176 bytes |
 | `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
 | `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |
 
@@ -80,6 +82,12 @@
 - UV 保持默认 smooth 插值，以维持纹理隐式导数和 mip LOD 的连续性。
 - location 5/6 的 current/previous unjittered clip position 使用默认 smooth 插值；fragment Shader 分别透视除法后输出 `previousUnjitteredUV - currentUnjitteredUV` 到 motion MRT。实际 `gl_Position` 仍使用 jittered projection，因此 jitter 只影响当前帧光栅采样位置，不进入 resolved-history motion。
 - sample count 为 1 时，`centroid` 与普通 smooth 插值具有相同有效采样位置；None、FXAA、TAA 不需要额外 Shader variant。
+
+## Depth/Normal Prepass 接口
+
+- `depth_normal_prepass.vert` 在 location 0/1 输出 view-space mesh normal 与 view-space position；fragment 输入保持相同 location 和默认透视正确插值。
+- `depth_normal_prepass.frag` 用逐像素 `normalize(-viewPosition)` 将插值 normal 翻转到面向摄像机的半球，再 oct 编码到 AO normal target。
+- view-facing 是 normal target 的生产者契约；`gtao.comp` 和 bilateral filter 解码后直接消费，不重复执行 normal 翻转。
 
 ## 纹理和颜色假设
 

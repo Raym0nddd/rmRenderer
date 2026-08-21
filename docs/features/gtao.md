@@ -2,13 +2,13 @@
 
 ## 状态
 
-- 当前状态：Proposed，初步设计已完成，代码未实现。
+- 当前状态：Implemented baseline；GTAO 已完成一次可运行的 Sponza 视觉检查，随摄像机变化的黑色条状伪影明显改善，AO 强度仍待校准；本轮 normal 契约清理后尚未重新 build，并仍缺少 Validation Layer、RenderDoc 与性能验收。
 - 关联里程碑：近期目标 4。
-- 实现范围：保留 `None / SSAO / GTAO` 三种互斥 AO mode；先实现 correctness-first SSAO，再实现基础 GTAO。
+- 实现范围：当前实现 `None / GTAO`；SSAO 按路线后续补充，且不包含 de-interleave、half-resolution、importance map 或 adaptive samples。
 - 工业参考：SSAO 质量与优化阶段参考 FidelityFX CACAO；GTAO 参考 Activision 原论文与 XeGTAO。
 - 前置条件：建立可采样的单采样 AO depth、view-space 重建和 AO/Forward IBL 合成边界。
 
-本文记录目标设计，不描述当前已经存在的运行时 pass。实现完成后，应把实际资源和接口同步登记到 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 与 `gpu-interface-registry.md`。
+本文同时记录当前 GTAO baseline 的运行时事实和 SSAO/后续质量阶段的目标设计；已实现接口同步登记到 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 与 `gpu-interface-registry.md`。
 
 ## 要解决的问题
 
@@ -35,7 +35,7 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 ### 目标
 
 - 提供 `None / SSAO / GTAO` 互斥运行模式，并与现有 `None / MSAA / FXAA / TAA` AA mode 正交组合。
-- 使用独立单采样 AO depth prepass，让 AO 在 Forward lighting 前可用，并避免首版依赖 multisample depth resolve。
+- 使用 `DepthNormalPrepass` 让单采样 AO depth 与 view normal 在 Forward lighting 前可用；非 MSAA 复用 scene depth，MSAA 使用独立单采样 AO depth，避免依赖 multisample depth resolve。
 - SSAO 首先建立全分辨率、可观察、容易与解析场景对照的正确性 baseline。
 - SSAO 质量阶段参考 CACAO 的 half-resolution、depth mip/de-interleave、edge-aware blur/upsample 和 adaptive sampling，但不直接引入完整 FidelityFX SDK/RHI。
 - GTAO 首先实现基础 depth prefilter、horizon search/integration 和空间降噪；参数与采样模式参考 XeGTAO，但保留本项目 GLSL/Vulkan 接口。
@@ -50,24 +50,25 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 
 ## 当前代码事实与约束
 
-- `ForwardRenderer` 当前按 shadow -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
-- scene depth 只有 TAA 模式才包含 sampled usage 并使用 `storeOp = STORE`；None/FXAA/MSAA 分支当前不能在 Forward 后可靠采样 depth。
-- MSAA 使用 multisampled depth，当前只 resolve HDR color，不 resolve depth。
-- `pbr_forward.frag` 当前没有 AO sampled image；它在一个 fragment invocation 中把 diffuse/specular IBL、direct lighting 和 emissive 合并到同一个 HDR output。
-- Forward fragment Shader 已有 material normal，但当前没有屏幕空间 normal image。SSAO baseline 先从 AO depth 重建几何 normal；法线贴图级 AO 精度不属于首版。
-- 当前 glTF loader 会识别 `occlusionTexture` 的颜色空间，却没有把独立 occlusion texture/strength 保存到 `PBRMaterial`；Shader 把 metallic-roughness texture 的 R 通道当作 AO。实现 screen-space AO 前必须单独修正 material AO 语义。
-- 所有 AO 工作首版与 graphics pass 录制在同一个 graphics queue command buffer；compute dispatch 仍运行在 graphics queue，不发生 queue-family ownership transfer。
+- `ForwardRenderer` 当前按 shadow -> optional depth/normal prepass -> optional GTAO -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
+- 非 MSAA GTAO 复用 prepass 写入的单采样 scene depth，Forward 随后使用只读 depth attachment、`LOAD + EQUAL + depthWrite=false`；MSAA 因 sample count 不同而使用独立单采样 AO depth。
+- `DepthNormalPrepass` 输出 oct-encoded view-facing mesh normal；它是 normal 朝向契约的唯一执行者，GTAO 与 bilateral filter 解码后直接消费，不再次翻转。
+- `pbr_forward.frag` 通过 set 5 采样 filtered GTAO visibility，并与独立 glTF material occlusion 组合后只调制 diffuse IBL；direct lighting、specular IBL 与 emissive 不受 screen AO 调制。
+- GTAO 当前使用插值 mesh normal，不包含材质 normal map 的逐像素细节。
+- 所有 AO 工作与 graphics pass 录制在同一个 graphics queue command buffer；compute dispatch 仍运行在 graphics queue，不发生 queue-family ownership transfer。
 
 ## 目标 Frame 数据流
 
 ```text
 update camera / choose AO + AA modes
     -> ShadowPass
-    -> AoDepthPrepass
-        -> per-frame single-sample D32_SFLOAT AO depth
+    -> DepthNormalPrepass
+        -> per-frame single-sample view-facing interpolated view-space mesh normal
+        -> non-MSAA: directly writes reusable scene depth
+        -> MSAA: writes dedicated single-sample AO depth
     -> AO prepare
         -> view-space reconstruction
-        -> optional GTAO/CACAO-inspired linear depth mip chain
+        -> optional GTAO/CACAO-inspired weighted linear-depth mip chain
     -> selected AO branch
         -> None: constant white visibility
         -> SSAO: hemisphere sampling -> raw AO
@@ -84,18 +85,18 @@ update camera / choose AO + AA modes
     -> present
 ```
 
-AO depth prepass 首版使用与 scene rasterization 相同的 current projection：TAA 模式使用 current jittered projection，其余模式使用 unjittered projection，保证 AO texel 与当前 HDR sample position 对齐。为了保持首版资源和 MSAA 契约清楚，AO depth 与现有 scene depth 分离；这会增加一次 opaque geometry depth draw，但避免立即重构 Forward depth load/store 和 multisample depth resolve。后续可在 None/FXAA/TAA 分支评估复用 prepass depth。
+Depth/normal prepass 使用与 scene rasterization 相同的 current projection：TAA 模式使用 current jittered projection，其余模式使用 unjittered projection。非 MSAA 模式直接写 scene depth，随后 Forward 使用只读 depth attachment、`LOAD + EQUAL + depthWrite=false`；MSAA 模式因 sample count 不同，仍使用独立单采样 AO depth，Forward 保留原多采样 depth 的 clear/less/write 路径。
 
 ## 输入与输出契约
 
 | 类型 | 数据 | 空间/格式/范围 | 生产者与消费者 |
 |---|---|---|---|
-| 输入 | AO depth | native extent、`D32_SFLOAT`、1 sample、Vulkan depth `[0, 1]` | `AoDepthPrepass` -> AO compute |
+| 输入 | AO depth | native extent、`D32_SFLOAT`、1 sample、Vulkan depth `[0, 1]` | `DepthNormalPrepass` -> AO compute |
 | 输入 | inverse projection | current jittered/unjittered projection 的 inverse | Camera/frame data -> AO compute |
 | 派生 | view position | right-handed view space，camera 看向 `-Z`，单位沿用 scene world unit | depth reconstruction -> SSAO/GTAO |
-| 派生 | view normal | 从相邻 view positions 重建并 normalize | AO prepare -> SSAO/GTAO/filter |
-| 输入 | rotation/noise | 首版小型 tiled 2D rotation pattern 或等价确定性 hash | `AmbientOcclusionPass` -> SSAO/GTAO |
-| 中间 | linear depth mip | `R16_SFLOAT`、单 layer、按质量需要生成 mip | GTAO/CACAO-inspired prepare -> horizon/sample pass |
+| 输入 | view normal | 插值 mesh normal，经 inverse-transpose model 与 view 变换，并按逐像素 view direction 翻转到可见半球后 oct 编码；优先 `R16G16_SNORM` | `DepthNormalPrepass` -> GTAO/filter |
+| 输入 | rotation/noise | 64×64 Hilbert index 驱动二维 R2 序列；TAA 时使用 0～63 temporal noise index，其他模式固定 0 | `AmbientOcclusionPass` -> GTAO |
+| 中间 | linear depth mip | `R16_SFLOAT`、单 layer、最多 5 mip；远深度锚定的 radius/falloff 权重下采样 | GTAO prepare -> horizon pass |
 | 中间 | raw AO | `R16_SFLOAT`、visibility `[0, 1]`、1 sample | SSAO/GTAO -> spatial filter |
 | 输出 | filtered AO | `R16_SFLOAT`、visibility `[0, 1]`、1 sample | spatial filter -> Forward fragment |
 | fallback | white AO | 1x1 visibility `1.0` | AO disabled/资源不可用 -> Forward fragment |
@@ -103,8 +104,8 @@ AO depth prepass 首版使用与 scene rasterization 相同的 current projectio
 ### Sampled image 假设
 
 - AO depth：depth aspect 2D view、nearest clamp、无 mip、`eDepthStencilReadOnlyOptimal`。
-- linear depth mip：2D float image、nearest clamp、mip 数由 extent 与质量阶段决定、`eShaderReadOnlyOptimal`。
-- rotation/noise：小型 2D signed/normalized texture、nearest repeat、无 mip、`eShaderReadOnlyOptimal`；若改用纯 Shader hash，则删除该资源而不是保留无消费者状态。
+- linear depth mip：2D float image、nearest clamp、最多 5 mip；compute 链保持 `eGeneral`，各 mip 通过远深度锚定权重生成，写后以 storage-write -> sampled-read barrier 串联。
+- rotation/noise：由 Shader 根据 pixel coordinate 与 UBO noise index 直接生成 Hilbert/R2 序列，不占用 image、sampler 或 descriptor。
 - raw/filtered AO：2D `R16_SFLOAT`、无 mip；storage 阶段使用 `eGeneral`，Forward sampled 阶段使用 linear clamp 和 `eShaderReadOnlyOptimal`。
 - 所有 format 在 setup 时检查所需 depth attachment、sampled image、storage image 与 linear filtering feature；unsupported 时明确 fallback 到 `None` 并记录原因。
 
@@ -125,7 +126,7 @@ viewP  = viewH.xyz / viewH.w
 
 ### 核心步骤
 
-1. 从 AO depth 重建中心 view position `P` 和 view normal `N`。
+1. 从 AO depth 重建中心 view position `P`，并读取 `DepthNormalPrepass` 生成的 view normal `N`。
 2. 用固定、分层分布的半球 kernel，通过每像素 rotation 把 sample 方向绕 `N` 旋转。
 3. 将 `P + sampleDirection * radius` 投影回 screen UV，采样该位置的 depth 并重建 sample view depth。
 4. 用 depth relation、bias 和 radius/range falloff 判断 sample 是否遮挡中心点。
@@ -153,7 +154,20 @@ GTAO 沿穿过 view direction 和表面点的多个 2D slice 搜索两侧 horizo
 4. 使用 GTAO 解析形式积分该 slice 的 cosine-weighted visibility。
 5. 对多个 slice 求平均，输出 scalar visibility。
 
-基础实现参考 XeGTAO 的工程选择：view-space linear depth prefilter、靠近中心更密集的 sample distribution、有限 near-field radius、空间降噪与 thin-occluder 问题说明。首版不照搬其 auto-tuned 常量、FP16 permutation、Hilbert/R2 temporal sequence、bent normal packing 或 DirectX host glue；所有参数先在 rmRenderer 固定验证场景中校准。
+基础实现参考 XeGTAO 的工程选择：weighted view-space linear-depth prefilter、Hilbert/R2 slice/step noise、靠近中心更密集的 sample distribution、有限 near-field radius、FP16 center-depth bias、空间降噪与 thin-occluder 问题说明。当前不照搬其 FP16 Shader permutation、bent normal packing、DirectX host glue 或全部 auto-tuned 常量；mip offset 等少量工程常量仍需在 rmRenderer 固定验证场景中校准。
+
+### Weighted linear-depth mip downsample
+
+每个 destination texel 读取上一 mip 的 2×2 positive linear depth，并以其中最远的有效深度 `dFar` 为 anchor。对每个有效样本 `di` 定义 `depthDelta = dFar - di`，再使用：
+
+```text
+effectRadius = 0.75 * radius
+falloffFrom  = effectRadius * falloffStart
+falloffRange = effectRadius - falloffFrom
+weight       = saturate((effectRadius - depthDelta) / falloffRange)
+```
+
+`depthDelta <= falloffFrom` 时权重为 1；随后在宽度为 `falloffRange` 的区间内线性降到 0；`depthDelta >= effectRadius` 时样本被排除。Shader 将该线性函数预计算为 `depthDelta * falloffMultiplier + falloffAdd`，其中 `falloffMultiplier = -1 / falloffRange`、`falloffAdd = falloffFrom / falloffRange + 1`。最终 mip depth 是有效样本的归一化加权平均。该 AO 专用 prefilter 会排除与远表面相差过大的孤立近深度，减轻 thin occluder 在 coarse mip 中扩张，同时保留连续斜面上相近深度的平均结果；它不是保守的 Hi-Z min/max reduction。
 
 ## AO 与 PBR/IBL 合成
 
@@ -174,8 +188,8 @@ ambientDiffuse *= diffuseVisibility
 | 模块 | 职责 | 输入 | 输出/所有权 |
 |---|---|---|---|
 | `ForwardRenderer` | 固定编排、创建/销毁 per-frame AO targets、记录 barrier、选择 AO mode/fallback | camera、extent、scene input、settings | AO depth/raw/filter/depth-mip resources |
-| `AoDepthPrepass` | 录制 camera-space opaque depth-only draw | scene vertex/index、model、current projection | 非拥有 AO depth attachment |
-| `AmbientOcclusionPass` | depth prepare、SSAO/GTAO compute、spatial filter pipeline 与 descriptor | per-frame AO bindings、frame constants | 写入非拥有 raw/filtered AO；拥有 immutable noise/sampler 与 pipeline state |
+| `DepthNormalPrepass` | 录制 opaque depth + view-facing 插值 view normal；不采样材质 normal map | scene vertex/index、model、view/current projection | 非拥有 depth 与 normal attachments |
+| `AmbientOcclusionPass` | depth prepare、GTAO compute、spatial filter pipeline 与 descriptor | per-frame AO bindings、frame constants | 写入非拥有 raw/filtered AO；拥有 sampler、descriptor 与 pipeline state；noise 在 Shader 内生成 |
 | `ForwardLightingPass` | 绑定最终 AO visibility，并只在 IBL 合成处消费 | per-frame filtered/white AO view | set 5 sampled descriptor；不拥有 AO image |
 | `RenderScene`/loader | 正确保存 material occlusion texture、sampler、texCoord 和 strength | glTF material | material GPU table/interface |
 
@@ -201,11 +215,11 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 
 ### AO frame constants
 
-使用 per-in-flight-frame std140 UBO，至少包含 current projection、inverse projection、output/input extent、radius、bias/thickness、falloff、intensity、frame/sample index。矩阵和 `vec4` 边界显式对齐；实现时在 C++ 记录 `sizeof/offsetof` 并同步更新 `gpu-interface-registry.md`。
+使用 per-in-flight-frame std140 UBO，包含 current projection、inverse projection、output/input extent、radius、bias/thickness、falloff、intensity、slice/step count、temporal noise index 和 depth mip count。矩阵和 `vec4` 边界显式对齐；当前总大小 176 bytes。
 
 ### Descriptor 草案
 
-- AO compute set：frame UBO、AO depth sampled image、optional linear-depth sampled/storage mip、rotation/noise sampled image、raw/filter storage images。
+- AO compute set 0：frame UBO、AO depth、encoded normal、linear-depth sampled view与 5 个 storage mip view、raw AO storage/sampled view、filtered AO storage view。
 - Forward set 5/binding 0：当前 frame 的 filtered AO 或 1x1 white fallback，fragment sampled combined image sampler。
 - Descriptor set 按 `MaxFramesInFlight` 分配；只有等待对应 frame fence 后才更新该 slot，不能覆盖仍在执行的 descriptor。
 - SSAO/GTAO 使用独立 compute pipeline；共享 depth prepare 与 bilateral filter pipeline。算法选择不依赖运行时 dynamic branch 执行另一算法的无用代码。
@@ -215,10 +229,10 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 | 资源 | 数量/所有者 | 创建与销毁 | 生产者 -> 消费者 | Layout 与 barrier |
 |---|---|---|---|---|
 | AO depth | per-frame / `ForwardRenderer` | setup、resize、AO mode enable；对应 destroy/cleanup | depth prepass -> AO compute | depth attachment write -> compute sampled read；`eDepthStencilAttachmentOptimal` -> `eDepthStencilReadOnlyOptimal` |
-| linear depth mip | per-frame / `ForwardRenderer`，GTAO/优化路径 | mode/extent 变化重建 | prepare compute -> GTAO/SSAO quality path | compute storage write -> compute sampled read；各 mip subresource 分别跟踪 |
+| linear depth mip | per-frame / `ForwardRenderer`，GTAO 路径 | mode/extent 变化重建 | prepare/weighted downsample compute -> GTAO horizon pass | compute storage write -> compute sampled read；各 mip subresource 分别跟踪 |
 | raw AO | per-frame / `ForwardRenderer` | AO enable/resize | SSAO/GTAO compute -> filter | compute storage write -> compute sampled/storage read-write |
 | filtered AO | per-frame / `ForwardRenderer` | AO enable/resize | filter compute -> Forward fragment | compute storage write -> fragment sampled read；`eGeneral` -> `eShaderReadOnlyOptimal` |
-| noise/rotation | singleton / `AmbientOcclusionPass` | pass setup/cleanup | upload/init -> AO compute | upload transition 后保持 `eShaderReadOnlyOptimal` |
+| noise/rotation | 无 GPU 资源 | Shader 根据 pixel coordinate/noise index 生成 | procedural noise -> GTAO slice/step sampling | 无 image layout 或生命周期 |
 | white fallback AO | singleton / `ForwardRenderer` 或共享默认资源 | renderer setup/cleanup | initialization -> Forward fragment | immutable sampled image |
 
 所有 pass 首版在同一个 graphics queue、同一个 primary command buffer 中顺序录制：
@@ -232,6 +246,7 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 
 - AO depth 始终为单采样，因此 MSAA 无需在首版 resolve depth；Forward MSAA color/depth 流程保持现状，所有 coverage samples 共用当前像素的 AO visibility。
 - TAA 模式的 AO depth prepass 使用同一 current jittered projection；最终 TAA 会累积已经应用 AO 的 HDR color，但这不等于 dedicated AO temporal denoise。
+- TAA 模式把 `temporalFrameIndex % 64` 传给 GTAO procedural noise；其他 AA 模式固定 noise index 为 0，保留稳定的空间采样图案而不引入无历史支持的闪烁。
 - AO mode change 不影响 TAA history 的几何重投影，但会造成大范围 shading discontinuity；切换 `None/SSAO/GTAO` 时应使 TAA history 失效。
 - resize、minimize/restore 或 AO extent path 改变时销毁并重建全部 per-frame AO targets，失效 descriptor view cache 和 TAA history。
 - dedicated AO temporal history 后续若实现，必须定义 motion producer、history ping-pong、camera cut、disocclusion 和独立 invalidation，不能直接复用当前 TAA history image。
@@ -243,7 +258,7 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 | [Activision, Practical Realtime Strategies for Accurate Indirect Occlusion](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf)，2016 | GTAO height-field 假设、horizon 积分、near-field falloff、bent normal/GTSO 后续方向 | 商业引擎外围与参数直接照搬 | 先实现 scalar spatial GTAO，并在固定解析场景校准 |
 | [AMD FidelityFX CACAO 1.4](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/combined-adaptive-compute-ambient-occlusion/)，访问于 2026-08-09 | prepare、native/downsampled path、depth mip/de-interleave、adaptive importance、edge-aware blur/upsample | FidelityFX host API、permutation/backend 框架 | SSAO 正确性完成后逐项引入且每项独立测量 |
 | [GPUOpen-Effects/FidelityFX-CACAO `ffx-cacao`](https://github.com/GPUOpen-Effects/FidelityFX-CACAO/tree/master/ffx-cacao)，`master`，访问于 2026-08-09 | CACAO library/shader 资源和 pass 拆分 | 整套 host 集成 | 只移植算法必要 GLSL/HLSL 等价逻辑和常量含义 |
-| [Intel GameTechDev XeGTAO](https://github.com/GameTechDev/XeGTAO)，archived `master`，访问于 2026-08-09 | `XeGTAO.hlsli`、`vaGTAO.hlsl` 的 depth prefilter、MainPass、Denoise、sample distribution 与 thin-occluder 分析 | DX12 glue、auto-tune 工具、默认常量作为普遍真理 | 改写为 GLSL compute 和显式 Vulkan descriptor/barrier |
+| [Intel GameTechDev XeGTAO](https://github.com/GameTechDev/XeGTAO)，archived `master`，访问于 2026-08-09 | `XeGTAO.hlsli`、`vaGTAO.hlsl` 的 weighted depth prefilter、Hilbert/R2 noise、MainPass、sample distribution、FP16 bias 与 thin-occluder 分析 | DX12 glue、auto-tune 工具、默认常量作为普遍真理 | 改写为 GLSL compute、纯 Shader noise 和显式 Vulkan descriptor/barrier |
 | [Khronos glTF 2.0 Specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) | `occlusionTexture` R channel、strength 与 metallic-roughness texture 的独立语义 | 假定两种材质输入必须共用同一 texture object | loader 保留独立 texture/sampler/texCoord/strength，再与 screen AO 组合 |
 | [Vulkan Synchronization Examples](https://docs.vulkan.org/guide/latest/synchronization_examples.html) | depth/compute/fragment producer-consumer dependency 的 Synchronization2 语义 | sample framework | 在 `ForwardRenderer` 保留可观察的 `vk::ImageMemoryBarrier2` |
 
@@ -253,10 +268,10 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 - 把 Vulkan depth 当 OpenGL `[-1, 1]` depth，或对已经 Y-flipped 的 projection 再翻一次 Y。
 - 用 normalized depth difference 代替 view-space/world-space radius，导致 AO 随 near/far 或观察距离漂移。
-- normal reconstruction 跨越 silhouette，造成黑 halo；需要选择同侧/最近深度梯度并在 filter 中保边。
+- prepass normal 朝向、oct 编解码或跨 silhouette 的 bilateral 权重不一致会造成黑 halo；view-facing 契约由 prepass 统一执行，filter 继续使用 depth/normal 保边。
 - bias 太小产生 self-occlusion/acne，太大丢失接触阴影；radius 太大暴露 height-field/thin-occluder 假设。
 - half-resolution 直接 bilinear upsample，导致 foreground AO 泄漏到背景。
-- 固定 tiled noise 在 camera motion 下出现明显游动或条纹；首版先验证空间 pattern，再决定是否增加 temporal sequence。
+- Hilbert/R2 pattern 仍以 64×64 周期重复；非 TAA 模式固定 noise index，TAA 模式依赖现有 history 缓解 temporal sample variation。
 - 把 AO 乘到完整 HDR、direct lighting、shadow visibility 或 emissive，造成不物理的整体变暗。
 - 把 material AO 和 screen AO 重复读取同一错误通道，或忽略 glTF occlusion strength。
 - 忘记 mode switch/resize 后使 descriptor cache 与 TAA history 失效。
@@ -273,8 +288,8 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ### 阶段 1：AO depth 与重建可视化
 
-1. 新增 `AoDepthPrepass` 和 per-frame single-sample depth。
-2. 实现 view position/linear depth/normal reconstruction debug views。
+1. 新增 `DepthNormalPrepass`；非 MSAA 复用 scene depth，MSAA 创建 per-frame single-sample AO depth。
+2. 实现 view position、linear depth 与 view-facing mesh normal debug views。
 3. 验证 None/MSAA/FXAA/TAA 下 projection、extent、resize 和 layout。
 
 可观察结果：平面 depth 单调、球体 normal 连续、背景无效；重建 position 投影回原 UV/depth。
@@ -298,8 +313,8 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ### 阶段 4：GTAO Baseline
 
-1. linear depth prefilter/mip chain。
-2. slice rotation、双向 horizon search 和解析积分。
+1. weighted linear-depth prefilter/mip chain。
+2. Hilbert/R2 slice/step noise、双向 horizon search 和解析积分。
 3. XeGTAO-inspired spatial denoise，保留 SSAO 作为对照。
 4. 校准 near-field radius、falloff 和 thickness heuristic。
 
@@ -340,9 +355,9 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ## 风险与实现前确认项
 
-- 已选择“独立单采样 AO depth prepass”作为首版，换取清楚的 Forward/IBL 合成和 MSAA 兼容；代价是额外 geometry pass。实现前若改为 Forward 后 AO + indirect-light MRT composite，需要重新设计 MRT、MSAA resolve 和 TAA input，不能视为同一计划内的小改动。
+- 已选择 `DepthNormalPrepass` 作为首版，换取 Forward 前可用的 depth/normal 与清楚的 IBL 合成边界；非 MSAA 复用其 scene depth，MSAA 仍承担额外的单采样 depth draw。若改为 Forward 后 AO + indirect-light MRT composite，需要重新设计 MRT、MSAA resolve 和 TAA input，不能视为同一计划内的小改动。
 - `R16_SFLOAT` storage/linear filtering 能力需要在目标设备查询；不支持时的 fallback format 必须在实现计划中明确。
-- 首版 normal reconstruction 不包含 normal map 细节，AO 与材质法线可能不完全一致；在没有视觉证据前不增加 normal MRT。
+- 首版使用插值 mesh normal，不包含材质 normal map 细节，AO 与最终材质法线可能不完全一致；在没有视觉证据前不增加额外 normal-mapped MRT。
 - AO pass 会显著增加手工 barrier 数量，但首版仍不以此为理由提前实现 Render Graph。
 
 ## 理解检查点

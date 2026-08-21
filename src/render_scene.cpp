@@ -15,6 +15,7 @@ namespace
     constexpr uint32_t MaterialTextureFlagMetallicRoughness = 0x2u;
     constexpr uint32_t MaterialTextureFlagNormal = 0x4u;
     constexpr uint32_t MaterialTextureFlagEmissive = 0x8u;
+    constexpr uint32_t MaterialTextureFlagOcclusion = 0x10u;
 
     struct alignas(16) GlobalMaterialTableItem
     {
@@ -22,10 +23,11 @@ namespace
         glm::vec4 materialFactors;
         glm::uvec4 textureIndices0;
         glm::uvec4 textureIndices1;
+        glm::uvec4 textureIndices2;
         glm::uvec4 textureFlags;
     };
 
-    static_assert(sizeof(GlobalMaterialTableItem) == 80, "Material table item must match GLSL std430 stride.");
+    static_assert(sizeof(GlobalMaterialTableItem) == 96, "Material table item must match GLSL std430 stride.");
     static_assert(alignof(GlobalMaterialTableItem) == 16, "Material table item must be 16-byte aligned.");
 
     bool hasTexture(const rmRenderer::Texture &texture)
@@ -170,6 +172,7 @@ namespace rmRenderer
             offsetTextureIndices(material.metallicRoughnessTexture, imageOffset, samplerOffset);
             offsetTextureIndices(material.normalTexture, imageOffset, samplerOffset);
             offsetTextureIndices(material.emissiveTexture, imageOffset, samplerOffset);
+            offsetTextureIndices(material.occlusionTexture, imageOffset, samplerOffset);
         }
 
         // update local submesh material indices to account for global table offsets
@@ -621,10 +624,15 @@ namespace rmRenderer
             textureFlags |= hasTexture(material.metallicRoughnessTexture) ? MaterialTextureFlagMetallicRoughness : 0u;
             textureFlags |= hasTexture(material.normalTexture) ? MaterialTextureFlagNormal : 0u;
             textureFlags |= hasTexture(material.emissiveTexture) ? MaterialTextureFlagEmissive : 0u;
+            textureFlags |= hasTexture(material.occlusionTexture) ? MaterialTextureFlagOcclusion : 0u;
 
             GlobalMaterialTableItem item{};
             item.baseColorFactor = material.baseColorFactor;
-            item.materialFactors = glm::vec4(material.metallicFactor, material.roughnessFactor, 0.0f, 0.0f);
+            item.materialFactors = glm::vec4(
+                material.metallicFactor,
+                material.roughnessFactor,
+                material.occlusionStrength,
+                0.0f);
             item.textureIndices0 = glm::uvec4(
                 resolveTextureIndex(material.baseColorTexture, defaultWhiteTexture),
                 resolveSamplerIndex(material.baseColorTexture, defaultWhiteTexture),
@@ -635,11 +643,16 @@ namespace rmRenderer
                 resolveSamplerIndex(material.normalTexture, defaultWhiteTexture),
                 resolveTextureIndex(material.emissiveTexture, defaultWhiteTexture),
                 resolveSamplerIndex(material.emissiveTexture, defaultWhiteTexture));
+            item.textureIndices2 = glm::uvec4(
+                resolveTextureIndex(material.occlusionTexture, defaultWhiteTexture),
+                resolveSamplerIndex(material.occlusionTexture, defaultWhiteTexture),
+                0u,
+                0u);
             item.textureFlags = glm::uvec4(textureFlags, 0u, 0u, 0u);
             materialTable[index] = item;
 
             LOG_MATERIAL_TRACE(
-                "Material table[{}]: flags {:#x}, texture/sampler indices [{}, {}, {}, {}, {}, {}, {}, {}].",
+                "Material table[{}]: flags {:#x}, texture/sampler indices [{}, {}, {}, {}, {}, {}, {}, {}, {}, {}].",
                 index,
                 textureFlags,
                 item.textureIndices0.x,
@@ -649,7 +662,9 @@ namespace rmRenderer
                 item.textureIndices1.x,
                 item.textureIndices1.y,
                 item.textureIndices1.z,
-                item.textureIndices1.w);
+                item.textureIndices1.w,
+                item.textureIndices2.x,
+                item.textureIndices2.y);
         }
 
         vmaFlushAllocation(allocator, materialTableBuffer.allocation, 0, materialTableBufferSize);

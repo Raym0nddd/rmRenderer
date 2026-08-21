@@ -36,11 +36,13 @@ namespace rmRenderer
         glm::vec4 baseColorFactor{1.0f};
         float metallicFactor = 0.0f;
         float roughnessFactor = 1.0f;
+        float occlusionStrength = 1.0f;
 
         Texture baseColorTexture;
         Texture metallicRoughnessTexture;
         Texture normalTexture;
         Texture emissiveTexture;
+        Texture occlusionTexture;
     };
 
     struct Image

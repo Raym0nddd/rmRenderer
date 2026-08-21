@@ -16,6 +16,9 @@
 | linear LDR `GPUImage` | `ForwardRenderer`，仅 FXAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Tone Mapping 写入；FXAA 采样 | swapchain destroy callback 或 mode 切换时销毁；layout 按 frame slot 跟踪 |
 | MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | `storeOp = DONT_CARE`；swapchain destroy callback 或 mode 切换时销毁 |
 | forward depth `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward opaque/skybox depth test；TAA 采样 current depth，并复用上一有效 temporal frame slot 作为 previous depth | sample count 随 mode；TAA 时增加 sampled usage、`storeOp = STORE` 并跟踪 attachment/read-only layout；重建时销毁 |
+| AO depth/normal | `ForwardRenderer`，GTAO 时每个 frame slot 一份 | setup、resize、AA/AO mode 切换 | `DepthNormalPrepass` 写；GTAO sampled read | 非 MSAA 复用 forward depth；MSAA 独立单采样 depth。`DepthNormalPrepass` 将 normal 翻转到可见半球后 oct 编码；GTAO/filter 直接消费，不再次改变朝向 |
+| GTAO linear depth/raw/filtered AO | `ForwardRenderer`，GTAO 时每个 frame slot 一份 | setup、resize、AA/AO mode 切换 | `AmbientOcclusionPass` 写；Forward 读取 filtered AO | `R16_SFLOAT`；linear depth 最多 5 mip并使用远深度锚定权重下采样，独立 mip view 先销毁；filtered AO 在 compute general 与 fragment shader-read 间转换 |
+| white AO fallback | `ForwardRenderer` singleton | renderer setup；首次禁用 AO 帧 clear 为 1 | Forward set 5 | 1x1 `R16_SFLOAT`，renderer cleanup 销毁 |
 | motion `GPUImage` | `ForwardRenderer`，仅 TAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox MRT 写入；`TaaPass` nearest 采样 | `R16G16_SFLOAT`、单 mip/单 layer；按 frame slot 跟踪 attachment/sampled layout；重建时销毁 |
 | TAA history `GPUImage[2]` | `ForwardRenderer`，全局 temporal versions，不隶属于 frame slot | setup、swapchain create callback 或 AA mode 切换 | `TaaPass` 交替读取上一 version、写入当前 version；Tone Mapping 读取当前输出 | `R16G16B16A16_SFLOAT`、单 mip/单 layer；按 temporal frame index ping-pong，显式同步 sampled read 与 color write；重建/失效时重置状态 |
 | per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
@@ -24,6 +27,7 @@
 | skybox graphics pipeline/layout | `SkyboxPass` | `setup()`，共享 `PipelineRenderingConfig` | skybox recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
 | tone mapping graphics pipeline/layout | `ToneMappingPass` | `setup()`；swapchain format 变化时重建 | fullscreen tone mapping | `cleanup()` |
 | forward set 0～2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
+| forward AO set 5 / GTAO compute descriptors | `ForwardLightingPass` / `AmbientOcclusionPass` | pass setup，按 frame slot 分配 | Forward fragment / compute chain | 对应 frame fence 完成后更新；pass cleanup 销毁 |
 | skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
 | tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；按 frame slot 分配 set | HDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
 | FXAA sampler/layout/pool/sets | `FXAAPass` | `setup()`；按 frame slot 分配 set | linear LDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |

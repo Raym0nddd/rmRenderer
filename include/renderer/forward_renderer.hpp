@@ -5,8 +5,11 @@
 #include "render_scene.hpp"
 #include "render_resource.hpp"
 #include "renderer/anti_aliasing.hpp"
+#include "renderer/ambient_occlusion.hpp"
 #include "renderer/base_renderer.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
+#include "renderer/passes/ambient_occlusion_pass.hpp"
+#include "renderer/passes/depth_normal_prepass.hpp"
 #include "renderer/passes/taa_pass.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/forward_lighting_pass.hpp"
@@ -49,6 +52,12 @@ namespace rmRenderer
 
         void setAntiAliasingSettings(
             const AntiAliasingSettings &settings);
+        void setAmbientOcclusionSettings(
+            const AmbientOcclusionSettings &settings);
+        const AmbientOcclusionSettings &getActiveAmbientOcclusionSettings() const
+        {
+            return activeAmbientOcclusionSettings;
+        }
         const AntiAliasingSettings &getActiveAntiAliasingSettings() const
         {
             return activeAntiAliasingSettings;
@@ -63,6 +72,14 @@ namespace rmRenderer
             GPUImage motion;
             GPUImage multisampleHdr;
             GPUImage linearLdr;
+            GPUImage aoDepth;
+            GPUImage aoNormal;
+            GPUImage linearDepth;
+            GPUImage rawAo;
+            GPUImage filteredAo;
+            std::array<vk::ImageView, AmbientOcclusionPass::MaxDepthMipCount>
+                linearDepthMipViews{};
+            uint32_t linearDepthMipCount = 0;
             vk::ImageLayout nativeHdrLayout =
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout depthLayout =
@@ -71,6 +88,11 @@ namespace rmRenderer
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout linearLdrLayout =
                 vk::ImageLayout::eUndefined;
+            vk::ImageLayout aoDepthLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout aoNormalLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout linearDepthLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout rawAoLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout filteredAoLayout = vk::ImageLayout::eUndefined;
         };
 
         struct TemporalHistoryTarget
@@ -86,12 +108,20 @@ namespace rmRenderer
             vk::Format::eR16G16Sfloat;
         static constexpr vk::Format LinearLdrFormat =
             vk::Format::eR8G8B8A8Unorm;
+        static constexpr vk::Format AoLinearDepthFormat =
+            vk::Format::eR16Sfloat;
+        static constexpr vk::Format AoVisibilityFormat =
+            vk::Format::eR16Sfloat;
         static_assert(MaxFramesInFlight >= 2);
 
         AntiAliasingSettings resolveAntiAliasingSettings(
             const AntiAliasingSettings &settings) const;
         void applyAntiAliasingSettings(
             const AntiAliasingSettings &settings);
+        AmbientOcclusionSettings resolveAmbientOcclusionSettings(
+            const AmbientOcclusionSettings &settings) const;
+        void applyAmbientOcclusionSettings(
+            const AmbientOcclusionSettings &settings);
         PipelineRenderingConfig getScenePipelineRenderingConfig() const;
         PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
         PipelineRenderingConfig getFxaaPipelineRenderingConfig() const;
@@ -105,6 +135,9 @@ namespace rmRenderer
         bool usesMultisampleResolve() const;
         bool usesFxaa() const;
         bool usesTaa() const;
+        bool usesAmbientOcclusion() const;
+        bool reusesPrepassDepth() const;
+        ForwardLightingPass::DepthMode getForwardDepthMode() const;
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;
@@ -117,6 +150,11 @@ namespace rmRenderer
             .mode = AntiAliasingMode::None,
             .msaaSamples = vk::SampleCountFlagBits::e1,
         };
+        AmbientOcclusionSettings requestedAmbientOcclusionSettings{
+            .mode = AmbientOcclusionMode::Gtao,
+        };
+        AmbientOcclusionSettings activeAmbientOcclusionSettings{};
+        vk::Format aoNormalFormat = vk::Format::eUndefined;
 
         IBL ibl;
         IBLResource iblResource{};
@@ -134,6 +172,10 @@ namespace rmRenderer
         ToneMappingPass toneMappingPass;
         FXAAPass fxaaPass;
         TaaPass taaPass;
+        DepthNormalPrepass depthNormalPrepass;
+        AmbientOcclusionPass ambientOcclusionPass;
+        GPUImage whiteAmbientOcclusion;
+        vk::ImageLayout whiteAmbientOcclusionLayout = vk::ImageLayout::eUndefined;
         bool passesInitialized = false;
 
         IdAllocator::Id createForwardResourceCallbackId =

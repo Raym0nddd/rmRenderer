@@ -435,6 +435,8 @@ namespace GLTFLoader
         outMaterial.normalTexture.samplerIndex = -1;
         outMaterial.emissiveTexture.imageIndex = -1;
         outMaterial.emissiveTexture.samplerIndex = -1;
+        outMaterial.occlusionTexture.imageIndex = -1;
+        outMaterial.occlusionTexture.samplerIndex = -1;
 
         outMaterial.baseColorFactor = glm::vec4(gltfMaterial.pbrMetallicRoughness.baseColorFactor[0],
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[1],
@@ -442,6 +444,7 @@ namespace GLTFLoader
                                                 gltfMaterial.pbrMetallicRoughness.baseColorFactor[3]);
         outMaterial.metallicFactor = gltfMaterial.pbrMetallicRoughness.metallicFactor;
         outMaterial.roughnessFactor = gltfMaterial.pbrMetallicRoughness.roughnessFactor;
+        outMaterial.occlusionStrength = static_cast<float>(gltfMaterial.occlusionTexture.strength);
 
         if (gltfMaterial.pbrMetallicRoughness.baseColorTexture.index >= 0)
         {
@@ -467,15 +470,22 @@ namespace GLTFLoader
             outMaterial.emissiveTexture.samplerIndex = model.textures[gltfMaterial.emissiveTexture.index].sampler;
         }
 
+        if (gltfMaterial.occlusionTexture.index >= 0)
+        {
+            outMaterial.occlusionTexture.imageIndex = model.textures[gltfMaterial.occlusionTexture.index].source;
+            outMaterial.occlusionTexture.samplerIndex = model.textures[gltfMaterial.occlusionTexture.index].sampler;
+        }
+
         LOG_MATERIAL_TRACE(
-            "Loaded GLTF material '{}': metallic {}, roughness {}, image indices [{}, {}, {}, {}].",
+            "Loaded GLTF material '{}': metallic {}, roughness {}, image indices [{}, {}, {}, {}, {}].",
             gltfMaterial.name,
             outMaterial.metallicFactor,
             outMaterial.roughnessFactor,
             outMaterial.baseColorTexture.imageIndex,
             outMaterial.metallicRoughnessTexture.imageIndex,
             outMaterial.normalTexture.imageIndex,
-            outMaterial.emissiveTexture.imageIndex);
+            outMaterial.emissiveTexture.imageIndex,
+            outMaterial.occlusionTexture.imageIndex);
 
         return true;
     }

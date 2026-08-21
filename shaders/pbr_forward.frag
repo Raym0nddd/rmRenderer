@@ -83,6 +83,7 @@ layout(std430, set = 4, binding = 0) readonly buffer ShadowDataBuffer
 layout(set = 4, binding = 1) uniform sampler2DArray directionalShadowMaps[MAX_DIRECTIONAL_LIGHTS];
 layout(set = 4, binding = 2) uniform samplerCube pointShadowMaps[MAX_POINT_LIGHTS];
 layout(set = 4, binding = 3) uniform sampler2D spotShadowMaps[MAX_SPOT_LIGHTS];
+layout(set = 5, binding = 0) uniform sampler2D screenAmbientOcclusion;
 
 vec3 GetNormalFromMap(globalMaterialTableEntry material)
 {
@@ -333,9 +334,18 @@ void main()
         uint metallicRoughnessTextureIndex = nonuniformEXT(material.textureIndices0.z);
         uint metallicRoughnessSamplerIndex = nonuniformEXT(material.textureIndices0.w);
         vec4 metallicRoughness = texture(sampler2D(Textures[metallicRoughnessTextureIndex], Samplers[metallicRoughnessSamplerIndex]), inUV);
-        ao = metallicRoughness.r;
         roughness = max(metallicRoughness.g * material.materialFactors.y, 0.04);
         metallic = metallicRoughness.b * material.materialFactors.x;
+    }
+
+    if (HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_OCCLUSION))
+    {
+        uint occlusionTextureIndex = nonuniformEXT(material.textureIndices2.x);
+        uint occlusionSamplerIndex = nonuniformEXT(material.textureIndices2.y);
+        float materialOcclusion = texture(
+            sampler2D(Textures[occlusionTextureIndex], Samplers[occlusionSamplerIndex]),
+            inUV).r;
+        ao = mix(1.0, materialOcclusion, clamp(material.materialFactors.z, 0.0, 1.0));
     }
 
     vec3 N = GetNormalFromMap(material);
@@ -368,7 +378,9 @@ void main()
     vec2 brdfLUTValue = texture(BRDFLUT, vec2(NdotV, roughness)).rg;
     vec3 specularIBL = prefilteredColor * (F_IBL * brdfLUTValue.x + brdfLUTValue.y);
 
-    vec3 ambient = kD * diffuseIBL * ao + specularIBL;
+    vec2 screenUv = gl_FragCoord.xy / vec2(textureSize(screenAmbientOcclusion, 0));
+    float screenAo = texture(screenAmbientOcclusion, screenUv).r;
+    vec3 ambient = kD * diffuseIBL * ao * screenAo + specularIBL;
 
     // Direct lighting
     vec3 Lo = vec3(0.0);

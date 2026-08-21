@@ -1,0 +1,71 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "../common/octahedral.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(std140, set = 0, binding = 0) uniform GtaoData
+{
+    mat4 projection;
+    mat4 inverseProjection;
+    vec4 viewport;
+    vec4 params;
+    uvec4 sampleParams;
+} gtao;
+layout(set = 0, binding = 2) uniform sampler2D encodedNormalTexture;
+layout(set = 0, binding = 3) uniform sampler2D linearDepthTexture;
+layout(set = 0, binding = 6) uniform sampler2D rawAoTexture;
+layout(r16f, set = 0, binding = 7) uniform image2D filteredAoImage;
+
+layout(push_constant) uniform DispatchData
+{
+    uint sourceMip;
+    uint destinationMip;
+    uint width;
+    uint height;
+} dispatchData;
+
+// Filters raw GTAO visibility with spatial, linear-depth, and mesh-normal weights.
+// This smooths undersampling noise while limiting leakage across silhouettes and folds.
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 extent = ivec2(dispatchData.width, dispatchData.height);
+    if (any(greaterThanEqual(pixel, extent)))
+    {
+        return;
+    }
+
+    float centerDepth = texelFetch(linearDepthTexture, pixel, 0).r;
+    if (centerDepth <= 0.0)
+    {
+        imageStore(filteredAoImage, pixel, vec4(1.0));
+        return;
+    }
+    vec3 centerNormal = OctDecode(texelFetch(encodedNormalTexture, pixel, 0).rg);
+    float weightedAo = 0.0;
+    float totalWeight = 0.0;
+
+    // perform bilateral filtering on the raw AO texture
+    for (int y = -2; y <= 2; ++y)
+    {
+        for (int x = -2; x <= 2; ++x)
+        {
+            ivec2 samplePixel = clamp(pixel + ivec2(x, y), ivec2(0), extent - 1);
+            float sampleDepth = texelFetch(linearDepthTexture, samplePixel, 0).r;
+            if (sampleDepth <= 0.0)
+            {
+                continue;
+            }
+            vec3 sampleNormal = OctDecode(texelFetch(encodedNormalTexture, samplePixel, 0).rg);
+            float spatialWeight = exp(-0.5 * float(x * x + y * y));
+            float depthWeight = exp(-abs(sampleDepth - centerDepth) * 32.0 / max(centerDepth, 0.1));
+            float normalWeight = pow(max(dot(centerNormal, sampleNormal), 0.0), 16.0);
+            float weight = spatialWeight * depthWeight * normalWeight;
+            weightedAo += texelFetch(rawAoTexture, samplePixel, 0).r * weight;
+            totalWeight += weight;
+        }
+    }
+    imageStore(filteredAoImage, pixel, vec4(weightedAo / max(totalWeight, 1e-5)));
+}

@@ -1,0 +1,85 @@
+#version 460
+#pragma shader_stage(compute)
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform GtaoData
+{
+    mat4 projection;
+    mat4 inverseProjection;
+    vec4 viewport;
+    vec4 params;
+    uvec4 sampleParams;
+} gtao;
+layout(set = 0, binding = 3) uniform sampler2D linearDepthTexture;
+layout(r16f, set = 0, binding = 4) uniform image2D linearDepthMips[5];
+
+layout(push_constant) uniform DispatchData
+{
+    uint sourceMip;
+    uint destinationMip;
+    uint width;
+    uint height;
+} dispatchData;
+
+// Builds one coarser level of the linear-depth hierarchy from the previous mip.
+// Distant GTAO horizon samples use these levels to reduce cache cost and aliasing.
+// A far-depth-anchored weighted average rejects isolated near depths so thin
+// foreground geometry does not expand across an entire coarse texel.
+void main()
+{
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(pixel, uvec2(dispatchData.width, dispatchData.height))))
+    {
+        return;
+    }
+
+    ivec2 sourceSize = textureSize(linearDepthTexture, int(dispatchData.sourceMip));
+    ivec2 sourcePixel = ivec2(pixel) * 2;
+    float depths[4];
+    depths[0] = texelFetch(linearDepthTexture, clamp(sourcePixel, ivec2(0), sourceSize - 1), int(dispatchData.sourceMip)).r;
+    depths[1] = texelFetch(linearDepthTexture, clamp(sourcePixel + ivec2(1, 0), ivec2(0), sourceSize - 1), int(dispatchData.sourceMip)).r;
+    depths[2] = texelFetch(linearDepthTexture, clamp(sourcePixel + ivec2(0, 1), ivec2(0), sourceSize - 1), int(dispatchData.sourceMip)).r;
+    depths[3] = texelFetch(linearDepthTexture, clamp(sourcePixel + ivec2(1, 1), ivec2(0), sourceSize - 1), int(dispatchData.sourceMip)).r;
+
+    float farthestDepth = 0.0;
+    for (uint index = 0u; index < 4u; ++index)
+    {
+        farthestDepth = max(farthestDepth, depths[index]);
+    }
+    if (farthestDepth <= 0.0)
+    {
+        imageStore(linearDepthMips[dispatchData.destinationMip], ivec2(pixel), vec4(0.0));
+        return;
+    }
+
+    const float depthRangeScale = 0.75;
+    // depthDelta = farthestDepth - sampleDepth. Samples remain fully weighted
+    // through falloffFrom, then fade to zero when depthDelta reaches effectRadius.
+    float effectRadius = max(depthRangeScale * gtao.params.x, 1e-4);
+    float falloffFrom = effectRadius * gtao.params.y;
+    float falloffRange = max(effectRadius - falloffFrom, 1e-4);
+    // Precompute the slope and intercept of saturate((effectRadius-depthDelta) /
+    // falloffRange) so the loop only needs a multiply-add and clamp.
+    float falloffMultiplier = -1.0 / falloffRange;
+    float falloffAdd = falloffFrom / falloffRange + 1.0;
+
+    float weightedDepth = 0.0;
+    float totalWeight = 0.0;
+    for (uint index = 0u; index < 4u; ++index)
+    {
+        if (depths[index] <= 0.0)
+        {
+            continue;
+        }
+        float weight = clamp(
+            (farthestDepth - depths[index]) * falloffMultiplier + falloffAdd,
+            0.0,
+            1.0);
+        weightedDepth += depths[index] * weight;
+        totalWeight += weight;
+    }
+
+    float filteredDepth = weightedDepth / max(totalWeight, 1e-5);
+    imageStore(linearDepthMips[dispatchData.destinationMip], ivec2(pixel), vec4(filteredDepth));
+}

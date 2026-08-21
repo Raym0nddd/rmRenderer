@@ -5,6 +5,7 @@
 #include "util/debug_utils.hpp"
 #include "vulkan_manager.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstring>
@@ -22,6 +23,7 @@ namespace rmRenderer
         iblResource = setupInfo.iblResource;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
         shadowDescriptorSetLayout = setupInfo.shadowDescriptorSetLayout;
+        depthMode = setupInfo.depthMode;
 
         RM_ASSERT(device, "ForwardLightingPass requires a valid Vulkan device.");
         RM_ASSERT(allocator, "ForwardLightingPass requires a valid VMA allocator.");
@@ -41,12 +43,23 @@ namespace rmRenderer
         RM_ASSERT(lightDescriptorSetLayout, "ForwardLightingPass requires a light descriptor set layout.");
         RM_ASSERT(shadowDescriptorSetLayout, "ForwardLightingPass requires a shadow descriptor set layout.");
 
-        createUniformBuffers();
+        createFrameData();
         createDescriptorSetLayouts();
         createDescriptorPoolAndSets();
         writeGlobalDescriptors();
-        writeUniformBufferDescriptors();
+        writeFrameDataDescriptors();
         writeIBLDescriptors();
+
+        vk::SamplerCreateInfo aoSamplerInfo{};
+        aoSamplerInfo.setMagFilter(vk::Filter::eNearest)
+            .setMinFilter(vk::Filter::eNearest)
+            .setMipmapMode(vk::SamplerMipmapMode::eNearest)
+            .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
+            .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
+            .setAddressModeW(vk::SamplerAddressMode::eClampToEdge);
+        auto [aoSamplerResult, aoSampler] = device.createSampler(aoSamplerInfo);
+        VK_CHECK(aoSamplerResult);
+        ambientOcclusionSampler = aoSampler;
         createPipeline();
     }
 
@@ -57,7 +70,7 @@ namespace rmRenderer
         const glm::mat4 &currentViewProjection,
         const glm::mat4 &previousViewProjection)
     {
-        if (frameIndex >= uboHandles.size() || !uboHandles[frameIndex].mappedPtr)
+        if (frameIndex >= frames.size() || !frames[frameIndex].mappedPtr)
         {
             LOG_ERROR("Forward lighting UBO for frame {} is not available.", frameIndex);
             return;
@@ -71,10 +84,10 @@ namespace rmRenderer
         uboData.previousViewProjection = previousViewProjection;
         uboData.iblPrefilterMipLevels = iblResource.prefilteredMapMipLevels;
 
-        std::memcpy(uboHandles[frameIndex].mappedPtr, &uboData, sizeof(UBOData));
+        std::memcpy(frames[frameIndex].mappedPtr, &uboData, sizeof(UBOData));
         VK_CHECK(vmaFlushAllocation(
             allocator,
-            uboHandles[frameIndex].allocation,
+            frames[frameIndex].allocation,
             0,
             sizeof(UBOData)));
     }
@@ -83,9 +96,10 @@ namespace rmRenderer
     {
         if (!recordInfo.commandBuffer ||
             !pipeline ||
-            recordInfo.frameIndex >= uboHandles.size() ||
+            recordInfo.frameIndex >= frames.size() ||
             !recordInfo.lightDescriptorSet ||
-            !recordInfo.shadowDescriptorSet)
+            !recordInfo.shadowDescriptorSet ||
+            !recordInfo.ambientOcclusion)
         {
             return;
         }
@@ -109,12 +123,16 @@ namespace rmRenderer
             0,
             renderSceneInput.indexType);
 
+        updateAmbientOcclusionDescriptor(
+            recordInfo.frameIndex,
+            recordInfo.ambientOcclusion);
         const std::array descriptorSets = {
-            uboHandles[recordInfo.frameIndex].descriptorSet,
+            frames[recordInfo.frameIndex].descriptorSet,
             globalDescriptorSet,
             iblDescriptorSet,
             recordInfo.lightDescriptorSet,
             recordInfo.shadowDescriptorSet,
+            ambientOcclusionDescriptorSets[recordInfo.frameIndex],
         };
         recordInfo.commandBuffer.bindDescriptorSets(
             vk::PipelineBindPoint::eGraphics,
@@ -166,7 +184,8 @@ namespace rmRenderer
     }
 
     void ForwardLightingPass::rebuildPipeline(
-        const PipelineRenderingConfig &newRenderingConfig)
+        const PipelineRenderingConfig &newRenderingConfig,
+        DepthMode newDepthMode)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -178,12 +197,14 @@ namespace rmRenderer
                 vk::Format::eUndefined,
             "ForwardLightingPass requires a valid depth format.");
 
-        if (renderingConfig == newRenderingConfig && pipeline)
+        if (renderingConfig == newRenderingConfig &&
+            depthMode == newDepthMode && pipeline)
         {
             return;
         }
 
         renderingConfig = newRenderingConfig;
+        depthMode = newDepthMode;
         pipeline.cleanup();
         createPipeline();
     }
@@ -192,6 +213,12 @@ namespace rmRenderer
     {
         pipeline.cleanup();
 
+        if (device && ambientOcclusionSampler)
+        {
+            device.destroySampler(ambientOcclusionSampler);
+        }
+        ambientOcclusionSampler = nullptr;
+
         if (device && descriptorPool)
         {
             device.destroyDescriptorPool(descriptorPool);
@@ -199,10 +226,16 @@ namespace rmRenderer
         descriptorPool = nullptr;
         globalDescriptorSet = nullptr;
         iblDescriptorSet = nullptr;
+        ambientOcclusionDescriptorSets.clear();
+        ambientOcclusionDescriptorViews.clear();
 
         if (device && iblDescriptorSetLayout)
         {
             device.destroyDescriptorSetLayout(iblDescriptorSetLayout);
+        }
+        if (device && ambientOcclusionDescriptorSetLayout)
+        {
+            device.destroyDescriptorSetLayout(ambientOcclusionDescriptorSetLayout);
         }
         if (device && uboDescriptorSetLayout)
         {
@@ -213,22 +246,23 @@ namespace rmRenderer
             device.destroyDescriptorSetLayout(globalDescriptorSetLayout);
         }
         iblDescriptorSetLayout = nullptr;
+        ambientOcclusionDescriptorSetLayout = nullptr;
         uboDescriptorSetLayout = nullptr;
         globalDescriptorSetLayout = nullptr;
 
-        for (UBOHandle &uboHandle : uboHandles)
+        for (FrameData &frame : frames)
         {
-            if (allocator && uboHandle.allocation && uboHandle.mappedPtr)
+            if (allocator && frame.allocation && frame.mappedPtr)
             {
-                vmaUnmapMemory(allocator, uboHandle.allocation);
+                vmaUnmapMemory(allocator, frame.allocation);
             }
-            if (allocator && uboHandle.buffer)
+            if (allocator && frame.buffer)
             {
-                vmaDestroyBuffer(allocator, uboHandle.buffer, uboHandle.allocation);
+                vmaDestroyBuffer(allocator, frame.buffer, frame.allocation);
             }
-            uboHandle = {};
+            frame = {};
         }
-        uboHandles.clear();
+        frames.clear();
 
         renderSceneInput = {};
         iblResource = {};
@@ -240,24 +274,24 @@ namespace rmRenderer
         device = nullptr;
     }
 
-    void ForwardLightingPass::createUniformBuffers()
+    void ForwardLightingPass::createFrameData()
     {
-        uboHandles.resize(frameCount);
+        frames.resize(frameCount);
         for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         {
-            UBOHandle &uboHandle = uboHandles[frameIndex];
+            FrameData &frame = frames[frameIndex];
             UploadManager::createBuffer(
                 allocator,
                 sizeof(UBOData),
                 vk::BufferUsageFlagBits::eUniformBuffer,
                 VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT,
                 VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
-                uboHandle.buffer,
-                uboHandle.allocation,
+                frame.buffer,
+                frame.allocation,
                 "Forward.UBO[" + std::to_string(frameIndex) + "]");
 
             auto mapResult =
-                vmaMapMemory(allocator, uboHandle.allocation, &uboHandle.mappedPtr);
+                vmaMapMemory(allocator, frame.allocation, &frame.mappedPtr);
             VK_CHECK(mapResult);
         }
     }
@@ -324,6 +358,18 @@ namespace rmRenderer
         VK_CHECK(iblResult);
         iblDescriptorSetLayout = iblLayout;
 
+        vk::DescriptorSetLayoutBinding aoBinding{};
+        aoBinding.setBinding(0)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setDescriptorCount(1)
+            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
+        vk::DescriptorSetLayoutCreateInfo aoLayoutInfo{};
+        aoLayoutInfo.setBindings(aoBinding);
+        auto [aoResult, aoLayout] =
+            device.createDescriptorSetLayout(aoLayoutInfo);
+        VK_CHECK(aoResult);
+        ambientOcclusionDescriptorSetLayout = aoLayout;
+
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
         debugUtils.setObjectName(
@@ -335,6 +381,9 @@ namespace rmRenderer
         debugUtils.setObjectName(
             iblDescriptorSetLayout,
             "Forward.IBL.DescriptorSetLayout");
+        debugUtils.setObjectName(
+            ambientOcclusionDescriptorSetLayout,
+            "Forward.AO.DescriptorSetLayout");
     }
 
     void ForwardLightingPass::createDescriptorPoolAndSets()
@@ -358,26 +407,31 @@ namespace rmRenderer
             },
             vk::DescriptorPoolSize{
                 vk::DescriptorType::eCombinedImageSampler,
-                3,
+                3 + frameCount,
             },
         };
 
         vk::DescriptorPoolCreateInfo poolInfo{};
         poolInfo.setPoolSizes(poolSizes)
-            .setMaxSets(frameCount + 2);
+            .setMaxSets(frameCount * 2 + 2);
         auto [poolResult, createdPool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolResult);
         descriptorPool = createdPool;
 
-        // Allocate descriptor sets for global resources, per-frame UBOs, and IBL resources
+        // Allocate descriptor sets for global resources, per-frame UBOs,
+        // IBL resources, and per-frame ambient occlusion resources
         std::vector<vk::DescriptorSetLayout> setLayouts;
-        setLayouts.reserve(frameCount + 2);
+        setLayouts.reserve(frameCount * 2 + 2);
         setLayouts.push_back(globalDescriptorSetLayout);
         setLayouts.insert(
             setLayouts.end(),
             frameCount,
             uboDescriptorSetLayout);
         setLayouts.push_back(iblDescriptorSetLayout);
+        setLayouts.insert(
+            setLayouts.end(),
+            frameCount,
+            ambientOcclusionDescriptorSetLayout);
 
         vk::DescriptorSetAllocateInfo allocateInfo{};
         allocateInfo.setDescriptorPool(descriptorPool)
@@ -389,9 +443,13 @@ namespace rmRenderer
         globalDescriptorSet = descriptorSets.front();
         for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         {
-            uboHandles[frameIndex].descriptorSet = descriptorSets[frameIndex + 1];
+            frames[frameIndex].descriptorSet = descriptorSets[frameIndex + 1];
         }
-        iblDescriptorSet = descriptorSets.back();
+        iblDescriptorSet = descriptorSets[frameCount + 1];
+        ambientOcclusionDescriptorSets.assign(
+            descriptorSets.begin() + frameCount + 2,
+            descriptorSets.end());
+        ambientOcclusionDescriptorViews.assign(frameCount, nullptr);
 
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
@@ -401,8 +459,14 @@ namespace rmRenderer
         for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         {
             debugUtils.setObjectName(
-                uboHandles[frameIndex].descriptorSet,
+                frames[frameIndex].descriptorSet,
                 "Forward.UBO.DescriptorSet[" + std::to_string(frameIndex) + "]");
+        }
+        for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
+        {
+            debugUtils.setObjectName(
+                ambientOcclusionDescriptorSets[frameIndex],
+                "Forward.AO.DescriptorSet[" + std::to_string(frameIndex) + "]");
         }
     }
 
@@ -455,16 +519,16 @@ namespace rmRenderer
         }
     }
 
-    void ForwardLightingPass::writeUniformBufferDescriptors()
+    void ForwardLightingPass::writeFrameDataDescriptors()
     {
-        for (UBOHandle &uboHandle : uboHandles)
+        for (FrameData &frame : frames)
         {
             vk::DescriptorBufferInfo bufferInfo{};
-            bufferInfo.setBuffer(uboHandle.buffer)
+            bufferInfo.setBuffer(frame.buffer)
                 .setOffset(0)
                 .setRange(sizeof(UBOData));
             vk::WriteDescriptorSet descriptorWrite{};
-            descriptorWrite.setDstSet(uboHandle.descriptorSet)
+            descriptorWrite.setDstSet(frame.descriptorSet)
                 .setDstBinding(0)
                 .setDescriptorType(vk::DescriptorType::eUniformBuffer)
                 .setBufferInfo(bufferInfo);
@@ -510,6 +574,37 @@ namespace rmRenderer
         device.updateDescriptorSets(descriptorWrites, {});
     }
 
+    void ForwardLightingPass::invalidateAmbientOcclusionDescriptorCache()
+    {
+        std::fill(
+            ambientOcclusionDescriptorViews.begin(),
+            ambientOcclusionDescriptorViews.end(),
+            vk::ImageView{});
+    }
+
+    void ForwardLightingPass::updateAmbientOcclusionDescriptor(
+        uint32_t frameIndex,
+        const PassImageBinding &ambientOcclusion)
+    {
+        if (frameIndex >= ambientOcclusionDescriptorSets.size() ||
+            ambientOcclusionDescriptorViews[frameIndex] == ambientOcclusion.imageView)
+        {
+            return;
+        }
+
+        const vk::DescriptorImageInfo imageInfo(
+            ambientOcclusionSampler,
+            ambientOcclusion.imageView,
+            ambientOcclusion.layout);
+        vk::WriteDescriptorSet write{};
+        write.setDstSet(ambientOcclusionDescriptorSets[frameIndex])
+            .setDstBinding(0)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler)
+            .setImageInfo(imageInfo);
+        device.updateDescriptorSets(write, {});
+        ambientOcclusionDescriptorViews[frameIndex] = ambientOcclusion.imageView;
+    }
+
     void ForwardLightingPass::createPipeline()
     {
         const std::array setLayouts = {
@@ -518,6 +613,7 @@ namespace rmRenderer
             iblDescriptorSetLayout,
             lightDescriptorSetLayout,
             shadowDescriptorSetLayout,
+            ambientOcclusionDescriptorSetLayout,
         };
 
         vk::PushConstantRange pushConstantRange{};
@@ -610,8 +706,11 @@ namespace rmRenderer
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(true)
-            .setDepthCompareOp(vk::CompareOp::eLess)
+            .setDepthWriteEnable(depthMode == DepthMode::WriteLess)
+            .setDepthCompareOp(
+                depthMode == DepthMode::ReadEqual
+                    ? vk::CompareOp::eEqual
+                    : vk::CompareOp::eLess)
             .setDepthBoundsTestEnable(false)
             .setStencilTestEnable(false);
 

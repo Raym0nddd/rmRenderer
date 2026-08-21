@@ -62,6 +62,26 @@ namespace rmRenderer
             "color attachment and sampling features.");
         activeAntiAliasingSettings = resolveAntiAliasingSettings(
             requestedAntiAliasingSettings);
+        activeAmbientOcclusionSettings = resolveAmbientOcclusionSettings(
+            requestedAmbientOcclusionSettings);
+        if (VulkanManager::getInstance().supportsOptimalTilingFeatures(
+                vk::Format::eR16G16Snorm,
+                vk::FormatFeatureFlagBits::eColorAttachment |
+                    vk::FormatFeatureFlagBits::eSampledImage))
+        {
+            aoNormalFormat = vk::Format::eR16G16Snorm;
+        }
+        else if (VulkanManager::getInstance().supportsOptimalTilingFeatures(
+                     vk::Format::eR16G16Sfloat,
+                     vk::FormatFeatureFlagBits::eColorAttachment |
+                         vk::FormatFeatureFlagBits::eSampledImage))
+        {
+            aoNormalFormat = vk::Format::eR16G16Sfloat;
+        }
+        else
+        {
+            aoNormalFormat = ForwardColorFormat;
+        }
         RM_ASSERT(
             !usesFxaa() ||
                 VulkanManager::getInstance().supportsOptimalTilingFeatures(
@@ -107,6 +127,25 @@ namespace rmRenderer
             ibl.getIBLResource(iblResource),
             "Failed to get processed IBL resources.");
 
+        ImageUtil::createImage(
+            allocator,
+            {
+                .width = 1,
+                .height = 1,
+                .depth = 1,
+                .mipLevels = 1,
+                .arrayLayers = 1,
+                .format = AoVisibilityFormat,
+                .imageType = vk::ImageType::e2D,
+                .viewType = vk::ImageViewType::e2D,
+                .samples = vk::SampleCountFlagBits::e1,
+                .viewAspect = vk::ImageAspectFlagBits::eColor,
+                .usage = vk::ImageUsageFlagBits::eTransferDst |
+                    vk::ImageUsageFlagBits::eSampled,
+            },
+            whiteAmbientOcclusion,
+            "AO.WhiteFallback");
+
         auto createSwapchainResources = [this]()
         {
             createSceneFrameTargets();
@@ -142,6 +181,20 @@ namespace rmRenderer
                 lightResources.getDescriptorSetLayout(),
             .shadowDescriptorSetLayout =
                 shadowResources.getDescriptorSetLayout(),
+            .depthMode = getForwardDepthMode(),
+        });
+        depthNormalPrepass.setup({
+            .device = device,
+            .allocator = allocator,
+            .frameCount = MaxFramesInFlight,
+            .normalFormat = aoNormalFormat,
+            .depthFormat = ForwardDepthFormat,
+            .renderSceneInput = renderSceneInput,
+        });
+        ambientOcclusionPass.setup({
+            .device = device,
+            .allocator = allocator,
+            .frameCount = MaxFramesInFlight,
         });
         skyboxPass.setup({
             .device = device,
@@ -252,6 +305,13 @@ namespace rmRenderer
             jitteredProjection,
             currentViewProjection,
             motionPreviousViewProjection);
+        if (usesAmbientOcclusion())
+        {
+            depthNormalPrepass.updateFrameData(
+                currentFrame,
+                camera.getViewMatrix(),
+                jitteredProjection);
+        }
 
         SceneFrameTargets &frameTargets =
             sceneFrameTargets[currentFrame];
@@ -279,6 +339,280 @@ namespace rmRenderer
             0,
             1,
         };
+
+        PassImageBinding ambientOcclusionBinding{};
+        if (usesAmbientOcclusion())
+        {
+            GPUImage &prepassDepth = reusesPrepassDepth()
+                ? frameTargets.depth
+                : frameTargets.aoDepth;
+            vk::ImageLayout &prepassDepthLayout = reusesPrepassDepth()
+                ? frameTargets.depthLayout
+                : frameTargets.aoDepthLayout;
+
+            std::array<vk::ImageMemoryBarrier2, 2> prepassBarriers{};
+            prepassBarriers[0]
+                .setSrcStageMask(
+                    prepassDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                        ? vk::PipelineStageFlagBits2::eComputeShader |
+                            vk::PipelineStageFlagBits2::eFragmentShader |
+                            vk::PipelineStageFlagBits2::eEarlyFragmentTests
+                        : vk::PipelineStageFlagBits2::eNone)
+                .setSrcAccessMask(
+                    prepassDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                        ? vk::AccessFlagBits2::eShaderSampledRead |
+                            vk::AccessFlagBits2::eDepthStencilAttachmentRead
+                        : vk::AccessFlagBits2::eNone)
+                .setDstStageMask(
+                    vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                    vk::PipelineStageFlagBits2::eLateFragmentTests)
+                .setDstAccessMask(
+                    vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+                .setOldLayout(prepassDepthLayout)
+                .setNewLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                .setImage(prepassDepth.image)
+                .setSubresourceRange(depthSubresource);
+            prepassBarriers[1]
+                .setSrcStageMask(
+                    frameTargets.aoNormalLayout == vk::ImageLayout::eShaderReadOnlyOptimal
+                        ? vk::PipelineStageFlagBits2::eComputeShader
+                        : vk::PipelineStageFlagBits2::eNone)
+                .setSrcAccessMask(
+                    frameTargets.aoNormalLayout == vk::ImageLayout::eShaderReadOnlyOptimal
+                        ? vk::AccessFlagBits2::eShaderSampledRead
+                        : vk::AccessFlagBits2::eNone)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+                .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+                .setOldLayout(frameTargets.aoNormalLayout)
+                .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                .setImage(frameTargets.aoNormal.image)
+                .setSubresourceRange(colorSubresource);
+            commandBuffer.pipelineBarrier2(
+                vk::DependencyInfo().setImageMemoryBarriers(prepassBarriers));
+
+            const PassColorAttachmentBinding normalAttachment{
+                .image = {
+                    .image = frameTargets.aoNormal.image,
+                    .imageView = frameTargets.aoNormal.imageView,
+                    .subresource = colorSubresource,
+                    .format = frameTargets.aoNormal.desc.format,
+                    .extent = extent,
+                    .samples = vk::SampleCountFlagBits::e1,
+                    .layout = vk::ImageLayout::eColorAttachmentOptimal,
+                    .stages = vk::PipelineStageFlagBits2::eColorAttachmentOutput,
+                    .access = vk::AccessFlagBits2::eColorAttachmentWrite,
+                },
+                .loadOp = vk::AttachmentLoadOp::eClear,
+                .storeOp = vk::AttachmentStoreOp::eStore,
+                .clearValue = vk::ClearValue().setColor(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}),
+            };
+            const PassDepthAttachmentBinding prepassDepthAttachment{
+                .image = {
+                    .image = prepassDepth.image,
+                    .imageView = prepassDepth.imageView,
+                    .subresource = depthSubresource,
+                    .format = prepassDepth.desc.format,
+                    .extent = extent,
+                    .samples = vk::SampleCountFlagBits::e1,
+                    .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                    .stages = vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                        vk::PipelineStageFlagBits2::eLateFragmentTests,
+                    .access = vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+                },
+                .loadOp = vk::AttachmentLoadOp::eClear,
+                .storeOp = vk::AttachmentStoreOp::eStore,
+                .clearValue = vk::ClearValue().setDepthStencil({1.0f, 0}),
+            };
+            {
+                const std::array normalAttachments = {normalAttachment};
+                DynamicRenderingScope prepassScope(
+                    commandBuffer,
+                    {
+                        .renderArea = vk::Rect2D{{0, 0}, extent},
+                        .colorAttachments = normalAttachments,
+                        .depthAttachment = &prepassDepthAttachment,
+                    });
+                commandBuffer.setViewport(
+                    0,
+                    vk::Viewport(0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f));
+                commandBuffer.setScissor(
+                    0,
+                    vk::Rect2D(vk::Offset2D{0, 0}, extent));
+                depthNormalPrepass.record({
+                    .commandBuffer = commandBuffer,
+                    .frameIndex = currentFrame,
+                });
+            }
+
+            std::vector<vk::ImageMemoryBarrier2> aoBarriers;
+            aoBarriers.reserve(5);
+            aoBarriers.push_back(
+                vk::ImageMemoryBarrier2()
+                    .setSrcStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                        vk::PipelineStageFlagBits2::eLateFragmentTests)
+                    .setSrcAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+                    .setDstStageMask(
+                        vk::PipelineStageFlagBits2::eComputeShader |
+                        vk::PipelineStageFlagBits2::eEarlyFragmentTests)
+                    .setDstAccessMask(
+                        vk::AccessFlagBits2::eShaderSampledRead |
+                        vk::AccessFlagBits2::eDepthStencilAttachmentRead)
+                    .setOldLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                    .setNewLayout(vk::ImageLayout::eDepthStencilReadOnlyOptimal)
+                    .setImage(prepassDepth.image)
+                    .setSubresourceRange(depthSubresource));
+            aoBarriers.push_back(
+                vk::ImageMemoryBarrier2()
+                    .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+                    .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+                    .setDstStageMask(vk::PipelineStageFlagBits2::eComputeShader)
+                    .setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead)
+                    .setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                    .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                    .setImage(frameTargets.aoNormal.image)
+                    .setSubresourceRange(colorSubresource));
+            const auto addGeneralBarrier = [&](GPUImage &image, vk::ImageLayout oldLayout, vk::AccessFlags2 oldAccess)
+            {
+                aoBarriers.push_back(
+                    vk::ImageMemoryBarrier2()
+                        .setSrcStageMask(oldLayout == vk::ImageLayout::eUndefined
+                            ? vk::PipelineStageFlagBits2::eNone
+                            : vk::PipelineStageFlagBits2::eComputeShader |
+                                vk::PipelineStageFlagBits2::eFragmentShader)
+                        .setSrcAccessMask(
+                            oldLayout == vk::ImageLayout::eUndefined
+                                ? vk::AccessFlags2{}
+                                : oldAccess)
+                        .setDstStageMask(vk::PipelineStageFlagBits2::eComputeShader)
+                        .setDstAccessMask(vk::AccessFlagBits2::eShaderStorageWrite |
+                            vk::AccessFlagBits2::eShaderSampledRead)
+                        .setOldLayout(oldLayout)
+                        .setNewLayout(vk::ImageLayout::eGeneral)
+                        .setImage(image.image)
+                        .setSubresourceRange({vk::ImageAspectFlagBits::eColor, 0, image.desc.mipLevels, 0, 1}));
+            };
+            addGeneralBarrier(
+                frameTargets.linearDepth,
+                frameTargets.linearDepthLayout,
+                vk::AccessFlagBits2::eShaderSampledRead |
+                    vk::AccessFlagBits2::eShaderStorageWrite);
+            addGeneralBarrier(
+                frameTargets.rawAo,
+                frameTargets.rawAoLayout,
+                vk::AccessFlagBits2::eShaderSampledRead |
+                    vk::AccessFlagBits2::eShaderStorageWrite);
+            addGeneralBarrier(frameTargets.filteredAo, frameTargets.filteredAoLayout,
+                frameTargets.filteredAoLayout == vk::ImageLayout::eShaderReadOnlyOptimal
+                    ? vk::AccessFlagBits2::eShaderSampledRead
+                    : vk::AccessFlags2{});
+            commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(aoBarriers));
+            prepassDepthLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+            frameTargets.aoNormalLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            frameTargets.linearDepthLayout = vk::ImageLayout::eGeneral;
+            frameTargets.rawAoLayout = vk::ImageLayout::eGeneral;
+            frameTargets.filteredAoLayout = vk::ImageLayout::eGeneral;
+
+            const PassImageBinding aoDepthBinding{
+                .image = prepassDepth.image,
+                .imageView = prepassDepth.imageView,
+                .subresource = depthSubresource,
+                .format = prepassDepth.desc.format,
+                .extent = extent,
+                .layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
+                .stages = vk::PipelineStageFlagBits2::eComputeShader,
+                .access = vk::AccessFlagBits2::eShaderSampledRead,
+            };
+            const auto colorBinding = [&](GPUImage &image, vk::ImageLayout layout)
+            {
+                return PassImageBinding{
+                    .image = image.image,
+                    .imageView = image.imageView,
+                    .subresource = {vk::ImageAspectFlagBits::eColor, 0, image.desc.mipLevels, 0, 1},
+                    .format = image.desc.format,
+                    .extent = extent,
+                    .layout = layout,
+                    .stages = vk::PipelineStageFlagBits2::eComputeShader,
+                    .access = vk::AccessFlagBits2::eShaderSampledRead |
+                        vk::AccessFlagBits2::eShaderStorageWrite,
+                };
+            };
+            ambientOcclusionPass.record({
+                .commandBuffer = commandBuffer,
+                .frameIndex = currentFrame,
+                .noiseIndex = usesTaa()
+                    ? static_cast<uint32_t>(temporalFrameIndex % 64u)
+                    : 0u,
+                .depth = aoDepthBinding,
+                .normal = colorBinding(frameTargets.aoNormal, vk::ImageLayout::eShaderReadOnlyOptimal),
+                .linearDepth = colorBinding(frameTargets.linearDepth, vk::ImageLayout::eGeneral),
+                .linearDepthMipViews = frameTargets.linearDepthMipViews,
+                .linearDepthMipCount = frameTargets.linearDepthMipCount,
+                .rawAo = colorBinding(frameTargets.rawAo, vk::ImageLayout::eGeneral),
+                .filteredAo = colorBinding(frameTargets.filteredAo, vk::ImageLayout::eGeneral),
+                .projection = jitteredProjection,
+                .inverseProjection = glm::inverse(jitteredProjection),
+                .settings = activeAmbientOcclusionSettings.gtao,
+            });
+            const vk::ImageMemoryBarrier2 filteredAoBarrier = vk::ImageMemoryBarrier2()
+                .setSrcStageMask(vk::PipelineStageFlagBits2::eComputeShader)
+                .setSrcAccessMask(vk::AccessFlagBits2::eShaderStorageWrite)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader)
+                .setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead)
+                .setOldLayout(vk::ImageLayout::eGeneral)
+                .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                .setImage(frameTargets.filteredAo.image)
+                .setSubresourceRange(colorSubresource);
+            commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(filteredAoBarrier));
+            frameTargets.filteredAoLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            ambientOcclusionBinding = colorBinding(
+                frameTargets.filteredAo,
+                vk::ImageLayout::eShaderReadOnlyOptimal);
+            ambientOcclusionBinding.stages = vk::PipelineStageFlagBits2::eFragmentShader;
+            ambientOcclusionBinding.access = vk::AccessFlagBits2::eShaderSampledRead;
+        }
+        else
+        {
+            if (whiteAmbientOcclusionLayout == vk::ImageLayout::eUndefined)
+            {
+                vk::ImageMemoryBarrier2 toClear{};
+                toClear.setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
+                    .setDstStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                    .setDstAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                    .setOldLayout(vk::ImageLayout::eUndefined)
+                    .setNewLayout(vk::ImageLayout::eTransferDstOptimal)
+                    .setImage(whiteAmbientOcclusion.image)
+                    .setSubresourceRange(colorSubresource);
+                commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(toClear));
+                commandBuffer.clearColorImage(
+                    whiteAmbientOcclusion.image,
+                    vk::ImageLayout::eTransferDstOptimal,
+                    vk::ClearColorValue(std::array<float, 4>{1.0f, 0.0f, 0.0f, 0.0f}),
+                    colorSubresource);
+                vk::ImageMemoryBarrier2 toSample{};
+                toSample.setSrcStageMask(vk::PipelineStageFlagBits2::eTransfer)
+                    .setSrcAccessMask(vk::AccessFlagBits2::eTransferWrite)
+                    .setDstStageMask(vk::PipelineStageFlagBits2::eFragmentShader)
+                    .setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead)
+                    .setOldLayout(vk::ImageLayout::eTransferDstOptimal)
+                    .setNewLayout(vk::ImageLayout::eShaderReadOnlyOptimal)
+                    .setImage(whiteAmbientOcclusion.image)
+                    .setSubresourceRange(colorSubresource);
+                commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(toSample));
+                whiteAmbientOcclusionLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
+            }
+            ambientOcclusionBinding = {
+                .image = whiteAmbientOcclusion.image,
+                .imageView = whiteAmbientOcclusion.imageView,
+                .subresource = colorSubresource,
+                .format = whiteAmbientOcclusion.desc.format,
+                .extent = {1, 1},
+                .layout = vk::ImageLayout::eShaderReadOnlyOptimal,
+                .stages = vk::PipelineStageFlagBits2::eFragmentShader,
+                .access = vk::AccessFlagBits2::eShaderSampledRead,
+            };
+        }
 
         std::vector<vk::ImageMemoryBarrier2> preRenderBarriers;
         preRenderBarriers.reserve(
@@ -351,43 +685,48 @@ namespace rmRenderer
             preRenderBarriers.push_back(motionBarrier);
         }
 
-        const bool hasPreviousDepthRead =
-            usesTaa() &&
-            frameTargets.depthLayout ==
-                vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-        vk::ImageMemoryBarrier2 depthBarrier{};
-        depthBarrier
-            .setSrcStageMask(
-                hasPreviousDepthRead
-                    ? vk::PipelineStageFlagBits2::eFragmentShader
-                    : vk::PipelineStageFlagBits2::eNone)
-            .setSrcAccessMask(
-                hasPreviousDepthRead
-                    ? vk::AccessFlagBits2::eShaderSampledRead
-                    : vk::AccessFlagBits2::eNone)
-            .setDstStageMask(
-                vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                vk::PipelineStageFlagBits2::eLateFragmentTests)
-            .setDstAccessMask(
-                vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-            .setOldLayout(
-                usesTaa()
-                    ? frameTargets.depthLayout
-                    : vk::ImageLayout::eUndefined)
-            .setNewLayout(
-                vk::ImageLayout::eDepthStencilAttachmentOptimal)
-            .setImage(depthTarget.image)
-            .setSubresourceRange(depthSubresource);
-        preRenderBarriers.push_back(depthBarrier);
+        if (!reusesPrepassDepth())
+        {
+            const bool hasPreviousDepthRead =
+                usesTaa() &&
+                frameTargets.depthLayout ==
+                    vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+            vk::ImageMemoryBarrier2 depthBarrier{};
+            depthBarrier
+                .setSrcStageMask(
+                    hasPreviousDepthRead
+                        ? vk::PipelineStageFlagBits2::eFragmentShader
+                        : vk::PipelineStageFlagBits2::eNone)
+                .setSrcAccessMask(
+                    hasPreviousDepthRead
+                        ? vk::AccessFlagBits2::eShaderSampledRead
+                        : vk::AccessFlagBits2::eNone)
+                .setDstStageMask(
+                    vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                    vk::PipelineStageFlagBits2::eLateFragmentTests)
+                .setDstAccessMask(
+                    vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+                .setOldLayout(
+                    usesTaa()
+                        ? frameTargets.depthLayout
+                        : vk::ImageLayout::eUndefined)
+                .setNewLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                .setImage(depthTarget.image)
+                .setSubresourceRange(depthSubresource);
+            preRenderBarriers.push_back(depthBarrier);
+        }
 
         vk::DependencyInfo preRenderDependency{};
         preRenderDependency.setImageMemoryBarriers(preRenderBarriers);
         commandBuffer.pipelineBarrier2(preRenderDependency);
         frameTargets.nativeHdrLayout =
             vk::ImageLayout::eColorAttachmentOptimal;
-        frameTargets.depthLayout =
-            vk::ImageLayout::eDepthStencilAttachmentOptimal;
+        if (!reusesPrepassDepth())
+        {
+            frameTargets.depthLayout =
+                vk::ImageLayout::eDepthStencilAttachmentOptimal;
+        }
         if (usesTaa())
         {
             frameTargets.motionLayout =
@@ -451,20 +790,26 @@ namespace rmRenderer
                 .format = depthTarget.desc.format,
                 .extent = extent,
                 .samples = depthTarget.desc.samples,
-                .layout =
-                    vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                .layout = reusesPrepassDepth()
+                    ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                    : vk::ImageLayout::eDepthStencilAttachmentOptimal,
                 .stages =
                     vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                     vk::PipelineStageFlagBits2::eLateFragmentTests,
-                .access =
-                    vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+                .access = reusesPrepassDepth()
+                    ? vk::AccessFlagBits2::eDepthStencilAttachmentRead
+                    : vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
             },
-            .loadOp = vk::AttachmentLoadOp::eClear,
+            .loadOp = reusesPrepassDepth()
+                ? vk::AttachmentLoadOp::eLoad
+                : vk::AttachmentLoadOp::eClear,
             .storeOp =
-                usesTaa()
-                    ? vk::AttachmentStoreOp::eStore
-                    : vk::AttachmentStoreOp::eDontCare,
+                reusesPrepassDepth()
+                    ? vk::AttachmentStoreOp::eNone
+                    : usesTaa()
+                        ? vk::AttachmentStoreOp::eStore
+                        : vk::AttachmentStoreOp::eDontCare,
             .clearValue =
                 vk::ClearValue().setDepthStencil({1.0f, 0}),
         };
@@ -537,6 +882,7 @@ namespace rmRenderer
                     lightResources.getDescriptorSet(),
                 .shadowDescriptorSet =
                     shadowResources.getDescriptorSet(currentFrame),
+                .ambientOcclusion = ambientOcclusionBinding,
             });
             skyboxPass.record(
                 commandBuffer,
@@ -595,24 +941,27 @@ namespace rmRenderer
                 .setSubresourceRange(colorSubresource);
             preToneMappingBarriers.push_back(motionSampleBarrier);
 
-            vk::ImageMemoryBarrier2 depthSampleBarrier{};
-            depthSampleBarrier
-                .setSrcStageMask(
-                    vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                    vk::PipelineStageFlagBits2::eLateFragmentTests)
-                .setSrcAccessMask(
-                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-                .setDstStageMask(
-                    vk::PipelineStageFlagBits2::eFragmentShader)
-                .setDstAccessMask(
-                    vk::AccessFlagBits2::eShaderSampledRead)
-                .setOldLayout(
-                    vk::ImageLayout::eDepthStencilAttachmentOptimal)
-                .setNewLayout(
-                    vk::ImageLayout::eDepthStencilReadOnlyOptimal)
-                .setImage(depthTarget.image)
-                .setSubresourceRange(depthSubresource);
-            preToneMappingBarriers.push_back(depthSampleBarrier);
+            if (!reusesPrepassDepth())
+            {
+                vk::ImageMemoryBarrier2 depthSampleBarrier{};
+                depthSampleBarrier
+                    .setSrcStageMask(
+                        vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                        vk::PipelineStageFlagBits2::eLateFragmentTests)
+                    .setSrcAccessMask(
+                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+                    .setDstStageMask(
+                        vk::PipelineStageFlagBits2::eFragmentShader)
+                    .setDstAccessMask(
+                        vk::AccessFlagBits2::eShaderSampledRead)
+                    .setOldLayout(
+                        vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                    .setNewLayout(
+                        vk::ImageLayout::eDepthStencilReadOnlyOptimal)
+                    .setImage(depthTarget.image)
+                    .setSubresourceRange(depthSubresource);
+                preToneMappingBarriers.push_back(depthSampleBarrier);
+            }
 
             const bool hasPreviousHistoryRead =
                 historyWriteTarget->layout ==
@@ -1023,6 +1372,8 @@ namespace rmRenderer
         }
 
         passesInitialized = false;
+        ambientOcclusionPass.cleanup();
+        depthNormalPrepass.cleanup();
         taaPass.cleanup();
         fxaaPass.cleanup();
         toneMappingPass.cleanup();
@@ -1030,6 +1381,11 @@ namespace rmRenderer
         lightingPass.cleanup();
         shadowPass.cleanup();
         destroySceneFrameTargets();
+        ImageUtil::destroyImage(
+            device,
+            allocator,
+            whiteAmbientOcclusion);
+        whiteAmbientOcclusionLayout = vk::ImageLayout::eUndefined;
         ibl.cleanup();
         iblResource = {};
 
@@ -1058,6 +1414,12 @@ namespace rmRenderer
         const AntiAliasingSettings &settings)
     {
         applyAntiAliasingSettings(settings);
+    }
+
+    void ForwardRenderer::setAmbientOcclusionSettings(
+        const AmbientOcclusionSettings &settings)
+    {
+        applyAmbientOcclusionSettings(settings);
     }
 
     void ForwardRenderer::invalidateTemporalHistory()
@@ -1207,6 +1569,78 @@ namespace rmRenderer
         }
 
         return activeSettings;
+    }
+
+    AmbientOcclusionSettings
+    ForwardRenderer::resolveAmbientOcclusionSettings(
+        const AmbientOcclusionSettings &settings) const
+    {
+        AmbientOcclusionSettings activeSettings{};
+        if (settings.mode == AmbientOcclusionMode::None)
+        {
+            return activeSettings;
+        }
+
+        VulkanManager &vulkanManager = VulkanManager::getInstance();
+        const bool depthSupported = vulkanManager.supportsOptimalTilingFeatures(
+            ForwardDepthFormat,
+            vk::FormatFeatureFlagBits::eDepthStencilAttachment |
+                vk::FormatFeatureFlagBits::eSampledImage);
+        const bool normalSupported =
+            vulkanManager.supportsOptimalTilingFeatures(
+                vk::Format::eR16G16Snorm,
+                vk::FormatFeatureFlagBits::eColorAttachment |
+                    vk::FormatFeatureFlagBits::eSampledImage) ||
+            vulkanManager.supportsOptimalTilingFeatures(
+                vk::Format::eR16G16Sfloat,
+                vk::FormatFeatureFlagBits::eColorAttachment |
+                    vk::FormatFeatureFlagBits::eSampledImage);
+        const bool storageSupported = vulkanManager.supportsOptimalTilingFeatures(
+            AoVisibilityFormat,
+            vk::FormatFeatureFlagBits::eSampledImage |
+                vk::FormatFeatureFlagBits::eStorageImage);
+        if (!depthSupported || !normalSupported || !storageSupported)
+        {
+            LOG_WARN("GTAO formats are unsupported. Falling back to disabled AO.");
+            return activeSettings;
+        }
+
+        activeSettings.mode = AmbientOcclusionMode::Gtao;
+        activeSettings.gtao = sanitizeGtaoSettings(settings.gtao);
+        return activeSettings;
+    }
+
+    void ForwardRenderer::applyAmbientOcclusionSettings(
+        const AmbientOcclusionSettings &settings)
+    {
+        requestedAmbientOcclusionSettings = settings;
+        if (!device)
+        {
+            return;
+        }
+
+        const AmbientOcclusionSettings resolved =
+            resolveAmbientOcclusionSettings(settings);
+        if (resolved == activeAmbientOcclusionSettings)
+        {
+            return;
+        }
+        if (resolved.mode == activeAmbientOcclusionSettings.mode)
+        {
+            activeAmbientOcclusionSettings = resolved;
+            invalidateTemporalHistory();
+            return;
+        }
+
+        VulkanManager::getInstance().waitIdle();
+        destroySceneFrameTargets();
+        activeAmbientOcclusionSettings = resolved;
+        createSceneFrameTargets();
+        rebuildDependentPipelines();
+        invalidateTemporalHistory();
+        LOG_INFO(
+            "Ambient occlusion mode changed to {}.",
+            usesAmbientOcclusion() ? "GTAO" : "None");
     }
 
     void ForwardRenderer::applyAntiAliasingSettings(
@@ -1386,7 +1820,7 @@ namespace rmRenderer
 
         vk::ImageUsageFlags depthUsage =
             vk::ImageUsageFlagBits::eDepthStencilAttachment;
-        if (usesTaa())
+        if (usesTaa() || (usesAmbientOcclusion() && !usesMultisampleResolve()))
         {
             // for taa resolve
             depthUsage |= vk::ImageUsageFlagBits::eSampled;
@@ -1452,10 +1886,92 @@ namespace rmRenderer
                 depthUsage,
                 vk::ImageAspectFlagBits::eDepth,
                 "Forward.Depth" + frameSuffix);
+            if (usesAmbientOcclusion())
+            {
+                if (usesMultisampleResolve())
+                {
+                    createTarget(
+                        targets.aoDepth,
+                        ForwardDepthFormat,
+                        vk::SampleCountFlagBits::e1,
+                        vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                            vk::ImageUsageFlagBits::eSampled,
+                        vk::ImageAspectFlagBits::eDepth,
+                        "AO.Depth" + frameSuffix);
+                }
+                createTarget(
+                    targets.aoNormal,
+                    aoNormalFormat,
+                    vk::SampleCountFlagBits::e1,
+                    vk::ImageUsageFlagBits::eColorAttachment |
+                        vk::ImageUsageFlagBits::eSampled,
+                    vk::ImageAspectFlagBits::eColor,
+                    "AO.Normal" + frameSuffix);
+
+                uint32_t mipCount = 1;
+                uint32_t mipExtent = std::max(extent.width, extent.height);
+                while (mipCount < AmbientOcclusionPass::MaxDepthMipCount && mipExtent > 1)
+                {
+                    mipExtent = std::max(1u, mipExtent / 2);
+                    ++mipCount;
+                }
+                const GPUImageDesc linearDepthDesc{
+                    .width = extent.width,
+                    .height = extent.height,
+                    .depth = 1,
+                    .mipLevels = mipCount,
+                    .arrayLayers = 1,
+                    .format = AoLinearDepthFormat,
+                    .imageType = vk::ImageType::e2D,
+                    .viewType = vk::ImageViewType::e2D,
+                    .samples = vk::SampleCountFlagBits::e1,
+                    .viewAspect = vk::ImageAspectFlagBits::eColor,
+                    .usage = vk::ImageUsageFlagBits::eSampled |
+                        vk::ImageUsageFlagBits::eStorage,
+                };
+                ImageUtil::createImage(
+                    allocator,
+                    linearDepthDesc,
+                    targets.linearDepth,
+                    "AO.LinearDepth" + frameSuffix);
+                targets.linearDepthMipCount = mipCount;
+                for (uint32_t mip = 0; mip < mipCount; ++mip)
+                {
+                    vk::ImageViewCreateInfo viewInfo{};
+                    viewInfo.setImage(targets.linearDepth.image)
+                        .setViewType(vk::ImageViewType::e2D)
+                        .setFormat(AoLinearDepthFormat)
+                        .setSubresourceRange({vk::ImageAspectFlagBits::eColor, mip, 1, 0, 1});
+                    auto [viewResult, mipView] = device.createImageView(viewInfo);
+                    VK_CHECK(viewResult);
+                    targets.linearDepthMipViews[mip] = mipView;
+                }
+                createTarget(
+                    targets.rawAo,
+                    AoVisibilityFormat,
+                    vk::SampleCountFlagBits::e1,
+                    vk::ImageUsageFlagBits::eSampled |
+                        vk::ImageUsageFlagBits::eStorage,
+                    vk::ImageAspectFlagBits::eColor,
+                    "AO.Raw" + frameSuffix);
+                createTarget(
+                    targets.filteredAo,
+                    AoVisibilityFormat,
+                    vk::SampleCountFlagBits::e1,
+                    vk::ImageUsageFlagBits::eSampled |
+                        vk::ImageUsageFlagBits::eStorage,
+                    vk::ImageAspectFlagBits::eColor,
+                    "AO.Filtered" + frameSuffix);
+            }
             targets.nativeHdrLayout = vk::ImageLayout::eUndefined;
             targets.depthLayout = vk::ImageLayout::eUndefined;
             targets.motionLayout = vk::ImageLayout::eUndefined;
             targets.linearLdrLayout = vk::ImageLayout::eUndefined;
+            targets.aoDepthLayout = vk::ImageLayout::eUndefined;
+            targets.aoNormalLayout = vk::ImageLayout::eUndefined;
+            targets.linearDepthLayout = vk::ImageLayout::eUndefined;
+            targets.rawAoLayout = vk::ImageLayout::eUndefined;
+            targets.filteredAoLayout = vk::ImageLayout::eUndefined;
         }
 
         for (uint32_t historyIndex = 0;
@@ -1492,6 +2008,7 @@ namespace rmRenderer
             toneMappingPass.invalidateInputDescriptorCache();
             fxaaPass.invalidateInputDescriptorCache();
             taaPass.invalidateInputDescriptorCache();
+            lightingPass.invalidateAmbientOcclusionDescriptorCache();
         }
 
         for (TemporalHistoryTarget &historyTarget :
@@ -1506,6 +2023,20 @@ namespace rmRenderer
 
         for (SceneFrameTargets &targets : sceneFrameTargets)
         {
+            for (vk::ImageView &mipView : targets.linearDepthMipViews)
+            {
+                if (device && mipView)
+                {
+                    device.destroyImageView(mipView);
+                }
+                mipView = nullptr;
+            }
+            targets.linearDepthMipCount = 0;
+            ImageUtil::destroyImage(device, allocator, targets.filteredAo);
+            ImageUtil::destroyImage(device, allocator, targets.rawAo);
+            ImageUtil::destroyImage(device, allocator, targets.linearDepth);
+            ImageUtil::destroyImage(device, allocator, targets.aoNormal);
+            ImageUtil::destroyImage(device, allocator, targets.aoDepth);
             ImageUtil::destroyImage(
                 device,
                 allocator,
@@ -1530,6 +2061,11 @@ namespace rmRenderer
             targets.depthLayout = vk::ImageLayout::eUndefined;
             targets.motionLayout = vk::ImageLayout::eUndefined;
             targets.linearLdrLayout = vk::ImageLayout::eUndefined;
+            targets.aoDepthLayout = vk::ImageLayout::eUndefined;
+            targets.aoNormalLayout = vk::ImageLayout::eUndefined;
+            targets.linearDepthLayout = vk::ImageLayout::eUndefined;
+            targets.rawAoLayout = vk::ImageLayout::eUndefined;
+            targets.filteredAoLayout = vk::ImageLayout::eUndefined;
         }
         temporalFrameIndex = 0;
         previousTemporalDepthFrameIndex = 0;
@@ -1545,7 +2081,9 @@ namespace rmRenderer
 
         const PipelineRenderingConfig sceneRenderingConfig =
             getScenePipelineRenderingConfig();
-        lightingPass.rebuildPipeline(sceneRenderingConfig);
+        lightingPass.rebuildPipeline(
+            sceneRenderingConfig,
+            getForwardDepthMode());
         skyboxPass.rebuildPipeline(sceneRenderingConfig);
         toneMappingPass.rebuildPipeline(
             getToneMappingPipelineRenderingConfig(),
@@ -1572,6 +2110,27 @@ namespace rmRenderer
     {
         return activeAntiAliasingSettings.mode ==
                AntiAliasingMode::Taa;
+    }
+
+    bool ForwardRenderer::usesAmbientOcclusion() const
+    {
+        return activeAmbientOcclusionSettings.mode ==
+               AmbientOcclusionMode::Gtao;
+    }
+
+    bool ForwardRenderer::reusesPrepassDepth() const
+    {
+        // if we are using MSAA, we cannot reuse the prepass depth because
+        // the depth buffer is multisampled and cannot be sampled directly in the AO pass
+        return usesAmbientOcclusion() && !usesMultisampleResolve();
+    }
+
+    ForwardLightingPass::DepthMode
+    ForwardRenderer::getForwardDepthMode() const
+    {
+        return reusesPrepassDepth()
+            ? ForwardLightingPass::DepthMode::ReadEqual
+            : ForwardLightingPass::DepthMode::WriteLess;
     }
 
     vk::PipelineStageFlags

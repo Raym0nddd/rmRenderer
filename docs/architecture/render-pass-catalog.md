@@ -9,7 +9,9 @@
 | Directional shadow | graphics | scene vertex/index、model、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowPass` |
 | Point shadow | graphics | scene vertex/index、model、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowPass` |
 | Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
-| Forward opaque | graphics | scene/material/IBL/light/shadow/camera；TAA 时含 jittered projection 与 current/previous unjittered VP | 单采样或多采样 HDR color、匹配 sample count 的 depth；TAA 时含 motion MRT | color/depth attachment | `ForwardLightingPass` |
+| Depth/normal prepass | graphics | scene vertex/index、model、current view/projection | 单采样 depth、oct-encoded view-facing mesh normal；该 pass 是 normal 朝向契约的唯一执行者 | depth/color attachment -> read-only/sampled | `DepthNormalPrepass` |
+| GTAO prepare/integrate/filter | graphics queue compute | sampled depth、已保证 view-facing 的 normal、projection inverse、GTAO settings、noise index | weighted linear-depth mip、raw AO、filtered AO | general storage/sample -> shader read | `AmbientOcclusionPass` |
+| Forward opaque | graphics | scene/material/IBL/light/shadow/camera、filtered/white AO；TAA 时含 jittered projection 与 current/previous unjittered VP | 单采样或多采样 HDR color、匹配 sample count 的 depth；TAA 时含 motion MRT | color/depth attachment；非 MSAA GTAO 时 depth read-only + EQUAL | `ForwardLightingPass` |
 | Skybox | graphics | environment cubemap、inverse current jittered rotation-only VP、current-to-previous unjittered rotation-only clip transform | 同一 scene HDR color；MSAA 模式结束时一起 resolve；TAA 时写 rotation-only motion | color attachment | `SkyboxPass` |
 | TAA resolve | graphics | sampled scene-linear HDR、motion、current depth、previous history、previous temporal depth | 当前 temporal frame 的 HDR history | sampled read -> color attachment -> sampled read | `TaaPass` |
 | Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | None/MSAA/TAA：swapchain；FXAA：per-frame linear LDR | shader read -> color attachment | `ToneMappingPass` |

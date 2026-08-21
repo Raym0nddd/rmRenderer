@@ -33,7 +33,7 @@ namespace rmRenderer
 
             // Initialize application-owned render resources before creating the renderer.
             if (!initLighting() ||
-                !setupTestSceneAntiAliasing() ||
+                !setupTestSceneSponzaAtrium() ||
                 !initRenderer())
             {
                 throw std::runtime_error("Failed to initialize test scene or renderer resources.");
@@ -82,6 +82,9 @@ namespace rmRenderer
             shadowResources);
         forwardRenderer->setAntiAliasingSettings({
             .mode = AntiAliasingMode::None,
+        });
+        forwardRenderer->setAmbientOcclusionSettings({
+            .mode = AmbientOcclusionMode::Gtao,
         });
         forwardRenderer->setup();
         renderer = std::move(forwardRenderer);
@@ -140,6 +143,15 @@ namespace rmRenderer
                 .mode = requestedAntiAliasingMode,
                 .msaaSamples = vk::SampleCountFlagBits::e4,
             });
+        }
+
+        if (inputState.isKeyPressed(GLFW_KEY_G))
+        {
+            const AmbientOcclusionMode nextMode =
+                renderer->getActiveAmbientOcclusionSettings().mode == AmbientOcclusionMode::Gtao
+                    ? AmbientOcclusionMode::None
+                    : AmbientOcclusionMode::Gtao;
+            renderer->setAmbientOcclusionSettings({.mode = nextMode});
         }
 
         const Camera::Mode cameraMode = renderer->getCameraMode();

@@ -5,6 +5,7 @@
 #include "render_scene.hpp"
 #include "renderer/pipeline/graphics_pipeline.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
+#include "renderer/passes/pass_resource_binding.hpp"
 
 #include <cstddef>
 #include <vector>
@@ -14,6 +15,12 @@ namespace rmRenderer
     class ForwardLightingPass
     {
     public:
+        enum class DepthMode
+        {
+            WriteLess,
+            ReadEqual,
+        };
+
         struct SetupInfo
         {
             vk::Device device = nullptr;
@@ -24,6 +31,7 @@ namespace rmRenderer
             IBLResource iblResource{};
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
+            DepthMode depthMode = DepthMode::WriteLess;
         };
 
         struct RecordInfo
@@ -32,6 +40,7 @@ namespace rmRenderer
             uint32_t frameIndex = 0;
             vk::DescriptorSet lightDescriptorSet = nullptr;
             vk::DescriptorSet shadowDescriptorSet = nullptr;
+            PassImageBinding ambientOcclusion;
         };
 
         void setup(const SetupInfo &setupInfo);
@@ -42,8 +51,11 @@ namespace rmRenderer
             const glm::mat4 &currentViewProjection,
             const glm::mat4 &previousViewProjection);
         void record(const RecordInfo &recordInfo);
-        void rebuildPipeline(const PipelineRenderingConfig &renderingConfig);
+        void rebuildPipeline(
+            const PipelineRenderingConfig &renderingConfig,
+            DepthMode newDepthMode);
         void cleanup();
+        void invalidateAmbientOcclusionDescriptorCache();
 
     private:
         struct UBOData
@@ -64,7 +76,7 @@ namespace rmRenderer
         static_assert(offsetof(UBOData, iblPrefilterMipLevels) == 272);
         static_assert(sizeof(UBOData) == 288);
 
-        struct UBOHandle
+        struct FrameData
         {
             vk::Buffer buffer = nullptr;
             VmaAllocation allocation = nullptr;
@@ -78,31 +90,39 @@ namespace rmRenderer
             uint32_t materialIndex = 0;
         };
 
-        void createUniformBuffers();
+        void createFrameData();
         void createDescriptorSetLayouts();
         void createDescriptorPoolAndSets();
         void writeGlobalDescriptors();
-        void writeUniformBufferDescriptors();
+        void writeFrameDataDescriptors();
         void writeIBLDescriptors();
+        void updateAmbientOcclusionDescriptor(
+            uint32_t frameIndex,
+            const PassImageBinding &ambientOcclusion);
         void createPipeline();
 
         vk::Device device = nullptr;
         VmaAllocator allocator = nullptr;
         uint32_t frameCount = 0;
         PipelineRenderingConfig renderingConfig{};
+        DepthMode depthMode = DepthMode::WriteLess;
 
         RenderSceneInput renderSceneInput{};
         IBLResource iblResource{};
         vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
 
-        std::vector<UBOHandle> uboHandles;
+        std::vector<FrameData> frames;
         vk::DescriptorSetLayout globalDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout uboDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout iblDescriptorSetLayout = nullptr;
+        vk::DescriptorSetLayout ambientOcclusionDescriptorSetLayout = nullptr;
         vk::DescriptorPool descriptorPool = nullptr;
         vk::DescriptorSet globalDescriptorSet = nullptr;
         vk::DescriptorSet iblDescriptorSet = nullptr;
+        vk::Sampler ambientOcclusionSampler = nullptr;
+        std::vector<vk::DescriptorSet> ambientOcclusionDescriptorSets;
+        std::vector<vk::ImageView> ambientOcclusionDescriptorViews;
 
         GraphicsPipeline pipeline;
     };
