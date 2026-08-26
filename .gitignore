@@ -1,6 +1,8 @@
 # Xmake cache
 .xmake/
 build/
+/.ruff_cache/
+/.tmp/
 
 # Asset
 assets/
@@ -8,9 +10,18 @@ assets/
 # vscode
 .vscode/
 
-# renderdoc
-renderdoc/
+# RenderDoc local workspace. Docs, tools, and the rdc-cli gitlink are tracked.
+/renderdoc/.venv/
+/renderdoc/build-*/
+/renderdoc/runtime-*/
+/renderdoc/rdc-data/
+/renderdoc/captures/
+/renderdoc/config/
+/renderdoc/debug/
+/renderdoc/*.rdc
+/renderdoc/*.cap
+__pycache__/
+*.py[cod]
 
 # codex
 codex/
-

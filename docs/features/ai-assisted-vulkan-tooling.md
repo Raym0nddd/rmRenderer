@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed
+- 当前状态：In Progress（RenderDoc structured exporter MVP 已实现）
 - 定位：横向开发/验证基础设施，不是 renderer runtime 功能。
 - 必须参考：[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 中的 “AI-Assisted Vulkan Development”，特别是 “AI + RenderDoc Integration”、“Vulkan Registry & GPUInfo MCP”、“Agentic Automation & Performance Audits”。
 
@@ -41,6 +41,7 @@ rmRenderer revision + deterministic scene
 | 模块 | 职责 | 约束 |
 |---|---|---|
 | CaptureManifest | 记录 git revision、scene、camera、resolution、GPU/driver、tool version、feature flags | capture 与 manifest 必须同版本 |
+| InApplicationCaptureProducer | 通过 `renderdoc_app.h` 在 render thread 的确定性帧边界生成 `.rdc` 并回填实际路径 | 可选 debug 组件；依赖已注入/加载的 RenderDoc module，不进入发布构建 |
 | StructuredArtifactExporter | 将 capture/log 转为 JSON/Markdown 等可 diff 数据 | 保留 event/resource ID；不只导出截图 |
 | VulkanRegistryProvider | 查询固定版本 vk.xml、VUID、struct/enum/extension 关系 | 返回来源版本和原始定位 |
 | DeviceCapabilityProvider | 保存实际 vkGetPhysicalDevice* 结果；可辅以 GPUInfo 调研 | 运行设备快照优先于网页聚合值 |
@@ -72,6 +73,15 @@ rmRenderer revision + deterministic scene
 4. 接入只读 MCP 工具，验证无网络、数据缺失、版本冲突和工具失败时能显式降级。
 5. 在 CI 中只生成诊断报告和 artifact，不自动修复；人工统计 false positive、漏报与诊断耗时后再决定是否扩展。
 6. 最后评估 barrier/state 性能 audit；所有优化建议必须由 timestamp、RenderDoc 或厂商 profiler 复测。
+
+### 当前实现
+
+- [`renderdoc/tools/rdc_tool.py`](../../renderdoc/tools/rdc_tool.py)：AI 使用的稳定只读 CLI，提供环境诊断、capture summary、selected-event evidence 和成对 summary 比较。
+- [`renderdoc/tools/rdc_cli_backend.py`](../../renderdoc/tools/rdc_cli_backend.py)：在隔离环境中管理 rdc-cli named local session，把第三方查询结果转换为项目 schema。
+- [`renderdoc/rdc-cli`](../../renderdoc/rdc-cli)：独立维护的 fork，固定 RenderDoc 1.45 Replay runtime，封装 action/resource/pipeline/descriptor/texture 等查询；父仓库只保存 submodule gitlink。
+- [`renderdoc/tools/capture-summary.schema.json`](../../renderdoc/tools/capture-summary.schema.json)：v1 输出的最低结构契约。
+- 已记录 `renderdoc_app.h` 程序内 capture producer 与无 UI launcher 的设计 TODO，详见 [`docs/validation/renderdoc-ai-debugging.md`](../validation/renderdoc-ai-debugging.md)；尚未修改 renderer runtime。
+- 当前尚未实现 in-application capture producer、Vulkan Registry/VUID provider、device capability snapshot、MCP server、纹理/缓冲区原始导出、Pixel History 和自动回归集成。
 
 ## 验收与风险
 

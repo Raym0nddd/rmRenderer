@@ -1,0 +1,4 @@
+interface:
+  display_name: "Curate Rendering Debug Knowledge"
+  short_description: "Preserve verified rendering lessons and regression guidance"
+  default_prompt: "Use $curate-rendering-debug-knowledge to turn this resolved rendering investigation into concise reusable documentation and an explicit regression guard."

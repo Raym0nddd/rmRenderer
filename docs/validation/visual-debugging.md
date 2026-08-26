@@ -36,3 +36,5 @@
 | resize 后崩溃 | swapchain callback、旧 view/descriptor、extent-dependent resource |
 
 复杂诊断流程使用 `diagnose-rendering-frame` Skill。
+
+涉及 `.rdc` 成对分析、输入清单和人机迭代时，使用 [RenderDoc AI 调试工作流](renderdoc-ai-debugging.md)。已解决案例的长期沉淀遵循 [渲染调试经验沉淀](rendering-debugging-lessons.md)。

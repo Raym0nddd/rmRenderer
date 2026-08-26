@@ -23,6 +23,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - Use `$explain-rendering-implementation` only when the user explicitly requests a detailed explanation of mainstream designs, external open-source implementations, source-level implementation details, or the references behind a rendering design; combine it with the applicable design or algorithm Skill.
 - Use `$audit-vulkan-contracts` for focused review of resource lifetime, synchronization, descriptors, pipeline layouts, sampled images, and C++/GLSL interfaces.
 - Use `$diagnose-rendering-frame` for Validation Layer errors, crashes, visual artifacts, RenderDoc investigations, and rendering performance regressions.
+- Use `$curate-rendering-debug-knowledge` only when the user explicitly asks to preserve a completed rendering investigation as reusable project knowledge or a regression guard. Do not use it for active diagnosis or automatically after every investigation.
 - Use `$validate-rendering-build` when the user explicitly asks to compile shaders, run `xmake build`, or verify that a rendering change compiles.
 - Use `$review-rendering-change` only when the user explicitly asks for a code understanding check or questions about a completed change.
 - Read the selected Skill completely and follow its referenced project documents. Keep durable project facts in `docs/`, not duplicated in `AGENTS.md`.

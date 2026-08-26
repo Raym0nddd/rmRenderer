@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "rmrenderer://renderdoc/capture-summary-v1",
+  "title": "rmRenderer RenderDoc capture summary",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "generatedAtUtc",
+    "provider",
+    "capture",
+    "apiProperties",
+    "actions",
+    "debugMessages"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "renderdoc-capture-summary" },
+    "generatedAtUtc": { "type": "string" },
+    "provider": { "type": "object" },
+    "capture": {
+      "type": "object",
+      "required": ["path", "sizeBytes", "modifiedTimeUtc"],
+      "properties": {
+        "path": { "type": "string" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "modifiedTimeUtc": { "type": "string" },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "apiProperties": { "type": "object" },
+    "frameInfo": { "type": "object" },
+    "actions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["eventId", "depth", "name", "markerPath", "flags", "stableKey"],
+        "properties": {
+          "eventId": { "type": "integer" },
+          "parentEventId": { "type": ["integer", "null"] },
+          "depth": { "type": "integer", "minimum": 0 },
+          "name": { "type": "string" },
+          "markerPath": { "type": "array", "items": { "type": "string" } },
+          "flags": { "type": "string" },
+          "stableKey": { "type": "string", "pattern": "^[0-9a-f]{24}$" }
+        }
+      }
+    },
+    "debugMessages": { "type": "array" },
+    "resources": {
+      "type": "object",
+      "required": ["rows"],
+      "properties": {
+        "rows": { "type": "array", "items": { "type": "object" } }
+      },
+      "additionalProperties": false
+    },
+    "selectedEvent": {
+      "type": "object",
+      "required": ["eventId"],
+      "properties": {
+        "eventId": { "type": "integer" },
+        "event": {},
+        "pipeline": {},
+        "bindings": {},
+        "descriptors": {},
+        "shaders": {}
+      },
+      "additionalProperties": false
+    },
+    "queryErrors": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

@@ -13,7 +13,8 @@ Find the first broken contract or resource, not merely the final visible symptom
 2. Collect the exact error, visual symptom, reproduction steps, GPU/driver/build, recent changes, and whether the issue is deterministic.
 3. Inspect related files, call chain, initialization, command recording, Shader, and cleanup.
 4. Read `docs/validation/visual-debugging.md`, affected architecture documents, and [references/diagnostic-checklist.md](references/diagnostic-checklist.md).
-5. Request Validation Layer output, RenderDoc capture details, screenshots, or logs only when local evidence is insufficient.
+5. For `.rdc` captures or RenderDoc evidence, also read `docs/validation/renderdoc-ai-debugging.md` and [references/renderdoc-capture-workflow.md](references/renderdoc-capture-workflow.md).
+6. Request Validation Layer output, RenderDoc capture details, screenshots, or logs only when local evidence is insufficient.
 
 ## Classify the Failure
 
@@ -70,6 +71,10 @@ Provide:
 4. minimal verification experiment;
 5. narrow fix direction, only as a proposal unless implementation was requested;
 6. remaining uncertainty.
+
+Label every important finding as `Verified`, `Likely`, `Possible`, `Rejected`, or `Blocked`. A capture-local event ID or resource ID is evidence for the current investigation, not a durable project identifier.
+
+Keep per-investigation captures, exports, transcripts, and working notes outside committed `docs/` content. Do not invoke the knowledge-curation workflow automatically; only curate a completed case when the user explicitly requests it.
 
 ## Mutation Boundary
 

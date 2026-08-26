@@ -1,0 +1,4 @@
+[submodule "renderdoc/rdc-cli"]
+    path = renderdoc/rdc-cli
+    url = https://github.com/Raym0nddd/rdc-cli.git
+    branch = rmrenderer-v1.45-replay
