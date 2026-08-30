@@ -15,6 +15,9 @@ App::run()
     -> App::processInput()
         -> update Camera for this frame
         -> optional Camera mode / AA mode change
+    -> [RMRENDERER_ENABLE_RDC_DEBUG only]
+        -> freeze camera/render settings metadata
+        -> optional RdcDebugCaptureController::beginFrame()
     -> Renderer::drawFrame()
         -> skip minimized window
         -> wait current-frame fence
@@ -30,9 +33,14 @@ App::run()
         -> graphics queue submit
         -> present queue present
         -> advance currentFrame modulo 2
+    -> [active RDC capture only]
+        -> attach actual swapchain image index
+        -> RdcDebugCaptureController::endFrame()
 ```
 
 Camera 在 command recording 前消费当帧发布的输入，因此 shadow、forward、skybox 与 motion vector 使用同一份当前 Camera 状态。`ForwardRenderer` 在帧末保存 current view-projection，供下一帧 TAA motion 使用。
+
+RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从 command recording 前开始，在该帧 submit/present 返回后结束，因此覆盖完整 GPU frame；controller 不拥有 Vulkan resource，也不改变 barrier、queue submit、descriptor 或 swapchain 生命周期。窗口最小化时不启动 capture。正常构建的主循环不包含这些分支。
 
 ## Command buffer 录制顺序
 

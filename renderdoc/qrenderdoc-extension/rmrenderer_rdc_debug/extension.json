@@ -1,0 +1,9 @@
+{
+  "extension_api": 1,
+  "name": "rmRenderer RDC Debug",
+  "version": "0.2.0",
+  "minimum_renderdoc": "1.45",
+  "description": "Archive captures and bind Texture Viewer pixels to an rmRenderer debug case.",
+  "author": "rmRenderer contributors",
+  "url": "https://github.com/Raym0nddd/rmRenderer"
+}

@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmrenderer.local/schemas/capture-frame.schema.json",
+  "title": "rmRenderer RenderDoc captured-frame metadata",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "caseId",
+    "captureIndex",
+    "status",
+    "capture",
+    "frame",
+    "swapchain",
+    "camera",
+    "renderSettings",
+    "temporal"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "rmrenderer-rdc-frame" },
+    "caseId": { "type": "string", "minLength": 1 },
+    "captureIndex": { "type": "integer", "minimum": 0 },
+    "status": { "enum": ["captured", "failed", "discarded"] },
+    "message": { "type": "string" },
+    "capture": {
+      "type": "object",
+      "required": ["path", "timestampUnix"],
+      "properties": {
+        "path": { "type": "string" },
+        "timestampUnix": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "frame": {
+      "type": "object",
+      "required": ["applicationIndex", "inFlightIndex", "swapchainImageIndex"]
+    },
+    "swapchain": {
+      "type": "object",
+      "required": ["extent", "format", "colorSpace"]
+    },
+    "camera": {
+      "type": "object",
+      "required": [
+        "mode",
+        "position",
+        "front",
+        "up",
+        "view",
+        "projection",
+        "viewProjection"
+      ]
+    },
+    "renderSettings": {
+      "type": "object",
+      "required": ["antiAliasing", "msaaSamples", "ambientOcclusion"]
+    },
+    "temporal": {
+      "type": "object",
+      "required": ["relevant", "frameIndex", "previousDepthFrameIndex", "historyValid"]
+    }
+  },
+  "additionalProperties": false
+}

@@ -8,6 +8,9 @@
 
 #include "renderer/anti_aliasing.hpp"
 #include "renderer/forward_renderer.hpp"
+#if RMRENDERER_ENABLE_RDC_DEBUG
+#include "debug/rdc_debug_capture_controller.hpp"
+#endif
 
 #include <algorithm>
 #include <stdexcept>
@@ -29,6 +32,22 @@ namespace rmRenderer
                 throw std::runtime_error("Failed to initialize the window input system.");
             }
             initVulkan();
+#if RMRENDERER_ENABLE_RDC_DEBUG
+            if (!initInfo.rdcDebugSessionDirectory.empty())
+            {
+                rdcDebugCaptureController =
+                    std::make_unique<RdcDebugCaptureController>();
+                rdcDebugCaptureController->init(
+                    {
+                        .sessionDirectory = initInfo.rdcDebugSessionDirectory,
+                        .caseId = initInfo.rdcDebugCaseId,
+                        .maxCaptures = initInfo.rdcDebugMaxCaptures,
+                        .capturesOnStart = initInfo.rdcDebugCapturesOnStart,
+                    },
+                    VulkanManager::getInstance().getVkInstance(),
+                    window);
+            }
+#endif
             UploadManager::getInstance().init();
 
             // Initialize application-owned render resources before creating the renderer.
@@ -64,7 +83,66 @@ namespace rmRenderer
                 glfwPollEvents();
                 const InputState &inputState = inputSystem.publishFrame();
                 processInput(inputState, deltaTime);
+#if RMRENDERER_ENABLE_RDC_DEBUG
+                if (rdcDebugCaptureController)
+                {
+                    int framebufferWidth = 0;
+                    int framebufferHeight = 0;
+                    glfwGetFramebufferSize(
+                        window,
+                        &framebufferWidth,
+                        &framebufferHeight);
+                    RdcDebugFrameSnapshot snapshot =
+                        renderer->getRdcDebugFrameSnapshot(
+                            rdcDebugApplicationFrameIndex);
+                    const uint64_t swapchainGenerationBeforeFrame =
+                        VulkanManager::getInstance().getSwapchainGeneration();
+                    const bool captureStarted =
+                        framebufferWidth > 0 && framebufferHeight > 0 &&
+                        rdcDebugCaptureController->beginFrame(snapshot);
+                    try
+                    {
+                        renderer->drawFrame();
+                    }
+                    catch (...)
+                    {
+                        if (captureStarted)
+                        {
+                            rdcDebugCaptureController->discardActiveCapture(
+                                snapshot,
+                                "renderer threw while the capture was active",
+                                false);
+                        }
+                        throw;
+                    }
+                    if (captureStarted)
+                    {
+                        snapshot.swapchainImageIndex =
+                            renderer->getCurrentSwapchainImageIndex();
+                        const bool swapchainChanged =
+                            VulkanManager::getInstance().getSwapchainGeneration() !=
+                            swapchainGenerationBeforeFrame;
+                        if (swapchainChanged)
+                        {
+                            rdcDebugCaptureController->discardActiveCapture(
+                                snapshot,
+                                "swapchain changed during capture; request re-armed",
+                                true);
+                        }
+                        else
+                        {
+                            rdcDebugCaptureController->endFrame(snapshot);
+                        }
+                    }
+                    ++rdcDebugApplicationFrameIndex;
+                }
+                else
+                {
+                    renderer->drawFrame();
+                }
+#else
                 renderer->drawFrame();
+#endif
             }
         }
         catch (const std::exception &e)
@@ -153,6 +231,13 @@ namespace rmRenderer
                     : AmbientOcclusionMode::Gtao;
             renderer->setAmbientOcclusionSettings({.mode = nextMode});
         }
+
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        if (inputState.isKeyPressed(GLFW_KEY_F11) && rdcDebugCaptureController)
+        {
+            rdcDebugCaptureController->requestCapture();
+        }
+#endif
 
         const Camera::Mode cameraMode = renderer->getCameraMode();
         const bool primaryMouseDown =
@@ -282,6 +367,14 @@ namespace rmRenderer
             renderer->cleanup();
             renderer.reset();
         }
+
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        if (rdcDebugCaptureController)
+        {
+            rdcDebugCaptureController->shutdown();
+            rdcDebugCaptureController.reset();
+        }
+#endif
 
         if (isLightingInitialized)
         {

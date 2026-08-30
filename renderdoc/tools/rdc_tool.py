@@ -3,8 +3,11 @@
 
 import argparse
 import collections
+import datetime
 import hashlib
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,6 +16,8 @@ import rdc_cli_backend
 
 SCHEMA_VERSION = 1
 WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+CASE_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 class ToolError(RuntimeError):
@@ -43,6 +48,52 @@ def _sha256(path: Path) -> str:
                 break
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _resolve_repository_executable(value: str) -> Path:
+    try:
+        resolved = Path(value).expanduser().resolve()
+        resolved.relative_to(REPOSITORY_ROOT)
+    except (OSError, ValueError) as error:
+        raise ToolError(
+            f"executable must remain inside {REPOSITORY_ROOT}: {value}"
+        ) from error
+    if not resolved.is_file():
+        raise ToolError(f"executable does not exist: {resolved}")
+    return resolved
+
+
+def _validate_case_id(value: str) -> str:
+    if not CASE_ID_PATTERN.fullmatch(value):
+        raise ToolError(
+            "case id must be 1-64 ASCII letters, digits, '.', '_' or '-', "
+            "and must start with a letter or digit"
+        )
+    return value
+
+
+def _git_state() -> dict[str, Any]:
+    def run(*arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=REPOSITORY_ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+
+    try:
+        revision = run("rev-parse", "HEAD")
+        dirty = run("status", "--porcelain")
+    except (OSError, subprocess.SubprocessError):
+        return {"revision": None, "dirty": None}
+    return {
+        "revision": revision.stdout.strip() if revision.returncode == 0 else None,
+        "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None,
+    }
 
 
 def _write_json(path: Path, data: dict[str, Any], pretty: bool) -> None:
@@ -185,9 +236,137 @@ def command_compare(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_capture_run(args: argparse.Namespace) -> int:
+    case_id = _validate_case_id(args.case_id)
+    if not 1 <= args.max_captures <= 100:
+        raise ToolError("--max-captures must be between 1 and 100")
+    if not 0 <= args.captures_on_start <= 100:
+        raise ToolError("--captures-on-start must be between 0 and 100")
+    if args.captures_on_start > args.max_captures:
+        raise ToolError("--captures-on-start cannot exceed --max-captures")
+    if args.timeout <= 0:
+        raise ToolError("--timeout must be positive")
+
+    application = list(args.application)
+    if application and application[0] == "--":
+        application.pop(0)
+    if not application:
+        raise ToolError("capture-run requires an executable after '--'")
+    executable = _resolve_repository_executable(application[0])
+    application_arguments = application[1:]
+    if args.workdir:
+        working_directory = Path(args.workdir).expanduser()
+        if not working_directory.is_absolute():
+            working_directory = REPOSITORY_ROOT / working_directory
+        working_directory = working_directory.resolve()
+    else:
+        working_directory = REPOSITORY_ROOT
+    if not working_directory.is_dir():
+        raise ToolError(
+            f"application working directory does not exist: {working_directory}"
+        )
+
+    session_directory = (WORKSPACE_ROOT / "debug" / case_id).resolve()
+    if session_directory.exists() and any(session_directory.iterdir()):
+        raise ToolError(
+            f"capture session already exists and is not empty: {session_directory}"
+        )
+    (session_directory / "captures").mkdir(parents=True, exist_ok=True)
+    (session_directory / "frames").mkdir(parents=True, exist_ok=True)
+    (session_directory / "logs").mkdir(parents=True, exist_ok=True)
+
+    controller_arguments = [
+        "--rdc-debug-session",
+        str(session_directory),
+        "--rdc-debug-case",
+        case_id,
+        "--rdc-debug-max-captures",
+        str(args.max_captures),
+        "--rdc-debug-captures-on-start",
+        str(args.captures_on_start),
+    ]
+    launch_arguments = [*application_arguments, *controller_arguments]
+    started_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    manifest: dict[str, Any] = {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": "rmrenderer-rdc-session",
+        "caseId": case_id,
+        "status": "launching",
+        "startedAtUtc": started_at,
+        "sessionDirectory": str(session_directory),
+        "application": {
+            "executable": str(executable),
+            "arguments": application_arguments,
+            "workingDirectory": str(working_directory),
+        },
+        "capturePolicy": {
+            "trigger": "F11-or-on-start",
+            "maxCaptures": args.max_captures,
+            "capturesOnStart": args.captures_on_start,
+        },
+        "source": _git_state(),
+    }
+    manifest_path = session_directory / "session.json"
+    _write_json(manifest_path, manifest, True)
+
+    installation = rdc_cli_backend.discover_backend()
+    try:
+        launch_result = rdc_cli_backend.launch_capture_process(
+            installation,
+            executable,
+            launch_arguments,
+            session_directory / "captures" / "launcher",
+            working_directory,
+            session_directory / "logs",
+            timeout=args.timeout,
+        )
+    except rdc_cli_backend.RdcCliError as error:
+        manifest["status"] = "launch-failed"
+        manifest["error"] = str(error)
+        _write_json(manifest_path, manifest, True)
+        raise ToolError(str(error)) from error
+
+    manifest["status"] = "launched"
+    manifest["target"] = {
+        "ident": launch_result.get("ident"),
+        "pid": launch_result.get("pid"),
+    }
+    manifest["backend"] = {
+        "name": "rdc-cli capture --trigger",
+        "rdcExecutable": installation["rdcExecutable"],
+        "runtimeManifest": installation.get("manifest", {}),
+    }
+    manifest["logs"] = {
+        "result": "logs/launcher.result.json",
+        "stdout": "logs/launcher.stdout.log",
+        "stderr": "logs/launcher.stderr.log",
+    }
+    _write_json(manifest_path, manifest, True)
+
+    result = {
+        "schemaVersion": SCHEMA_VERSION,
+        "kind": "rmrenderer-rdc-capture-launch",
+        "status": "launched",
+        "caseId": case_id,
+        "sessionDirectory": str(session_directory),
+        "pid": launch_result.get("pid"),
+        "ident": launch_result.get("ident"),
+        "capturesOnStart": args.captures_on_start,
+        "manualTrigger": "F11",
+    }
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(f"Capture session launched: {session_directory}")
+        print(f"Target PID: {launch_result.get('pid')}")
+        if args.captures_on_start == 0:
+            print("Press F11 in rmRenderer to capture the next rendered frame.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Read-only rmRenderer wrapper around the project rdc-cli replay backend"
+        description="rmRenderer RenderDoc capture launcher and replay wrapper"
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -216,6 +395,24 @@ def build_parser() -> argparse.ArgumentParser:
     compare.add_argument("--output", required=True)
     compare.add_argument("--pretty", action="store_true")
     compare.set_defaults(handler=command_compare)
+
+    capture_run = subparsers.add_parser(
+        "capture-run",
+        help="launch macro-enabled rmRenderer under RenderDoc injection",
+    )
+    capture_run.add_argument("--case", dest="case_id", required=True)
+    capture_run.add_argument("--max-captures", type=int, default=1)
+    capture_run.add_argument(
+        "--captures-on-start", type=int, default=0
+    )
+    capture_run.add_argument("--timeout", type=int, default=60)
+    capture_run.add_argument(
+        "--workdir",
+        help="target working directory (default: repository root)",
+    )
+    capture_run.add_argument("--json", action="store_true")
+    capture_run.add_argument("application", nargs=argparse.REMAINDER)
+    capture_run.set_defaults(handler=command_capture_run)
 
     return parser
 

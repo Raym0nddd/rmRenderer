@@ -16,6 +16,9 @@
 #include "renderer/passes/shadow_pass.hpp"
 #include "renderer/passes/skybox_pass.hpp"
 #include "renderer/passes/tone_mapping_pass.hpp"
+#if RMRENDERER_ENABLE_RDC_DEBUG
+#include "debug/rdc_debug_frame_snapshot.hpp"
+#endif
 
 #include <array>
 #include <cstdint>
@@ -63,6 +66,10 @@ namespace rmRenderer
             return activeAntiAliasingSettings;
         }
         void invalidateTemporalHistory();
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        RdcDebugFrameSnapshot getRdcDebugFrameSnapshot(
+            uint64_t applicationFrameIndex) const;
+#endif
 
     private:
         struct SceneFrameTargets

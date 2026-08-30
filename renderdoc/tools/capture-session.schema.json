@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmrenderer.local/schemas/capture-session.schema.json",
+  "title": "rmRenderer RenderDoc capture session",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "caseId",
+    "status",
+    "sessionDirectory",
+    "application",
+    "capturePolicy"
+  ],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "rmrenderer-rdc-session" },
+    "caseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "status": {
+      "enum": ["launching", "launched", "launch-failed"]
+    },
+    "startedAtUtc": { "type": "string", "format": "date-time" },
+    "sessionDirectory": { "type": "string", "minLength": 1 },
+    "application": {
+      "type": "object",
+      "required": ["executable", "arguments"],
+      "properties": {
+        "executable": { "type": "string", "minLength": 1 },
+        "arguments": { "type": "array", "items": { "type": "string" } },
+        "workingDirectory": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "capturePolicy": {
+      "type": "object",
+      "required": ["trigger", "maxCaptures", "capturesOnStart"],
+      "properties": {
+        "trigger": { "const": "F11-or-on-start" },
+        "maxCaptures": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "capturesOnStart": { "type": "integer", "minimum": 0, "maximum": 100 }
+      },
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "revision": { "type": ["string", "null"] },
+        "dirty": { "type": ["boolean", "null"] }
+      }
+    },
+    "target": {
+      "type": "object",
+      "properties": {
+        "ident": { "type": ["integer", "null"] },
+        "pid": { "type": ["integer", "null"] }
+      }
+    },
+    "backend": { "type": "object" },
+    "logs": {
+      "type": "object",
+      "required": ["result", "stdout", "stderr"],
+      "properties": {
+        "result": { "type": "string", "minLength": 1 },
+        "stdout": { "type": "string", "minLength": 1 },
+        "stderr": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "error": { "type": "string" }
+  },
+  "additionalProperties": false
+}

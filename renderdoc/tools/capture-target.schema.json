@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmrenderer.local/schemas/capture-target.schema.json",
+  "title": "rmRenderer capture-bound debug target registry",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "caseId", "targets"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "rmrenderer-rdc-target-registry" },
+    "caseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "targets": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/target" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "target": {
+      "type": "object",
+      "required": [
+        "targetId",
+        "createdAtUtc",
+        "capture",
+        "selection",
+        "displayInterpretation",
+        "expectation",
+        "source"
+      ],
+      "properties": {
+        "targetId": {
+          "type": "string",
+          "pattern": "^(pixel|roi)-[0-9]{3,}$"
+        },
+        "createdAtUtc": { "type": "string", "format": "date-time" },
+        "capture": {
+          "type": "object",
+          "required": ["path", "sha256", "captureIndex"],
+          "properties": {
+            "path": {
+              "type": "string",
+              "pattern": "^captures/[^/]+\\.rdc$"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "captureIndex": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "selection": {
+          "type": "object",
+          "required": [
+            "eventId",
+            "resourceId",
+            "resourceName",
+            "subresource"
+          ],
+          "properties": {
+            "eventId": { "type": "integer", "minimum": 0 },
+            "resourceId": { "type": "string", "pattern": "^[0-9]+$" },
+            "resourceName": { "type": "string" },
+            "subresource": {
+              "type": "object",
+              "required": ["mip", "slice", "sample"],
+              "properties": {
+                "mip": { "type": "integer", "minimum": 0 },
+                "slice": { "type": "integer", "minimum": 0 },
+                "sample": { "type": "integer", "minimum": 0 }
+              },
+              "additionalProperties": false
+            },
+            "pixel": { "$ref": "#/$defs/pixel" },
+            "roi": { "$ref": "#/$defs/roi" }
+          },
+          "oneOf": [
+            { "required": ["pixel"], "not": { "required": ["roi"] } },
+            { "required": ["roi"], "not": { "required": ["pixel"] } }
+          ],
+          "additionalProperties": false
+        },
+        "displayInterpretation": {
+          "type": "object",
+          "required": ["typeCast"],
+          "properties": {
+            "typeCast": {
+              "enum": [
+                "Typeless",
+                "Float",
+                "UNorm",
+                "SNorm",
+                "UInt",
+                "SInt",
+                "UScaled",
+                "SScaled",
+                "Depth",
+                "UNormSRGB"
+              ]
+            }
+          },
+          "additionalProperties": false
+        },
+        "expectation": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "pixel": {
+      "type": "object",
+      "required": ["x", "y", "coordinateSpace"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "coordinateSpace": { "const": "renderdoc-texture-pixel" }
+      },
+      "additionalProperties": false
+    },
+    "roi": {
+      "type": "object",
+      "required": ["x", "y", "width", "height", "coordinateSpace"],
+      "properties": {
+        "x": { "type": "integer", "minimum": 0 },
+        "y": { "type": "integer", "minimum": 0 },
+        "width": { "type": "integer", "minimum": 1 },
+        "height": { "type": "integer", "minimum": 1 },
+        "coordinateSpace": { "const": "renderdoc-texture-pixel" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

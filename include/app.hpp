@@ -1,5 +1,7 @@
 #pragma once
 
+#include "macro.hpp"
+
 #define GLFW_INCLUDE_VULKAN
 #include <GLFW/glfw3.h>
 
@@ -10,10 +12,18 @@
 #include "light/shadow_resources.hpp"
 
 #include <memory>
+#if RMRENDERER_ENABLE_RDC_DEBUG
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#endif
 
 namespace rmRenderer
 {
     class ForwardRenderer;
+#if RMRENDERER_ENABLE_RDC_DEBUG
+    class RdcDebugCaptureController;
+#endif
 
     class App
     {
@@ -23,6 +33,12 @@ namespace rmRenderer
             int width = 800;
             int height = 600;
             const char *title = "rmRenderer-Vulkan";
+#if RMRENDERER_ENABLE_RDC_DEBUG
+            std::filesystem::path rdcDebugSessionDirectory;
+            std::string rdcDebugCaseId;
+            uint32_t rdcDebugMaxCaptures = 1;
+            uint32_t rdcDebugCapturesOnStart = 0;
+#endif
         };
 
         App();
@@ -85,5 +101,9 @@ namespace rmRenderer
         LightingResources lightResources;
         ShadowResources shadowResources;
         std::unique_ptr<ForwardRenderer> renderer;
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        std::unique_ptr<RdcDebugCaptureController> rdcDebugCaptureController;
+        uint64_t rdcDebugApplicationFrameIndex = 0;
+#endif
     };
 } // namespace rmRenderer

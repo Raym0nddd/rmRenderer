@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rmrenderer.local/schemas/capture-registry.schema.json",
+  "title": "rmRenderer RenderDoc case capture registry",
+  "type": "object",
+  "required": ["schemaVersion", "kind", "caseId", "captures"],
+  "properties": {
+    "schemaVersion": { "const": 1 },
+    "kind": { "const": "rmrenderer-rdc-capture-registry" },
+    "caseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "captures": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/capture" }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "capture": {
+      "type": "object",
+      "required": [
+        "captureIndex",
+        "archivedAtUtc",
+        "path",
+        "sha256",
+        "source",
+        "loadedEventId",
+        "temporarySource",
+        "nativeMetadata",
+        "exports"
+      ],
+      "properties": {
+        "captureIndex": { "type": "integer", "minimum": 0 },
+        "archivedAtUtc": { "type": "string", "format": "date-time" },
+        "path": {
+          "type": "string",
+          "pattern": "^captures/[^/]+\\.rdc$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "source": { "enum": ["qrenderdoc-ui", "native-producer"] },
+        "loadedEventId": { "type": "integer", "minimum": 0 },
+        "temporarySource": { "type": "boolean" },
+        "nativeMetadata": {
+          "type": "object",
+          "required": ["status", "framePath", "reason"],
+          "properties": {
+            "status": { "enum": ["matched", "unmatched"] },
+            "framePath": { "type": ["string", "null"] },
+            "reason": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "exports": {
+          "type": "object",
+          "required": ["status"],
+          "properties": {
+            "status": { "enum": ["pending", "ready", "failed"] }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

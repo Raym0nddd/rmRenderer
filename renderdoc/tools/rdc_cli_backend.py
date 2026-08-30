@@ -322,3 +322,75 @@ def run_doctor(installation: dict[str, Any]) -> dict[str, Any]:
     report["doctorOutput"] = completed.stdout
     report["doctorError"] = completed.stderr
     return report
+
+
+def launch_capture_process(
+    installation: dict[str, Any],
+    executable: Path,
+    arguments: list[str],
+    output_template: Path,
+    working_directory: Path,
+    log_directory: Path,
+    timeout: int = 60,
+) -> dict[str, Any]:
+    """Inject RenderDoc and launch a target without auto-capturing a frame."""
+    if not installation.get("found"):
+        raise RdcCliError("rdc-cli capture backend is not ready; run rdc_tool doctor")
+
+    environment = dict(os.environ)
+    environment["RENDERDOC_PYTHON_PATH"] = installation["runtimeDirectory"]
+    environment["RDC_DATA_DIR"] = installation["dataDirectory"]
+    log_directory.mkdir(parents=True, exist_ok=True)
+    stdout_path = log_directory / "launcher.stdout.log"
+    stderr_path = log_directory / "launcher.stderr.log"
+    result_path = log_directory / "launcher.result.json"
+    command = [
+        installation["rdcExecutable"],
+        "capture",
+        "--trigger",
+        "--result-json",
+        str(result_path),
+        "--output",
+        str(output_template),
+        "--workdir",
+        str(working_directory),
+        "--",
+        str(executable),
+        *arguments,
+    ]
+    try:
+        with (
+            stdout_path.open("w", encoding="utf-8", newline="\n") as stdout_stream,
+            stderr_path.open("w", encoding="utf-8", newline="\n") as stderr_stream,
+        ):
+            completed = subprocess.run(
+                command,
+                check=False,
+                stdout=stdout_stream,
+                stderr=stderr_stream,
+                timeout=timeout,
+                env=environment,
+                cwd=working_directory,
+            )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RdcCliError(f"failed to launch capture target: {error}") from error
+
+    stdout = stdout_path.read_text(encoding="utf-8", errors="replace")
+    stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+    if completed.returncode != 0:
+        detail = (stderr or stdout).strip()
+        raise RdcCliError(f"rdc capture --trigger failed: {detail}")
+    try:
+        result = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise RdcCliError(
+            "rdc capture did not write a valid result file; "
+            f"stdout: {stdout[-1000:]}; stderr: {stderr[-1000:]}"
+        ) from error
+    if not isinstance(result, dict) or not result.get("success"):
+        message = result.get("error") if isinstance(result, dict) else result
+        raise RdcCliError(f"RenderDoc injection failed: {message}")
+    result["stdoutLog"] = str(stdout_path)
+    result["stderrLog"] = str(stderr_path)
+    result["resultLog"] = str(result_path)
+    return result

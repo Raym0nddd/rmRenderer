@@ -34,7 +34,66 @@ namespace rmRenderer
 
             return "Unknown";
         }
+
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        const char *getAmbientOcclusionModeName(AmbientOcclusionMode mode)
+        {
+            switch (mode)
+            {
+            case AmbientOcclusionMode::None:
+                return "None";
+            case AmbientOcclusionMode::Gtao:
+                return "GTAO";
+            }
+
+            return "Unknown";
+        }
+#endif
     } // namespace
+
+#if RMRENDERER_ENABLE_RDC_DEBUG
+    RdcDebugFrameSnapshot ForwardRenderer::getRdcDebugFrameSnapshot(
+        uint64_t applicationFrameIndex) const
+    {
+        const VulkanManager &vulkanManager = VulkanManager::getInstance();
+        const vk::Extent2D extent = vulkanManager.getSwapchainExtent();
+        const bool usesTemporalAntiAliasing =
+            activeAntiAliasingSettings.mode == AntiAliasingMode::Taa;
+
+        return {
+            .applicationFrameIndex = applicationFrameIndex,
+            .frameInFlightIndex = getCurrentFrameInFlightIndex(),
+            .swapchainImageIndex = getCurrentSwapchainImageIndex(),
+            .width = extent.width,
+            .height = extent.height,
+            .swapchainFormat = vk::to_string(vulkanManager.getSwapchainImageFormat()),
+            .swapchainColorSpace = vk::to_string(vulkanManager.getSwapchainColorSpace()),
+            .cameraMode = camera.getMode() == Camera::Mode::Free ? "Free" : "Orbit",
+            .cameraPosition = camera.getPosition(),
+            .cameraFront = camera.getFront(),
+            .cameraUp = camera.getUp(),
+            .orbitTarget = camera.getOrbitTarget(),
+            .verticalFovDegrees = camera.fov,
+            .aspectRatio = camera.aspectRatio,
+            .nearPlane = camera.nearPlane,
+            .farPlane = camera.farPlane,
+            .view = camera.getViewMatrix(),
+            .projection = camera.getProjectionMatrix(),
+            .jitteredProjection = usesTemporalAntiAliasing
+                ? getJitteredProjection(extent)
+                : camera.getProjectionMatrix(),
+            .viewProjection = camera.getViewProjectionMatrix(),
+            .previousViewProjection = previousViewProjection,
+            .antiAliasingMode = getAntiAliasingModeName(activeAntiAliasingSettings.mode),
+            .msaaSamples = static_cast<uint32_t>(activeAntiAliasingSettings.msaaSamples),
+            .ambientOcclusionMode = getAmbientOcclusionModeName(activeAmbientOcclusionSettings.mode),
+            .temporalMetadataRelevant = usesTemporalAntiAliasing,
+            .temporalFrameIndex = temporalFrameIndex,
+            .previousTemporalDepthFrameIndex = previousTemporalDepthFrameIndex,
+            .temporalHistoryValid = temporalHistoryValid,
+        };
+    }
+#endif
 
     void ForwardRenderer::setup()
     {

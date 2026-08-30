@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：In Progress（RenderDoc structured exporter MVP 已实现）
+- 当前状态：In Progress（capture launcher/controller 与 structured exporter MVP 已实现）
 - 定位：横向开发/验证基础设施，不是 renderer runtime 功能。
 - 必须参考：[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 中的 “AI-Assisted Vulkan Development”，特别是 “AI + RenderDoc Integration”、“Vulkan Registry & GPUInfo MCP”、“Agentic Automation & Performance Audits”。
 
@@ -17,7 +17,7 @@
 
 ### 非目标
 
-- AI 不进入游戏/renderer runtime，不参与每帧决策，也不成为运行时依赖。
+- AI 不进入游戏/renderer runtime，不参与每帧决策，也不成为运行时依赖；显式 debug 构建中的 capture producer 只是确定性工具控制层。
 - 首版不允许 agent 自动修改代码、自动提交、自动合并或操作远端 CI。
 - 不把模型输出当作 Vulkan 正确性证据；VUID、Specification、capture state、源码和可复现实验才是证据。
 - 不把未经验证的 GPUInfo 社区数据当作项目 capability baseline。
@@ -76,12 +76,17 @@ rmRenderer revision + deterministic scene
 
 ### 当前实现
 
-- [`renderdoc/tools/rdc_tool.py`](../../renderdoc/tools/rdc_tool.py)：AI 使用的稳定只读 CLI，提供环境诊断、capture summary、selected-event evidence 和成对 summary 比较。
+- [`renderdoc/tools/rdc_tool.py`](../../renderdoc/tools/rdc_tool.py)：稳定 CLI，提供 `capture-run`、环境诊断、capture summary、selected-event evidence 和成对 summary 比较。
 - [`renderdoc/tools/rdc_cli_backend.py`](../../renderdoc/tools/rdc_cli_backend.py)：在隔离环境中管理 rdc-cli named local session，把第三方查询结果转换为项目 schema。
 - [`renderdoc/rdc-cli`](../../renderdoc/rdc-cli)：独立维护的 fork，固定 RenderDoc 1.45 Replay runtime，封装 action/resource/pipeline/descriptor/texture 等查询；父仓库只保存 submodule gitlink。
 - [`renderdoc/tools/capture-summary.schema.json`](../../renderdoc/tools/capture-summary.schema.json)：v1 输出的最低结构契约。
-- 已记录 `renderdoc_app.h` 程序内 capture producer 与无 UI launcher 的设计 TODO，详见 [`docs/validation/renderdoc-ai-debugging.md`](../validation/renderdoc-ai-debugging.md)；尚未修改 renderer runtime。
-- 当前尚未实现 in-application capture producer、Vulkan Registry/VUID provider、device capability snapshot、MCP server、纹理/缓冲区原始导出、Pixel History 和自动回归集成。
+- [`renderdoc/tools/capture-session.schema.json`](../../renderdoc/tools/capture-session.schema.json)：launcher session v1 契约。
+- [`renderdoc/tools/capture-frame.schema.json`](../../renderdoc/tools/capture-frame.schema.json)：每次 capture 的 camera、swapchain、AA/AO 与 temporal metadata v1 契约。
+- [`renderdoc/tools/capture-registry.schema.json`](../../renderdoc/tools/capture-registry.schema.json) 与 [`capture_store.py`](../../renderdoc/tools/capture_store.py)：维护 case 内已归档 `.rdc` 的 hash、capture index、加载上下文和 native metadata 匹配状态。
+- [`renderdoc/tools/capture-target.schema.json`](../../renderdoc/tools/capture-target.schema.json) 与 [`case_store.py`](../../renderdoc/tools/case_store.py)：把 pixel/ROI 与具体 capture hash、EID、texture subresource 和显示解释绑定，并原子维护 `targets.json`。
+- [`renderdoc/qrenderdoc-extension/rmrenderer_rdc_debug`](../../renderdoc/qrenderdoc-extension/rmrenderer_rdc_debug)：RenderDoc 1.45 UI POC，支持选择 active case、在 `OnCaptureLoaded` 自动归档、手动归档，以及从公开 Texture Viewer API 读取 capture/EID/resource/subresource/picked pixel 后写入 target registry；type cast 由用户显式确认。
+- `RdcDebugCaptureController`：由 `RMRENDERER_ENABLE_RDC_DEBUG` 完整隔离的 Windows/GLFW/Vulkan 单窗口 producer，禁用 RenderDoc 注入层默认的 F12 capture key，由 F11 或启动参数统一经过 controller 请求一次/多次 capture，并输出 camera、矩阵与渲染配置 metadata。
+- rdc-cli 的 `pixel`/`pick-pixel` 已支持显式 resource id、mip、slice、MSAA sample 和 type cast；默认仍读取 color target 0。当前尚未实现 qrenderdoc job panel、截图/ROI、Validation/application 日志汇集、Vulkan Registry/VUID provider、device capability snapshot、MCP server 和自动回归集成。Pixel History/shader debug 尚未封装为 `rdc_tool` 的稳定高层命令。
 
 ## 验收与风险
 

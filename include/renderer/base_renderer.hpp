@@ -1,5 +1,6 @@
 #pragma once
 
+#include "macro.hpp"
 #include "vulkan_manager.hpp"
 #include "util/id_allocator.hpp"
 
@@ -17,6 +18,10 @@ namespace rmRenderer
         virtual void cleanup();
 
         static constexpr uint32_t getMaxFramesInFlight() { return MaxFramesInFlight; }
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        uint32_t getCurrentFrameInFlightIndex() const { return currentFrame; }
+        uint32_t getCurrentSwapchainImageIndex() const { return currentImageIndex; }
+#endif
 
     protected:
         GLFWwindow *window;

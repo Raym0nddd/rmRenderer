@@ -520,6 +520,9 @@ namespace rmRenderer
         swapchainImageFormat = surfaceFormat.format;
         swapchainColorSpace = surfaceFormat.colorSpace;
         swapchainExtent = extent;
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        ++swapchainGeneration;
+#endif
 
         // execute callbacks
         executeCallbacks(onSwapchainCreated);

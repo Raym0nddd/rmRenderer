@@ -1,5 +1,6 @@
 #pragma once
 #include "my_glm.hpp"
+#include "macro.hpp"
 
 namespace rmRenderer
 {
@@ -39,6 +40,10 @@ namespace rmRenderer
         const glm::mat4 &getViewProjectionMatrix() const { return viewProjectionMatrix; }
         const glm::mat4 &getViewMatrix() const { return viewMatrix; }
         const glm::mat4 &getProjectionMatrix() const { return projectionMatrix; }
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        const glm::vec3 &getFront() const { return front; }
+        const glm::vec3 &getUp() const { return up; }
+#endif
 
         float fov;
         float aspectRatio;
