@@ -1,0 +1,7 @@
+interface:
+  display_name: "Trim Project Code"
+  short_description: "Audit and trim rmRenderer code and documentation"
+  default_prompt: "Use $trim-project-code to audit rmRenderer code and documentation for an explicit trim review."
+
+policy:
+  allow_implicit_invocation: false

@@ -26,6 +26,7 @@ If that file is unavailable or unreadable, continue with the rules in this file 
 - Use `$curate-rendering-debug-knowledge` only when the user explicitly asks to preserve a completed rendering investigation as reusable project knowledge or a regression guard. Do not use it for active diagnosis or automatically after every investigation.
 - Use `$validate-rendering-build` when the user explicitly asks to compile shaders, run `xmake build`, or verify that a rendering change compiles.
 - Use `$review-rendering-change` only when the user explicitly asks for a code understanding check or questions about a completed change.
+- Use `$trim-project-code` only when the user explicitly invokes it or requests a project code trim. Its first pass is a read-only code/document audit; edit only the reported findings the user later approves.
 - Read the selected Skill completely and follow its referenced project documents. Keep durable project facts in `docs/`, not duplicated in `AGENTS.md`.
 
 ## Change Planning
