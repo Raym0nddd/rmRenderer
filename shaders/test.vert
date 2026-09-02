@@ -33,7 +33,7 @@ layout(binding = 0) uniform UniformBufferObject {
     vec3 cameraPos;
     mat4 view;
     mat4 proj;
-    PointLight lights[16]; // TODO: using pipeline specific shader constants to define max lights
+    PointLight lights[16]; // TODO: Define the light limit through pipeline specialization constants.
     uint numLights;
 } ubo;
 

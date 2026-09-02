@@ -21,7 +21,7 @@ namespace rmRenderer
         updateViewProjectionMatrix();
     }
 
-    Camera& Camera::setPosition(const glm::vec3 &pos)
+    Camera &Camera::setPosition(const glm::vec3 &pos)
     {
         position = pos;
         const float distance = glm::length(orbitTarget - position);
@@ -37,7 +37,7 @@ namespace rmRenderer
         return *this;
     }
 
-    Camera& Camera::setTarget(const glm::vec3 &target)
+    Camera &Camera::setTarget(const glm::vec3 &target)
     {
         orbitTarget = target;
         orbitDistance = std::clamp(glm::length(orbitTarget - position), MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
@@ -52,7 +52,7 @@ namespace rmRenderer
         return *this;
     }
 
-    Camera& Camera::setUp(const glm::vec3 &up)
+    Camera &Camera::setUp(const glm::vec3 &up)
     {
         this->up = up;
         right = glm::normalize(glm::cross(front, this->up));
@@ -62,7 +62,7 @@ namespace rmRenderer
         return *this;
     }
 
-    Camera& Camera::setMode(Mode mode)
+    Camera &Camera::setMode(Mode mode)
     {
         this->mode = mode;
 
@@ -80,22 +80,6 @@ namespace rmRenderer
         }
 
         updateViewProjectionMatrix();
-        return *this;
-    }
-
-    Camera& Camera::setOrbitTarget(const glm::vec3 &target)
-    {
-        orbitTarget = target;
-        const float distance = glm::length(orbitTarget - position);
-        orbitDistance = std::clamp(distance, MIN_ORBIT_DISTANCE, MAX_ORBIT_DISTANCE);
-        if (distance > MIN_ORBIT_DISTANCE)
-        {
-            front = glm::normalize(orbitTarget - position);
-            syncAnglesFromFront();
-            updateDirectionFromAngles();
-        }
-        updateViewProjectionMatrix();
-
         return *this;
     }
 

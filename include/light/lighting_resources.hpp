@@ -26,14 +26,6 @@ namespace rmRenderer
         uint32_t addSpotLight(const SpotLight &light);
         void clearAllLights();
 
-        DirectionalLight &getDirectionalLight(uint32_t index);
-        PointLight &getPointLight(uint32_t index);
-        SpotLight &getSpotLight(uint32_t index);
-
-        const DirectionalLight &getDirectionalLight(uint32_t index) const;
-        const PointLight &getPointLight(uint32_t index) const;
-        const SpotLight &getSpotLight(uint32_t index) const;
-
         const std::vector<DirectionalLight> &getDirectionalLights() const { return directionalLights; }
         const std::vector<PointLight> &getPointLights() const { return pointLights; }
         const std::vector<SpotLight> &getSpotLights() const { return spotLights; }
@@ -42,8 +34,6 @@ namespace rmRenderer
         std::vector<PointLight> &getMutablePointLights() { return pointLights; }
         std::vector<SpotLight> &getMutableSpotLights() { return spotLights; }
 
-        const GPULightData &getGPULightData() const { return gpuLightData; }
-        const GPUBuffer &getLightDataBuffer() const { return lightDataBuffer; }
         vk::DescriptorSetLayout getDescriptorSetLayout() const { return descriptorSetLayout; }
         vk::DescriptorSet getDescriptorSet() const { return descriptorSet; }
 

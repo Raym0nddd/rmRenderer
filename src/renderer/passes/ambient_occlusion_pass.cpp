@@ -65,10 +65,16 @@ namespace rmRenderer
 
     void AmbientOcclusionPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || recordInfo.frameIndex >= frames.size() ||
-            !recordInfo.depth || !recordInfo.normal || !recordInfo.linearDepth ||
-            !recordInfo.rawAo || !recordInfo.filteredAo || recordInfo.linearDepthMipCount == 0)
+        if (!recordInfo.commandBuffer ||
+            recordInfo.frameIndex >= frames.size() ||
+            !recordInfo.depth || !recordInfo.normal ||
+            !recordInfo.linearDepth || !recordInfo.rawAo ||
+            !recordInfo.filteredAo ||
+            recordInfo.linearDepthMipCount == 0 ||
+            !pipelineLayout || !preparePipeline ||
+            !downsamplePipeline || !gtaoPipeline || !filterPipeline)
         {
+            RM_ASSERT(false, "AmbientOcclusionPass received invalid record state.");
             return;
         }
 

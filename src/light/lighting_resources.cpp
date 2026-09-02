@@ -76,42 +76,6 @@ namespace rmRenderer
         rebuildGPUData();
     }
 
-    DirectionalLight &LightingResources::getDirectionalLight(uint32_t index)
-    {
-        RM_ASSERT(index < directionalLights.size(), "Directional light index {} is out of range!", index);
-        return directionalLights[index];
-    }
-
-    PointLight &LightingResources::getPointLight(uint32_t index)
-    {
-        RM_ASSERT(index < pointLights.size(), "Point light index {} is out of range!", index);
-        return pointLights[index];
-    }
-
-    SpotLight &LightingResources::getSpotLight(uint32_t index)
-    {
-        RM_ASSERT(index < spotLights.size(), "Spot light index {} is out of range!", index);
-        return spotLights[index];
-    }
-
-    const DirectionalLight &LightingResources::getDirectionalLight(uint32_t index) const
-    {
-        RM_ASSERT(index < directionalLights.size(), "Directional light index {} is out of range!", index);
-        return directionalLights[index];
-    }
-
-    const PointLight &LightingResources::getPointLight(uint32_t index) const
-    {
-        RM_ASSERT(index < pointLights.size(), "Point light index {} is out of range!", index);
-        return pointLights[index];
-    }
-
-    const SpotLight &LightingResources::getSpotLight(uint32_t index) const
-    {
-        RM_ASSERT(index < spotLights.size(), "Spot light index {} is out of range!", index);
-        return spotLights[index];
-    }
-
     void LightingResources::rebuildGPUData()
     {
         const auto normalizeOrDefault = [](const glm::vec3 &value, const glm::vec3 &fallback)
@@ -200,7 +164,11 @@ namespace rmRenderer
         }
 
         std::memcpy(mappedLightData, &gpuLightData, sizeof(GPULightData));
-        vmaFlushAllocation(allocator, lightDataBuffer.allocation, 0, sizeof(GPULightData));
+        VK_CHECK(vmaFlushAllocation(
+            allocator,
+            lightDataBuffer.allocation,
+            0,
+            sizeof(GPULightData)));
     }
 
     void LightingResources::createLightDataBuffer()

@@ -27,16 +27,15 @@ namespace rmRenderer
         Camera(float fov, float aspectRatio, float nearPlane, float farPlane);
         ~Camera() = default;
 
-        Camera& setPosition(const glm::vec3 &pos);
-        Camera& setTarget(const glm::vec3 &target);
-        Camera& setUp(const glm::vec3 &up);
-        Camera& setMode(Mode mode);
-        Camera& setOrbitTarget(const glm::vec3 &target);
+        Camera &setPosition(const glm::vec3 &pos);
+        Camera &setTarget(const glm::vec3 &target);
+        Camera &setUp(const glm::vec3 &up);
+        Camera &setMode(Mode mode);
 
         void update(const CameraControlInput &input, float deltaTime);
         Mode getMode() const { return mode; }
-        const glm::vec3& getPosition() const { return position; }
-        const glm::vec3& getOrbitTarget() const { return orbitTarget; }
+        const glm::vec3 &getPosition() const { return position; }
+        const glm::vec3 &getOrbitTarget() const { return orbitTarget; }
         const glm::mat4 &getViewProjectionMatrix() const { return viewProjectionMatrix; }
         const glm::mat4 &getViewMatrix() const { return viewMatrix; }
         const glm::mat4 &getProjectionMatrix() const { return projectionMatrix; }

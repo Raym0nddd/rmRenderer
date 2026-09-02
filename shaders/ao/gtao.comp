@@ -47,7 +47,7 @@ float IntegrateArc(float horizonAngle, float normalAngle)
         cos(normalAngle) + 2.0 * horizonAngle * sin(normalAngle));
 }
 
-// TODO：XeGTAO use LUT to avoid runtime calculation
+// TODO: Evaluate the XeGTAO LUT path to avoid this runtime calculation.
 uint HilbertIndex(uvec2 pixel)
 {
     uvec2 position = pixel & uvec2(HILBERT_WIDTH - 1u);

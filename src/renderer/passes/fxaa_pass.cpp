@@ -38,12 +38,11 @@ namespace rmRenderer
 
     void FXAAPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer ||
-            !pipeline ||
+        if (!recordInfo.commandBuffer || !pipeline ||
             recordInfo.frameIndex >= descriptorSets.size() ||
-            !recordInfo.input ||
-            !recordInfo.output.image)
+            !recordInfo.input || !recordInfo.output.image)
         {
+            RM_ASSERT(false, "FXAAPass received invalid record state.");
             return;
         }
 

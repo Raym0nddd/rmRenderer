@@ -9,7 +9,7 @@
 namespace rmRenderer
 {
     // Supports compute-based cubemap mipmap generation and transfer-blit Image2D mipmap generation.
-    // TODO: maybe optimize mipmap generation using SPD in the future.
+    // TODO: Evaluate SPD if mipmap generation becomes a measured bottleneck.
     class MipmapGenerator : public Singleton<MipmapGenerator>
     {
     public:

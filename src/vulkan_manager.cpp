@@ -29,6 +29,12 @@ namespace rmRenderer
         waitIdle();
         cleanupSwapchain();
 
+        if (device)
+        {
+            // Device callbacks may own command-pool or allocator-backed resources.
+            executeCallbacks(onDeviceDestroyed);
+        }
+
         if (commandPool)
         {
             device.destroyCommandPool(commandPool);
@@ -47,9 +53,6 @@ namespace rmRenderer
 
         if (device)
         {
-            // execute callbacks before destroying device
-            executeCallbacks(onDeviceDestroyed);
-
             debugUtils.cleanup();
             device.destroy();
             graphicsQueue = nullptr;
@@ -179,12 +182,12 @@ namespace rmRenderer
     void VulkanManager::createSurface()
     {
         VkSurfaceKHR rawSurface = VK_NULL_HANDLE;
-        if (glfwCreateWindowSurface(
-                static_cast<VkInstance>(instance), window, nullptr, &rawSurface) != VK_SUCCESS)
-        {
-            LOG_ERROR("failed to create window surface");
-            RM_DEBUG_BREAK("Failed to create window surface");
-        }
+        const VkResult result = glfwCreateWindowSurface(
+            static_cast<VkInstance>(instance),
+            window,
+            nullptr,
+            &rawSurface);
+        VK_CHECK(result);
 
         surface = rawSurface;
     }
@@ -227,7 +230,7 @@ namespace rmRenderer
 
             suitable &= (indices.isComplete() && extensionsSupported && swapchainAdequate);
 
-            // TODO: check if support all Vulkan1.3 features we need
+            // TODO: Check every required Vulkan 1.3 feature before selecting the device.
 
             return suitable;
         };
@@ -259,8 +262,8 @@ namespace rmRenderer
         const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
         if (indices.graphicsFamily.value() != indices.transferFamily.value())
         {
-            // currently not supporting seperate transfer queue
-            LOG_ERROR("seperate transfer queue is not supported yet");
+            // Separate transfer queues are not supported yet.
+            LOG_ERROR("Separate transfer queue is not supported yet");
             RM_DEBUG_BREAK("Separate transfer queue is not supported yet");
             return;
         }
@@ -357,11 +360,7 @@ namespace rmRenderer
         createInfo.vulkanApiVersion = vkApiVersion;
         createInfo.pVulkanFunctions = &vulkanFunctions;
 
-        if (vmaCreateAllocator(&createInfo, &allocator) != VK_SUCCESS)
-        {
-            LOG_ERROR("failed to create VMA allocator");
-            RM_DEBUG_BREAK("Failed to create VMA allocator");
-        }
+        VK_CHECK(vmaCreateAllocator(&createInfo, &allocator));
     }
 
     void VulkanManager::createSwapchain()
@@ -405,7 +404,7 @@ namespace rmRenderer
         {
             for (const auto &availablePresentMode : availablePresentModes)
             {
-                // use email mode if available
+                // Use mailbox mode if available.
                 if (availablePresentMode == vk::PresentModeKHR::eMailbox)
                 {
                     return availablePresentMode;
@@ -532,19 +531,22 @@ namespace rmRenderer
     {
         if (swapchain)
         {
-            device.destroySwapchainKHR(swapchain);
-            swapchain = nullptr;
-
-            // execute callbacks
+            // Destroy extent-dependent resources before their swapchain dependency.
             executeCallbacks(onSwapchainDestroyed);
         }
 
-        swapchainImages.clear();
         for (const auto &imageView : swapchainImageViews)
         {
             device.destroyImageView(imageView);
         }
         swapchainImageViews.clear();
+        swapchainImages.clear();
+
+        if (swapchain)
+        {
+            device.destroySwapchainKHR(swapchain);
+            swapchain = nullptr;
+        }
     }
 
     void VulkanManager::recreateSwapchain()
@@ -558,13 +560,13 @@ namespace rmRenderer
             glfwWaitEvents();
         }
 
-        // TODO:[swapchain recreation] use fences to ensure the device is idle before recreating swapchain
+        // TODO: Use fences to avoid queue-wide waits during swapchain recreation.
         auto res = graphicsQueue.waitIdle();
         VK_CHECK(res);
         res = presentQueue.waitIdle();
         VK_CHECK(res);
 
-        // TODO:[swapchain recreation] resue old swapchain to avoid some overhead
+        // TODO: Reuse the old swapchain to reduce recreation overhead.
         cleanupSwapchain();
         createSwapchain();
     }
@@ -711,7 +713,10 @@ namespace rmRenderer
                 indices.graphicsFamily = i;
             }
 
-            if (auto [res, support] = device.getSurfaceSupportKHR(i, surface); support)
+            auto [surfaceSupportResult, supportsPresent] =
+                device.getSurfaceSupportKHR(i, surface);
+            VK_CHECK(surfaceSupportResult);
+            if (supportsPresent)
             {
                 indices.presentFamily = i;
             }
@@ -780,7 +785,7 @@ namespace rmRenderer
         return graphicsQueue.submit(submitInfo, fence);
     }
 
-    // TODO: maybe abstract all immediate submit operations into a context class
+    // TODO: Reassess immediate-submit ownership when another submission owner appears.
     void VulkanManager::immediateSubmit(QueueType queueType, std::function<void(vk::CommandBuffer cmd)> func)
     {
         vk::CommandPool cmdPool;
@@ -801,7 +806,7 @@ namespace rmRenderer
             return;
         }
 
-        // 1.acllocate and begin command buffer
+        // 1. Allocate and begin the command buffer.
         vk::CommandBufferAllocateInfo allocInfo{};
         allocInfo.setCommandPool(cmdPool)
             .setLevel(vk::CommandBufferLevel::ePrimary)
@@ -965,8 +970,8 @@ namespace rmRenderer
 
     vk::ShaderModule VulkanManager::createShaderModule(const char *filePath, const char *entry)
     {
-        static FCompileGlslToSpv fCompile;
-        auto code = fCompile(filePath, entry);
+        static GlslCompiler compiler;
+        auto code = compiler(filePath, entry);
 
         vk::ShaderModuleCreateInfo createInfo{};
         createInfo.setCodeSize(code.size() * sizeof(uint32_t))

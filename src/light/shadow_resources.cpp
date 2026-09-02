@@ -107,7 +107,7 @@ namespace rmRenderer
             GPUCSMShadowData &shadowData = gpuShadowData.directionalShadows[shadowIndex];
             const uint32_t cascadeCount = clampCascadeCount(light.shadow.cascadeCount);
 
-            // FIXME: should calculate based on rendering camera
+            // FIXME: Compute cascade view-projection matrices and splits from the rendering camera.
             for (uint32_t cascadeIndex = 0; cascadeIndex < MaxShadowCascades; ++cascadeIndex)
             {
                 shadowData.lightViewProj[cascadeIndex] = glm::mat4(1.0f);
@@ -168,7 +168,7 @@ namespace rmRenderer
             GPUPointShadowData &shadowData = gpuShadowData.pointShadows[light.shadowIndex];
             for (uint32_t faceIndex = 0; faceIndex < ShadowCubemapFaceCount; ++faceIndex)
             {
-                // FIXME: should calculate!!
+                // FIXME: Compute each cubemap face matrix from the point-light position.
                 shadowData.lightViewProj[faceIndex] = glm::mat4(1.0f);
             }
 
@@ -214,7 +214,7 @@ namespace rmRenderer
             }
 
             GPUSpotShadowData &shadowData = gpuShadowData.spotShadows[light.shadowIndex];
-            shadowData.lightViewProj = glm::mat4(1.0f);     // FIXME: should calculate based on light's position and direction
+            shadowData.lightViewProj = glm::mat4(1.0f); // FIXME: Compute from the light position and direction.
             shadowData.params = glm::vec4(light.shadow.nearPlane, light.shadow.farPlane, 0.0f, 0.0f);
             shadowData.bias = glm::vec4(light.shadow.depthBias, light.shadow.normalBias, 0.0f, 0.0f);
             ++spotShadowCount;
@@ -501,7 +501,7 @@ namespace rmRenderer
         const bool needsResourceRebuild = slot->settings.resolution != settings.resolution;
         if (needsResourceRebuild)
         {
-            VulkanManager::getInstance().waitIdle();    // FIXME: could be optimized
+            VulkanManager::getInstance().waitIdle(); // FIXME: Replace the device-wide wait with resource retirement.
             destroyShadowMapResource(slot->resource);
 
             if (!createShadowMapResource(kind, slotIndex, settings, slot->resource))

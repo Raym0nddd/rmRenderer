@@ -10,7 +10,7 @@
 | Dynamic rendering | 不使用传统 render pass 对象如何声明 attachments | `ForwardRenderer::recordCmd` 与现有 pass classes | HDR/Post-process、deferred render graph |
 | Descriptor set | Shader 如何访问 buffer/image/sampler | `ForwardLightingPass::createDescriptorSetLayouts`、`ShadowResources` | descriptor indexing、bindless |
 | CPU/GPU layout | C++ 数据如何匹配 GLSL | `light.hpp`、`shadow.hpp`、common shaders | reflection、自动校验 |
-| glTF PBR | 材质纹理和因子如何进入 BRDF | `GLTFLoader`、`RenderScene`、`pbr_forward.frag` | material variants、clear coat |
+| glTF PBR | 材质纹理和因子如何进入 BRDF | `GltfLoader`、`RenderScene`、`pbr_forward.frag` | material variants、clear coat |
 | IBL | 环境光如何近似 diffuse/specular integration | `IBL`、IBL compute shaders | importance sampling、probe GI |
 | Shadow mapping | 从 light view 生成并采样深度 | `ShadowPass`、`ShadowResources`（stable CSM） | `docs/features/shadow-quality.md` |
 | Tone mapping | HDR radiance 如何映射到显示范围 | `ToneMappingPass`、`tone_mapping.frag`、`ForwardRenderer::recordCmd` | `docs/features/post-process.md` |

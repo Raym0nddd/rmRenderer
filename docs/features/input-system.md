@@ -4,7 +4,7 @@
 
 - 当前状态：Implemented baseline，待 build、运行和失焦行为验证。
 - 关联里程碑：`docs/learning/roadmap.md` 目标 2。
-- 当前范围：单 GLFW window、键盘、鼠标、自由/轨道 Camera 和 AA 测试开关。
+- 当前范围：单 GLFW window、键盘、鼠标、自由/轨道 Camera、AA/GTAO 测试开关和可选 RenderDoc capture 请求。
 
 本文集中记录 rmRenderer 当前可用交互。以后增加 Editor、World 选择、调试视图或渲染设置交互时，应继续更新本文，避免快捷键散落在实现和 README 中。
 
@@ -19,8 +19,10 @@
 | `2` | 选择请求 4x 的 `MSAA`；不支持时由 Renderer fallback 到 `None` |
 | `3` | 选择 `FXAA` |
 | `4` | 选择 `TAA` |
+| `G` | 在 `GTAO` 与 `None` 之间切换 AO；默认模式为 `GTAO` |
+| `F11` | 仅 `RMRENDERER_ENABLE_RDC_DEBUG=1` 时请求一次 RenderDoc capture |
 
-`C` 和数字键使用当帧 `pressed` 边沿，只在一次物理按下时触发一次；GLFW key repeat 不会重复切换。数字键选择的 AA mode 已经处于 active 状态时，App 不调用 Renderer，因此不会重建 AA 资源或输出切换日志。
+`C`、数字键、`G` 和 debug 构建中的 `F11` 使用当帧 `pressed` 边沿，只在一次物理按下时触发一次；GLFW key repeat 不会重复切换。数字键选择的 AA mode 已经处于 active 状态时，App 不调用 Renderer，因此不会重建 AA 资源或输出切换日志。
 
 ### Free Camera
 
@@ -50,7 +52,8 @@ GLFW callbacks
     -> publish immutable InputState
     -> App::processInput()
         -> CameraControlInput
-        -> Camera mode / AA settings
+        -> Camera mode / AA / AO settings
+        -> optional RenderDoc capture request
     -> ForwardRenderer::drawFrame()
 ```
 
@@ -102,4 +105,4 @@ Editor 输入互斥将在 App 映射处根据 `io.WantCaptureMouse`、`io.WantCa
 - 多个 cursor/scroll callback 的 delta 会累计。
 - 拖动开始、结束、失焦和恢复后 Camera 不跳变或继续移动。
 - Free/Orbit 切换后 cursor capture 与 Camera 状态连续。
-- None/MSAA/FXAA/TAA 切换、设备能力 fallback、resize 和资源清理无新增 Validation Layer 错误。
+- None/MSAA/FXAA/TAA 与 GTAO 切换、设备能力 fallback、resize 和资源清理无新增 Validation Layer 错误。

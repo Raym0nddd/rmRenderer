@@ -38,18 +38,6 @@ namespace rmRenderer
             const Camera &camera,
             uint32_t frameIndex);
 
-        uint32_t allocateDirectionalShadowSlot(const ShadowSettings &settings);
-        uint32_t allocatePointShadowSlot(const ShadowSettings &settings);
-        uint32_t allocateSpotShadowSlot(const ShadowSettings &settings);
-
-        void updateDirectionalShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
-        void updatePointShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
-        void updateSpotShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
-
-        void releaseDirectionalShadowSlot(uint32_t slot);
-        void releasePointShadowSlot(uint32_t slot);
-        void releaseSpotShadowSlot(uint32_t slot);
-
         vk::DescriptorSetLayout getDescriptorSetLayout() const { return descriptorSetLayout; }
         vk::DescriptorSet getDescriptorSet(uint32_t frameIndex) const;
 
@@ -69,6 +57,18 @@ namespace rmRenderer
         void updateShadowDataBufferDescriptors();
         void destroyGPUResources();
         void uploadShadowDataToAllFrames();
+
+        uint32_t allocateDirectionalShadowSlot(const ShadowSettings &settings);
+        uint32_t allocatePointShadowSlot(const ShadowSettings &settings);
+        uint32_t allocateSpotShadowSlot(const ShadowSettings &settings);
+
+        void updateDirectionalShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
+        void updatePointShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
+        void updateSpotShadowSlotSettings(uint32_t slot, const ShadowSettings &settings);
+
+        void releaseDirectionalShadowSlot(uint32_t slot);
+        void releasePointShadowSlot(uint32_t slot);
+        void releaseSpotShadowSlot(uint32_t slot);
 
         uint32_t allocateShadowSlot(ShadowSlotKind kind, ShadowSettings settings);
         void updateShadowSlotSettings(ShadowSlotKind kind, uint32_t slot, ShadowSettings settings);

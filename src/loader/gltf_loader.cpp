@@ -10,12 +10,13 @@
 #include "loader/gltf_loader.hpp"
 #include "macro.hpp"
 
+#include <tiny_gltf.h>
 #include <utility>
 
-namespace GLTFLoader
+namespace rmRenderer::GltfLoader
 {
     template <typename T>
-    static bool TryLoadPrimitiveAttribute(
+    static bool tryLoadPrimitiveAttribute(
         const tinygltf::Model &model,
         const tinygltf::Primitive &primitive,
         const std::string &attributeName,
@@ -38,7 +39,7 @@ namespace GLTFLoader
         return true;
     }
 
-    static bool LoadGLTFPrimitiveVertices(
+    static bool loadGltfPrimitiveVertices(
         const tinygltf::Model &model,
         const tinygltf::Primitive &primitive,
         std::vector<rmRenderer::Vertex> &outVertices)
@@ -53,26 +54,26 @@ namespace GLTFLoader
         size_t texcoordCount = 0;
         size_t tangentCount = 0;
 
-        if (!TryLoadPrimitiveAttribute(model, primitive, "POSITION", positionData, positionCount))
+        if (!tryLoadPrimitiveAttribute(model, primitive, "POSITION", positionData, positionCount))
         {
             LOG_ERROR("Failed to load POSITION attribute");
             return false; // POSITION is essential, fail if missing
         }
 
-        if (!TryLoadPrimitiveAttribute(model, primitive, "NORMAL", normalData, normalCount))
+        if (!tryLoadPrimitiveAttribute(model, primitive, "NORMAL", normalData, normalCount))
         {
             LOG_ERROR("GLTF primitive is missing the required NORMAL attribute.");
             return false;
         }
 
-        if (!TryLoadPrimitiveAttribute(model, primitive, "TEXCOORD_0", texcoordData, texcoordCount))
+        if (!tryLoadPrimitiveAttribute(model, primitive, "TEXCOORD_0", texcoordData, texcoordCount))
         {
             LOG_ERROR("GLTF primitive is missing the required TEXCOORD_0 attribute.");
             return false;
         }
 
         // maybe there is TEXCOORD_1...
-        TryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount);
+        tryLoadPrimitiveAttribute(model, primitive, "TANGENT", tangentData, tangentCount);
 
         for (size_t i = 0; i < positionCount; ++i)
         {
@@ -96,7 +97,7 @@ namespace GLTFLoader
         return true;
     }
 
-    static bool LoadGLTFPrimitiveIndices(
+    static bool loadGltfPrimitiveIndices(
         const tinygltf::Model &model,
         const tinygltf::Primitive &primitive,
         std::vector<uint32_t> &outIndices)
@@ -136,7 +137,9 @@ namespace GLTFLoader
         return true;
     }
 
-    static rmRenderer::Image::Format SetGLTFImageFormat(int componentCount, int bitsPerComponent)
+    static Image::Format selectGltfImageFormat(
+        int componentCount,
+        int bitsPerComponent)
     {
         if (bitsPerComponent == 8)
         {
@@ -176,7 +179,7 @@ namespace GLTFLoader
         return rmRenderer::Image::Format::Unknown;
     }
 
-    static bool CacheGLTFImagesSamplers(
+    static bool cacheGltfImagesAndSamplers(
         const tinygltf::Model &model,
         std::vector<rmRenderer::Image> &outImages,
         std::vector<rmRenderer::Sampler> &outSamplers)
@@ -249,7 +252,7 @@ namespace GLTFLoader
             img.bitsPerComponent = image.bits;
             img.isSRGB = false;
             img.isHDR = image.bits > 8;
-            img.format = SetGLTFImageFormat(image.component, image.bits);
+            img.format = selectGltfImageFormat(image.component, image.bits);
             img.data = image.image; // tinygltf provides decoded pixel data
             outImages.push_back(std::move(img));
         }
@@ -281,7 +284,7 @@ namespace GLTFLoader
         return true;
     }
 
-    enum class GLTFTextureColorSpace
+    enum class GltfTextureColorSpace
     {
         Unknown,
         Linear,
@@ -289,13 +292,13 @@ namespace GLTFLoader
     };
 
     // Mark the color space of a GLTF texture based on its usage in the material
-    static void MarkGLTFTextureColorSpace(
+    static void markGltfTextureColorSpace(
         const tinygltf::Model &model,
         int textureIndex,
-        GLTFTextureColorSpace requestedColorSpace,
+        GltfTextureColorSpace requestedColorSpace,
         const char *usageName,
         std::vector<rmRenderer::Image> &images,
-        std::vector<GLTFTextureColorSpace> &imageColorSpaces)
+        std::vector<GltfTextureColorSpace> &imageColorSpaces)
     {
         // no texture assigned, nothing to do
         if (textureIndex < 0)
@@ -316,63 +319,65 @@ namespace GLTFLoader
             return;
         }
 
-        GLTFTextureColorSpace &currentColorSpace = imageColorSpaces[sourceIndex];
-        if (currentColorSpace != GLTFTextureColorSpace::Unknown && currentColorSpace != requestedColorSpace)
+        GltfTextureColorSpace &currentColorSpace = imageColorSpaces[sourceIndex];
+        if (currentColorSpace != GltfTextureColorSpace::Unknown && currentColorSpace != requestedColorSpace)
         {
             LOG_WARN("GLTF image {} is used by both sRGB and linear material slots; keeping first color-space assignment", sourceIndex);
             return;
         }
 
         currentColorSpace = requestedColorSpace;
-        images[sourceIndex].isSRGB = requestedColorSpace == GLTFTextureColorSpace::SRGB;
+        images[sourceIndex].isSRGB = requestedColorSpace == GltfTextureColorSpace::SRGB;
     }
 
-    static void MarkGLTFMaterialTextureColorSpaces(
+    static void markGltfMaterialTextureColorSpaces(
         const tinygltf::Model &model,
         std::vector<rmRenderer::Image> &images)
     {
-        std::vector<GLTFTextureColorSpace> imageColorSpaces(images.size(), GLTFTextureColorSpace::Unknown);
+        std::vector<GltfTextureColorSpace> imageColorSpaces(
+            images.size(),
+            GltfTextureColorSpace::Unknown);
         for (const tinygltf::Material &material : model.materials)
         {
-            MarkGLTFTextureColorSpace(
+            markGltfTextureColorSpace(
                 model,
                 material.pbrMetallicRoughness.baseColorTexture.index,
-                GLTFTextureColorSpace::SRGB,
+                GltfTextureColorSpace::SRGB,
                 "baseColorTexture",
                 images,
                 imageColorSpaces);
-            MarkGLTFTextureColorSpace(
+            markGltfTextureColorSpace(
                 model,
                 material.pbrMetallicRoughness.metallicRoughnessTexture.index,
-                GLTFTextureColorSpace::Linear,
+                GltfTextureColorSpace::Linear,
                 "metallicRoughnessTexture",
                 images,
                 imageColorSpaces);
-            MarkGLTFTextureColorSpace(
+            markGltfTextureColorSpace(
                 model,
                 material.normalTexture.index,
-                GLTFTextureColorSpace::Linear,
+                GltfTextureColorSpace::Linear,
                 "normalTexture",
                 images,
                 imageColorSpaces);
-            MarkGLTFTextureColorSpace(
+            markGltfTextureColorSpace(
                 model,
                 material.emissiveTexture.index,
-                GLTFTextureColorSpace::SRGB,
+                GltfTextureColorSpace::SRGB,
                 "emissiveTexture",
                 images,
                 imageColorSpaces);
-            MarkGLTFTextureColorSpace(
+            markGltfTextureColorSpace(
                 model,
                 material.occlusionTexture.index,
-                GLTFTextureColorSpace::Linear,
+                GltfTextureColorSpace::Linear,
                 "occlusionTexture",
                 images,
                 imageColorSpaces);
         }
     }
 
-    static void ProcessGLTFNode(
+    static void processGltfNode(
         const tinygltf::Model &model,
         int nodeIndex,
         const glm::mat4 &parentTransform,
@@ -418,11 +423,11 @@ namespace GLTFLoader
         // Recursively process child nodes
         for (int childIndex : node.children)
         {
-            ProcessGLTFNode(model, childIndex, globalTransform, outRenderables);
+            processGltfNode(model, childIndex, globalTransform, outRenderables);
         }
     }
 
-    static bool LoadGLTFPBRMaterial(
+    static bool loadGltfPbrMaterial(
         const tinygltf::Model &model,
         const tinygltf::Material &gltfMaterial,
         rmRenderer::PBRMaterial &outMaterial)
@@ -490,9 +495,9 @@ namespace GLTFLoader
         return true;
     }
 
-    bool LoadGLTFModel(
+    bool loadGltfModel(
         const std::filesystem::path &filepath,
-        rmRenderer::RenderAssetData &outAssetData)
+        RenderAssetData &outAssetData)
     {
         tinygltf::Model model;
         tinygltf::TinyGLTF loader;
@@ -530,12 +535,12 @@ namespace GLTFLoader
         for (int nodeIndex : scene.nodes)
         {
             LOG_MESH_TRACE("Processing GLTF node {} from scene '{}'.", nodeIndex, scene.name);
-            ProcessGLTFNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables);
+            processGltfNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables);
         }
 
         // 1. Process Materials
-        CacheGLTFImagesSamplers(model, outAssetData.images, outAssetData.samplers);
-        MarkGLTFMaterialTextureColorSpaces(model, outAssetData.images);
+        cacheGltfImagesAndSamplers(model, outAssetData.images, outAssetData.samplers);
+        markGltfMaterialTextureColorSpaces(model, outAssetData.images);
         for (uint32_t imageIndex = 0; imageIndex < outAssetData.images.size(); ++imageIndex)
         {
             const rmRenderer::Image &image = outAssetData.images[imageIndex];
@@ -555,7 +560,7 @@ namespace GLTFLoader
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;
-            if (LoadGLTFPBRMaterial(model, gltfMaterial, material))
+            if (loadGltfPbrMaterial(model, gltfMaterial, material))
             {
                 outAssetData.materials.push_back(material);
             }
@@ -581,12 +586,12 @@ namespace GLTFLoader
 
                 std::vector<rmRenderer::Vertex> primitiveVertices;
                 std::vector<uint32_t> primitiveIndices;
-                if (!LoadGLTFPrimitiveVertices(model, primitive, primitiveVertices))
+                if (!loadGltfPrimitiveVertices(model, primitive, primitiveVertices))
                 {
                     return false;
                 }
 
-                if (!LoadGLTFPrimitiveIndices(model, primitive, primitiveIndices) && primitive.indices >= 0)
+                if (!loadGltfPrimitiveIndices(model, primitive, primitiveIndices) && primitive.indices >= 0)
                 {
                     return false;
                 }

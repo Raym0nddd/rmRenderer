@@ -294,7 +294,7 @@ namespace rmRenderer
         isRenderSceneInitialized = true;
 
         RenderAssetData assetData{};
-        if (!GLTFLoader::LoadGLTFModel(
+        if (!GltfLoader::loadGltfModel(
                 "assets/sponza-atrium-3/source/Sponza.gltf",
                 assetData))
         {
@@ -452,7 +452,7 @@ namespace rmRenderer
         assetData.renderables.push_back(rightSphereRenderable);
 
         RenderAssetData helmetAssetData{};
-        if (!GLTFLoader::LoadGLTFModel(
+        if (!GltfLoader::loadGltfModel(
                 "assets/damaged_helmet_source_glb/scene.gltf",
                 helmetAssetData))
         {

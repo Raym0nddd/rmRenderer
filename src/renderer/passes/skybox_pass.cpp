@@ -40,6 +40,7 @@ namespace rmRenderer
     {
         if (!commandBuffer || !pipeline || !descriptorSet)
         {
+            RM_ASSERT(false, "SkyboxPass received invalid record state.");
             return;
         }
 

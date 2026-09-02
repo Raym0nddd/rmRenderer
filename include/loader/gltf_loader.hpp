@@ -2,12 +2,10 @@
 #include "render_resource.hpp"
 
 #include <filesystem>
-#include <tiny_gltf.h>
 
-namespace GLTFLoader
+namespace rmRenderer::GltfLoader
 {
-    // Function to load a GLTF file and convert it to our internal representation
-    bool LoadGLTFModel(
-        const std::filesystem::path& filepath,
-        rmRenderer::RenderAssetData &outAssetData);
+    bool loadGltfModel(
+        const std::filesystem::path &filepath,
+        RenderAssetData &outAssetData);
 }

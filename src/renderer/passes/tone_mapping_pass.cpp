@@ -37,12 +37,11 @@ namespace rmRenderer
 
     void ToneMappingPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer ||
-            !pipeline ||
+        if (!recordInfo.commandBuffer || !pipeline ||
             recordInfo.frameIndex >= descriptorSets.size() ||
-            !recordInfo.input ||
-            !recordInfo.output.image)
+            !recordInfo.input || !recordInfo.output.image)
         {
+            RM_ASSERT(false, "ToneMappingPass received invalid record state.");
             return;
         }
         RM_ASSERT(

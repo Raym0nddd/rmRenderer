@@ -72,7 +72,7 @@ namespace rmRenderer
     {
         if (frameIndex >= frames.size() || !frames[frameIndex].mappedPtr)
         {
-            LOG_ERROR("Forward lighting UBO for frame {} is not available.", frameIndex);
+            RM_ASSERT(false, "ForwardLightingPass received invalid frame state.");
             return;
         }
 
@@ -94,13 +94,13 @@ namespace rmRenderer
 
     void ForwardLightingPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer ||
-            !pipeline ||
+        if (!recordInfo.commandBuffer || !pipeline ||
             recordInfo.frameIndex >= frames.size() ||
             !recordInfo.lightDescriptorSet ||
             !recordInfo.shadowDescriptorSet ||
             !recordInfo.ambientOcclusion)
         {
+            RM_ASSERT(false, "ForwardLightingPass received invalid record state.");
             return;
         }
 
@@ -587,7 +587,13 @@ namespace rmRenderer
         const PassImageBinding &ambientOcclusion)
     {
         if (frameIndex >= ambientOcclusionDescriptorSets.size() ||
-            ambientOcclusionDescriptorViews[frameIndex] == ambientOcclusion.imageView)
+            frameIndex >= ambientOcclusionDescriptorViews.size())
+        {
+            RM_ASSERT(false, "ForwardLightingPass received an invalid AO descriptor frame.");
+            return;
+        }
+
+        if (ambientOcclusionDescriptorViews[frameIndex] == ambientOcclusion.imageView)
         {
             return;
         }

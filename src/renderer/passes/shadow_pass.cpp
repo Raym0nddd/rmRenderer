@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <filesystem>
 #include <string>
 
 namespace rmRenderer
@@ -39,6 +38,7 @@ namespace rmRenderer
     {
         if (!recordInfo.commandBuffer || !pipeline || !shadowResources)
         {
+            RM_ASSERT(false, "ShadowPass received invalid record state.");
             return;
         }
 
@@ -58,11 +58,6 @@ namespace rmRenderer
     void ShadowPass::createPipeline()
     {
         constexpr const char *vertexShaderPath = "shaders/shadow_depth.vert";
-        if (!std::filesystem::exists(vertexShaderPath))
-        {
-            LOG_WARN("Shadow depth shader '{}' does not exist; shadow pipeline creation skipped.", vertexShaderPath);
-            return;
-        }
 
         vk::PushConstantRange pushConstantRange{};
         pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex)
@@ -302,8 +297,10 @@ namespace rmRenderer
         const glm::mat4 &lightViewProj,
         std::string_view debugLabel)
     {
-        if (!resource.image.image || !attachmentView || extent.width == 0u || extent.height == 0u)
+        if (!resource.image.image || !attachmentView ||
+            extent.width == 0u || extent.height == 0u)
         {
+            RM_ASSERT(false, "ShadowPass received invalid shadow target state.");
             return;
         }
 
@@ -421,6 +418,7 @@ namespace rmRenderer
     {
         if (!resource.image.image || layerIndex >= resource.layerLayouts.size())
         {
+            RM_ASSERT(false, "ShadowPass received invalid layer transition state.");
             return;
         }
 

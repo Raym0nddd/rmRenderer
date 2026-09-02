@@ -30,7 +30,7 @@ namespace rmRenderer
         int samplerIndex = -1;
     };
 
-    // TODO:only support PBR material for now, other types of material can be added later
+    // TODO: Add another material representation only when a non-PBR path is implemented.
     struct PBRMaterial
     {
         glm::vec4 baseColorFactor{1.0f};

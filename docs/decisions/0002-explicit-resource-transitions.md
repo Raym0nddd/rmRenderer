@@ -26,6 +26,13 @@ Render Graph、RHI 或 state tracker 可以自动生成 barrier，但 rmRenderer
 - 新增 pass 需要补充完整 usage metadata。
 - Validation、RenderDoc 和文档能够对照同一套资源语义。
 
+## 当前落实
+
+- `ForwardRenderer` 与 `ShadowPass` 直接记录 Synchronization2 image barrier，并在 frame/shadow resource 上保存需要跨阶段追踪的 layout。
+- `PassImageBinding` 记录本次 pass 的 image/view/layout/usage，`DynamicRenderingScope` 显式提供 attachment、load/store/resolve，pipeline compatibility 与实际 attachment view 分离。
+- 当前没有 Render Graph compiler、自动 barrier、queue ownership generation 或 transient aliasing；因此本 ADR 目前约束的是手写 baseline 和未来自动化的可观察性。
+- 新增或修改 pass 时必须同步更新 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 和 `gpu-interface-registry.md` 中受影响的事实。
+
 ## 重新评估条件
 
 如果未来形成成熟且可视化的 Render Graph compiler，可以减少手写 barrier；但不能移除对生成结果的观察能力。

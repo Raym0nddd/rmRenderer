@@ -231,81 +231,6 @@ namespace rmRenderer
         return true;
     }
 
-    MeshHandle RenderScene::addMesh(MeshData &&mesh)
-    {
-        RM_ASSERT(meshData.size() < std::numeric_limits<uint32_t>::max(), "RenderScene mesh capacity exceeded.");
-        rebuildMeshDataBounds(mesh);
-
-        const MeshHandle handle = static_cast<MeshHandle>(meshData.size());
-        meshData.push_back(std::move(mesh));
-
-        meshResourcesDirty = true;
-        return handle;
-    }
-
-    uint32_t RenderScene::addMaterial(PBRMaterial &&material)
-    {
-        const size_t defaultResourceCount = hasDefaultResources ? 0 : 1;
-        RM_ASSERT(materials.size() + defaultResourceCount < MaxMaterialTableSize, "RenderScene material capacity exceeded.");
-
-        const uint32_t index = static_cast<uint32_t>(materials.size());
-        materials.push_back(std::move(material));
-
-        materialResourcesDirty = true;
-        return index;
-    }
-
-    uint32_t RenderScene::addImage(Image &&image)
-    {
-        const size_t defaultResourceCount = hasDefaultResources ? 0 : 1;
-        RM_ASSERT(images.size() + defaultResourceCount < MaxTextureTableSize, "RenderScene image capacity exceeded.");
-
-        const uint32_t index = static_cast<uint32_t>(images.size());
-        images.push_back(std::move(image));
-
-        imageResourcesDirty = true;
-        return index;
-    }
-
-    uint32_t RenderScene::addSampler(Sampler &&sampler)
-    {
-        const size_t defaultResourceCount = hasDefaultResources ? 0 : 1;
-        RM_ASSERT(samplers.size() + defaultResourceCount < MaxSamplerTableSize, "RenderScene sampler capacity exceeded.");
-
-        const uint32_t index = static_cast<uint32_t>(samplers.size());
-        samplers.push_back(std::move(sampler));
-
-        samplerResourcesDirty = true;
-        return index;
-    }
-
-    RenderableHandle RenderScene::addRenderable(const Renderable &sourceRenderable)
-    {
-        RM_ASSERT(sourceRenderable.mesh < meshData.size(), "Renderable references an invalid mesh handle.");
-        RM_ASSERT(renderables.size() < std::numeric_limits<uint32_t>::max(), "RenderScene renderable capacity exceeded.");
-
-        Renderable renderable = sourceRenderable;
-        updateRenderableWorldBounds(renderable);
-
-        const RenderableHandle handle = static_cast<RenderableHandle>(renderables.size());
-        renderables.push_back(renderable);
-        return handle;
-    }
-
-    bool RenderScene::updateRenderableTransform(RenderableHandle handle, const glm::mat4 &worldTransform)
-    {
-        if (handle >= renderables.size())
-        {
-            LOG_ERROR("Invalid RenderableHandle {}.", handle);
-            return false;
-        }
-
-        Renderable &renderable = renderables[handle];
-        renderable.worldTransform = worldTransform;
-        updateRenderableWorldBounds(renderable);
-        return true;
-    }
-
     /// @brief Uploads all pending render resources to the GPU
     /// @return True if successful, false otherwise
     bool RenderScene::uploadPendingResources()
@@ -417,7 +342,7 @@ namespace rmRenderer
         }
 
         // since currently only static mesh, we can just destroy and recreate the buffers
-        // TODO: create a fixed size buffer to handle frequently updated meshes, and use staging buffer to update the data
+        // TODO: Use a fixed-size buffer and staging updates if meshes become frequently mutable.
         destroyMeshResources();
         if (vertices.empty() || indices.empty())
         {
@@ -667,7 +592,11 @@ namespace rmRenderer
                 item.textureIndices2.y);
         }
 
-        vmaFlushAllocation(allocator, materialTableBuffer.allocation, 0, materialTableBufferSize);
+        VK_CHECK(vmaFlushAllocation(
+            allocator,
+            materialTableBuffer.allocation,
+            0,
+            materialTableBufferSize));
         vmaUnmapMemory(allocator, materialTableBuffer.allocation);
         materialResourcesDirty = false;
         return true;

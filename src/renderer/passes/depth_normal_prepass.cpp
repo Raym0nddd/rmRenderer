@@ -38,6 +38,7 @@ namespace rmRenderer
     {
         if (frameIndex >= frames.size() || !frames[frameIndex].mappedPtr)
         {
+            RM_ASSERT(false, "DepthNormalPrepass received invalid frame state.");
             return;
         }
 
@@ -55,8 +56,10 @@ namespace rmRenderer
 
     void DepthNormalPrepass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || !pipeline || recordInfo.frameIndex >= frames.size())
+        if (!recordInfo.commandBuffer || !pipeline ||
+            recordInfo.frameIndex >= frames.size())
         {
+            RM_ASSERT(false, "DepthNormalPrepass received invalid record state.");
             return;
         }
 

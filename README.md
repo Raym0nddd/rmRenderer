@@ -24,7 +24,8 @@ The project favors visible data flow and verifiable milestones over production-s
 - Procedural box, cube, plane, and UV-sphere generation through `GeometryFactory`.
 - Pass/Pipeline responsibility baseline: `ForwardRenderer` schedules pass objects, while each pass owns its pipeline state and recording details.
 - Per-in-flight-frame floating-point HDR color targets and an independent fullscreen `ToneMappingPass` with fixed exposure, Reinhard, and sRGB output handling.
-- App-owned frame input state with Free/Orbit Camera controls and runtime-selectable None/MSAA/FXAA/TAA modes.
+- GTAO baseline with a depth/normal prepass, weighted linear-depth mip chain, compute integration, bilateral filtering, and a white disabled-path fallback.
+- App-owned frame input state with Free/Orbit Camera controls and runtime-selectable None/MSAA/FXAA/TAA and GTAO modes.
 
 ## Current Focus
 
@@ -32,7 +33,7 @@ The initial Pass/Pipeline abstraction is complete and is no longer a near-term r
 
 ```text
 App input baseline and selectable AA validation
-    -> SSAO + GTAO
+    -> GTAO calibration and validation
     -> HDR post-process quality stack
     -> Clustered Forward+ lighting
     -> transparency / Weighted Blended OIT
@@ -64,9 +65,13 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 
 - `$design-rendering-feature`: research and plan broad rendering systems and architecture.
 - `$study-rendering-algorithm`: learn formulas, assumptions, industrial variants, and local integration.
+- `$explain-rendering-implementation`: trace concrete external implementations and their local adaptations when explicitly requested.
 - `$audit-vulkan-contracts`: review resource lifetime, synchronization, descriptors, and CPU/GPU interfaces.
 - `$diagnose-rendering-frame`: diagnose Validation Layer errors, visual failures, GPU hangs, and regressions.
+- `$curate-rendering-debug-knowledge`: preserve an explicitly requested resolved rendering investigation as reusable project knowledge.
+- `$validate-rendering-build`: run explicitly requested Shader and xmake build checks without changing source.
 - `$review-rendering-change`: explicitly requested teaching-oriented understanding checks.
+- `$trim-project-code`: audit project code/document drift and implement only the findings approved by the user.
 
 ## Documentation
 
@@ -96,11 +101,11 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 - [Fast Approximate Anti-Aliasing](docs/features/fxaa.md)
 - [Temporal Anti-Aliasing](docs/features/taa.md)
 - [Multisample Anti-Aliasing](docs/features/msaa.md)
+- [GTAO baseline and SSAO direction](docs/features/gtao.md)
 - [Input and Interaction](docs/features/input-system.md)
 
 ### Proposed Features
 
-- [SSAO and GTAO](docs/features/gtao.md)
 - [Clustered / Forward+ Lighting](docs/features/clustered-lighting.md)
 - [Transparency and Weighted Blended OIT](docs/features/transparency.md)
 - [Hi-Z and Screen-Space Reflections](docs/features/screen-space-reflections.md)
@@ -115,7 +120,7 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 - [Rendering validation](docs/validation/rendering-validation.md)
 - [Reference rendering validation](docs/validation/reference-rendering.md)
 - [Visual debugging](docs/validation/visual-debugging.md)
-- [Architecture decisions](docs/decisions/)
+- [Architecture decisions](docs/decisions/README.md)
 - [Design and investigation templates](docs/templates/)
 
 ## Documentation Maintenance

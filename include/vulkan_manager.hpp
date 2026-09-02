@@ -134,7 +134,7 @@ namespace rmRenderer
 #endif
 
         // command buffer pool
-        // TODO: split pools to Renderer or UploadMgr, not maintained by VulkanMgr
+        // TODO: Reconsider command-pool ownership when submission ownership is split.
         vk::CommandPool commandPool;
         vk::CommandPool transferCommandPool;
 
@@ -145,7 +145,7 @@ namespace rmRenderer
         bool debugUtilsExtensionEnabled = false;
 
         // callbacks
-        // TODO: refactor to CallbackType + Id callbacks map, instead of separate maps for each event type
+        // TODO: Consolidate callback maps only if another lifecycle event is added.
         std::unordered_map<IdAllocator::Id, std::function<void()>> onSwapchainCreated;
         std::unordered_map<IdAllocator::Id, std::function<void()>> onSwapchainDestroyed;
         std::unordered_map<IdAllocator::Id, std::function<void()>> onDeviceCreated;

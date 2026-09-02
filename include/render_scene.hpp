@@ -44,12 +44,6 @@ namespace rmRenderer
         void cleanup();
 
         bool addRenderAsset(RenderAssetData &&assetData);
-        MeshHandle addMesh(MeshData &&mesh);
-        uint32_t addMaterial(PBRMaterial &&material);
-        uint32_t addImage(Image &&image);
-        uint32_t addSampler(Sampler &&sampler);
-        RenderableHandle addRenderable(const Renderable &renderable);
-        bool updateRenderableTransform(RenderableHandle handle, const glm::mat4 &worldTransform);
 
         bool uploadPendingResources();
         RenderSceneInput getRenderInput() const;

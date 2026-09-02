@@ -31,7 +31,7 @@ vec3 diffuse(vec3 dir)
         // Cosine-weighted hemisphere sampling
         for (uint i = 0u; i < sampleCount; ++i)
         {
-            vec2 xi = Hammersley(i, sampleCount);
+            vec2 xi = hammersley(i, sampleCount);
             vec3 sampleDir = cosineSampleHemisphere(xi);
             vec3 worldSampleDir = normalize(sampleDir.x * right + sampleDir.y * up + sampleDir.z * dir);
             irradiance += texture(environmentMap, worldSampleDir).rgb;

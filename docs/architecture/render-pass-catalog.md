@@ -18,7 +18,7 @@
 | FXAA | graphics | sampled `R8G8B8A8_UNORM` linear LDR、inverse resolution、thresholds | swapchain color | shader read -> color attachment | `FXAAPass` |
 | Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
 
-`ForwardRenderer` 持有并按固定顺序调用 shadow、forward、skybox、可选 TAA、tone mapping 和可选 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；TAA、Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；TAA resolve 则是 tone mapping 前独立的 scene-linear HDR pass。
+`ForwardRenderer` 持有并按固定顺序调用 shadow、可选 depth/normal prepass 与 GTAO compute chain、forward、skybox、可选 TAA、tone mapping 和可选 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；GTAO 使用 graphics queue compute dispatch，TAA、Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；TAA resolve 则是 tone mapping 前独立的 scene-linear HDR pass。
 
 当前类名中的 `Pass` 表示逻辑录制阶段，不保证与 dynamic rendering scope 或 graphics pipeline 一一对应。Forward opaque 与 Skybox 是两个逻辑阶段、各自持有 pipeline，但共享一个 scope；fullscreen post-process 各自拥有一个 scope。`PassImageBinding` 描述逐帧实际 image/view 与期望 usage，`DynamicRenderingScope` 负责 attachment、render area、load/store/resolve，pipeline 只保存与 scope 兼容的 format/sample count/view mask 等状态。固定 frame orchestration 仍显式记录 Synchronization2 barrier。
 

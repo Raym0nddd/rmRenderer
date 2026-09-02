@@ -253,7 +253,7 @@ float CalculatePointShadow(PointLight light)
     }
 
     // Sample the shadow map for the point light using the appropriate face index
-    // TODO: PCF for point light shadows if needed
+    // TODO: Add PCF if point-light shadow quality requires it.
     int shadowMapIndex = int(nonuniformEXT(shadowIndex));
     float closestDepth = texture(pointShadowMaps[nonuniformEXT(shadowMapIndex)], lightToFragment).r;
     return currentDepth - shadowData.bias.x <= closestDepth ? 1.0 : 0.0;

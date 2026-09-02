@@ -34,25 +34,15 @@ namespace rmRenderer
 
     void TaaPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer ||
-            !pipeline ||
+        if (!recordInfo.commandBuffer || !pipeline ||
             recordInfo.frameIndex >= descriptorSets.size() ||
-            !recordInfo.currentColor ||
-            !recordInfo.motion ||
-            !recordInfo.depth ||
-            !recordInfo.previousHistory ||
-            !recordInfo.output.image)
+            !recordInfo.currentColor || !recordInfo.motion ||
+            !recordInfo.depth || !recordInfo.previousHistory ||
+            !recordInfo.previousDepth || !recordInfo.output.image ||
+            recordInfo.previousDepth.layout !=
+                vk::ImageLayout::eDepthStencilReadOnlyOptimal)
         {
-            return;
-        }
-
-        if (static_cast<bool>(recordInfo.previousDepth) == false)
-        {
-            return;
-        }
-        if (recordInfo.previousDepth.layout !=
-            vk::ImageLayout::eDepthStencilReadOnlyOptimal)
-        {
+            RM_ASSERT(false, "TaaPass received invalid record state.");
             return;
         }
 

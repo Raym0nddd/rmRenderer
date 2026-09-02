@@ -8,7 +8,9 @@
 
 namespace rmRenderer
 {
-    static bool SelectRendererVkFormat(const Image &image, vk::Format &format)
+    static bool selectRendererImageFormat(
+        const Image &image,
+        vk::Format &format)
     {
         if (image.format != Image::Format::RGBA8 ||
             image.componentCount != 4 ||
@@ -90,7 +92,7 @@ namespace rmRenderer
         GPUImage &gpuImage)
     {
         vk::Format imageFormat = vk::Format::eUndefined;
-        if (!SelectRendererVkFormat(image, imageFormat))
+        if (!selectRendererImageFormat(image, imageFormat))
         {
             return false;
         }
@@ -353,7 +355,7 @@ namespace rmRenderer
         }
 
         memcpy(bufferPtr, data, size);
-        vmaFlushAllocation(allocator, allocation, 0, size);
+        VK_CHECK(vmaFlushAllocation(allocator, allocation, 0, size));
         vmaUnmapMemory(allocator, allocation);
     }
 
@@ -380,7 +382,7 @@ namespace rmRenderer
     {
         vk::CommandBufferBeginInfo beginInfo{};
         beginInfo.setFlags(vk::CommandBufferUsageFlagBits::eOneTimeSubmit);
-        auto res = commandBuffer.begin(beginInfo); // will automately reset
+        auto res = commandBuffer.begin(beginInfo); // Implicitly resets the command buffer.
         VK_CHECK(res);
     }
 
