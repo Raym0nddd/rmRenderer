@@ -23,7 +23,6 @@ namespace rmRenderer
         iblResource = setupInfo.iblResource;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
         shadowDescriptorSetLayout = setupInfo.shadowDescriptorSetLayout;
-        depthMode = setupInfo.depthMode;
 
         RM_ASSERT(device, "ForwardLightingPass requires a valid Vulkan device.");
         RM_ASSERT(allocator, "ForwardLightingPass requires a valid VMA allocator.");
@@ -184,8 +183,7 @@ namespace rmRenderer
     }
 
     void ForwardLightingPass::rebuildPipeline(
-        const PipelineRenderingConfig &newRenderingConfig,
-        DepthMode newDepthMode)
+        const PipelineRenderingConfig &newRenderingConfig)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -197,14 +195,12 @@ namespace rmRenderer
                 vk::Format::eUndefined,
             "ForwardLightingPass requires a valid depth format.");
 
-        if (renderingConfig == newRenderingConfig &&
-            depthMode == newDepthMode && pipeline)
+        if (renderingConfig == newRenderingConfig && pipeline)
         {
             return;
         }
 
         renderingConfig = newRenderingConfig;
-        depthMode = newDepthMode;
         pipeline.cleanup();
         createPipeline();
     }
@@ -712,11 +708,8 @@ namespace rmRenderer
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(depthMode == DepthMode::WriteLess)
-            .setDepthCompareOp(
-                depthMode == DepthMode::ReadEqual
-                    ? vk::CompareOp::eEqual
-                    : vk::CompareOp::eLess)
+            .setDepthWriteEnable(true)
+            .setDepthCompareOp(vk::CompareOp::eLess)
             .setDepthBoundsTestEnable(false)
             .setStencilTestEnable(false);
 

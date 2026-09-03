@@ -240,7 +240,6 @@ namespace rmRenderer
                 lightResources.getDescriptorSetLayout(),
             .shadowDescriptorSetLayout =
                 shadowResources.getDescriptorSetLayout(),
-            .depthMode = getForwardDepthMode(),
         });
         depthNormalPrepass.setup({
             .device = device,
@@ -402,25 +401,18 @@ namespace rmRenderer
         PassImageBinding ambientOcclusionBinding{};
         if (usesAmbientOcclusion())
         {
-            GPUImage &prepassDepth = reusesPrepassDepth()
-                ? frameTargets.depth
-                : frameTargets.aoDepth;
-            vk::ImageLayout &prepassDepthLayout = reusesPrepassDepth()
-                ? frameTargets.depthLayout
-                : frameTargets.aoDepthLayout;
+            GPUImage &aoDepth = frameTargets.aoDepth;
+            vk::ImageLayout &aoDepthLayout = frameTargets.aoDepthLayout;
 
             std::array<vk::ImageMemoryBarrier2, 2> prepassBarriers{};
             prepassBarriers[0]
                 .setSrcStageMask(
-                    prepassDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
-                        ? vk::PipelineStageFlagBits2::eComputeShader |
-                            vk::PipelineStageFlagBits2::eFragmentShader |
-                            vk::PipelineStageFlagBits2::eEarlyFragmentTests
+                    aoDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                        ? vk::PipelineStageFlagBits2::eComputeShader
                         : vk::PipelineStageFlagBits2::eNone)
                 .setSrcAccessMask(
-                    prepassDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
-                        ? vk::AccessFlagBits2::eShaderSampledRead |
-                            vk::AccessFlagBits2::eDepthStencilAttachmentRead
+                    aoDepthLayout == vk::ImageLayout::eDepthStencilReadOnlyOptimal
+                        ? vk::AccessFlagBits2::eShaderSampledRead
                         : vk::AccessFlagBits2::eNone)
                 .setDstStageMask(
                     vk::PipelineStageFlagBits2::eEarlyFragmentTests |
@@ -428,9 +420,9 @@ namespace rmRenderer
                 .setDstAccessMask(
                     vk::AccessFlagBits2::eDepthStencilAttachmentRead |
                     vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-                .setOldLayout(prepassDepthLayout)
+                .setOldLayout(aoDepthLayout)
                 .setNewLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
-                .setImage(prepassDepth.image)
+                .setImage(aoDepth.image)
                 .setSubresourceRange(depthSubresource);
             prepassBarriers[1]
                 .setSrcStageMask(
@@ -466,12 +458,12 @@ namespace rmRenderer
                 .storeOp = vk::AttachmentStoreOp::eStore,
                 .clearValue = vk::ClearValue().setColor(std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f}),
             };
-            const PassDepthAttachmentBinding prepassDepthAttachment{
+            const PassDepthAttachmentBinding aoDepthAttachment{
                 .image = {
-                    .image = prepassDepth.image,
-                    .imageView = prepassDepth.imageView,
+                    .image = aoDepth.image,
+                    .imageView = aoDepth.imageView,
                     .subresource = depthSubresource,
-                    .format = prepassDepth.desc.format,
+                    .format = aoDepth.desc.format,
                     .extent = extent,
                     .samples = vk::SampleCountFlagBits::e1,
                     .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
@@ -491,7 +483,7 @@ namespace rmRenderer
                     {
                         .renderArea = vk::Rect2D{{0, 0}, extent},
                         .colorAttachments = normalAttachments,
-                        .depthAttachment = &prepassDepthAttachment,
+                        .depthAttachment = &aoDepthAttachment,
                     });
                 commandBuffer.setViewport(
                     0,
@@ -512,15 +504,11 @@ namespace rmRenderer
                     .setSrcStageMask(vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                         vk::PipelineStageFlagBits2::eLateFragmentTests)
                     .setSrcAccessMask(vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-                    .setDstStageMask(
-                        vk::PipelineStageFlagBits2::eComputeShader |
-                        vk::PipelineStageFlagBits2::eEarlyFragmentTests)
-                    .setDstAccessMask(
-                        vk::AccessFlagBits2::eShaderSampledRead |
-                        vk::AccessFlagBits2::eDepthStencilAttachmentRead)
+                    .setDstStageMask(vk::PipelineStageFlagBits2::eComputeShader)
+                    .setDstAccessMask(vk::AccessFlagBits2::eShaderSampledRead)
                     .setOldLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
                     .setNewLayout(vk::ImageLayout::eDepthStencilReadOnlyOptimal)
-                    .setImage(prepassDepth.image)
+                    .setImage(aoDepth.image)
                     .setSubresourceRange(depthSubresource));
             aoBarriers.push_back(
                 vk::ImageMemoryBarrier2()
@@ -567,17 +555,17 @@ namespace rmRenderer
                     ? vk::AccessFlagBits2::eShaderSampledRead
                     : vk::AccessFlags2{});
             commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(aoBarriers));
-            prepassDepthLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+            aoDepthLayout = vk::ImageLayout::eDepthStencilReadOnlyOptimal;
             frameTargets.aoNormalLayout = vk::ImageLayout::eShaderReadOnlyOptimal;
             frameTargets.linearDepthLayout = vk::ImageLayout::eGeneral;
             frameTargets.rawAoLayout = vk::ImageLayout::eGeneral;
             frameTargets.filteredAoLayout = vk::ImageLayout::eGeneral;
 
             const PassImageBinding aoDepthBinding{
-                .image = prepassDepth.image,
-                .imageView = prepassDepth.imageView,
+                .image = aoDepth.image,
+                .imageView = aoDepth.imageView,
                 .subresource = depthSubresource,
-                .format = prepassDepth.desc.format,
+                .format = aoDepth.desc.format,
                 .extent = extent,
                 .layout = vk::ImageLayout::eDepthStencilReadOnlyOptimal,
                 .stages = vk::PipelineStageFlagBits2::eComputeShader,
@@ -744,48 +732,42 @@ namespace rmRenderer
             preRenderBarriers.push_back(motionBarrier);
         }
 
-        if (!reusesPrepassDepth())
-        {
-            const bool hasPreviousDepthRead =
-                usesTaa() &&
-                frameTargets.depthLayout ==
-                    vk::ImageLayout::eDepthStencilReadOnlyOptimal;
-            vk::ImageMemoryBarrier2 depthBarrier{};
-            depthBarrier
-                .setSrcStageMask(
-                    hasPreviousDepthRead
-                        ? vk::PipelineStageFlagBits2::eFragmentShader
-                        : vk::PipelineStageFlagBits2::eNone)
-                .setSrcAccessMask(
-                    hasPreviousDepthRead
-                        ? vk::AccessFlagBits2::eShaderSampledRead
-                        : vk::AccessFlagBits2::eNone)
-                .setDstStageMask(
-                    vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                    vk::PipelineStageFlagBits2::eLateFragmentTests)
-                .setDstAccessMask(
-                    vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-                .setOldLayout(
-                    usesTaa()
-                        ? frameTargets.depthLayout
-                        : vk::ImageLayout::eUndefined)
-                .setNewLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
-                .setImage(depthTarget.image)
-                .setSubresourceRange(depthSubresource);
-            preRenderBarriers.push_back(depthBarrier);
-        }
+        const bool hasPreviousDepthRead =
+            usesTaa() &&
+            frameTargets.depthLayout ==
+                vk::ImageLayout::eDepthStencilReadOnlyOptimal;
+        vk::ImageMemoryBarrier2 depthBarrier{};
+        depthBarrier
+            .setSrcStageMask(
+                hasPreviousDepthRead
+                    ? vk::PipelineStageFlagBits2::eFragmentShader
+                    : vk::PipelineStageFlagBits2::eNone)
+            .setSrcAccessMask(
+                hasPreviousDepthRead
+                    ? vk::AccessFlagBits2::eShaderSampledRead
+                    : vk::AccessFlagBits2::eNone)
+            .setDstStageMask(
+                vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                vk::PipelineStageFlagBits2::eLateFragmentTests)
+            .setDstAccessMask(
+                vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+            .setOldLayout(
+                usesTaa()
+                    ? frameTargets.depthLayout
+                    : vk::ImageLayout::eUndefined)
+            .setNewLayout(vk::ImageLayout::eDepthStencilAttachmentOptimal)
+            .setImage(depthTarget.image)
+            .setSubresourceRange(depthSubresource);
+        preRenderBarriers.push_back(depthBarrier);
 
         vk::DependencyInfo preRenderDependency{};
         preRenderDependency.setImageMemoryBarriers(preRenderBarriers);
         commandBuffer.pipelineBarrier2(preRenderDependency);
         frameTargets.nativeHdrLayout =
             vk::ImageLayout::eColorAttachmentOptimal;
-        if (!reusesPrepassDepth())
-        {
-            frameTargets.depthLayout =
-                vk::ImageLayout::eDepthStencilAttachmentOptimal;
-        }
+        frameTargets.depthLayout =
+            vk::ImageLayout::eDepthStencilAttachmentOptimal;
         if (usesTaa())
         {
             frameTargets.motionLayout =
@@ -849,26 +831,17 @@ namespace rmRenderer
                 .format = depthTarget.desc.format,
                 .extent = extent,
                 .samples = depthTarget.desc.samples,
-                .layout = reusesPrepassDepth()
-                    ? vk::ImageLayout::eDepthStencilReadOnlyOptimal
-                    : vk::ImageLayout::eDepthStencilAttachmentOptimal,
+                .layout = vk::ImageLayout::eDepthStencilAttachmentOptimal,
                 .stages =
                     vk::PipelineStageFlagBits2::eEarlyFragmentTests |
                     vk::PipelineStageFlagBits2::eLateFragmentTests,
-                .access = reusesPrepassDepth()
-                    ? vk::AccessFlagBits2::eDepthStencilAttachmentRead
-                    : vk::AccessFlagBits2::eDepthStencilAttachmentRead |
-                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
+                .access = vk::AccessFlagBits2::eDepthStencilAttachmentRead |
+                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
             },
-            .loadOp = reusesPrepassDepth()
-                ? vk::AttachmentLoadOp::eLoad
-                : vk::AttachmentLoadOp::eClear,
-            .storeOp =
-                reusesPrepassDepth()
-                    ? vk::AttachmentStoreOp::eNone
-                    : usesTaa()
-                        ? vk::AttachmentStoreOp::eStore
-                        : vk::AttachmentStoreOp::eDontCare,
+            .loadOp = vk::AttachmentLoadOp::eClear,
+            .storeOp = usesTaa()
+                ? vk::AttachmentStoreOp::eStore
+                : vk::AttachmentStoreOp::eDontCare,
             .clearValue =
                 vk::ClearValue().setDepthStencil({1.0f, 0}),
         };
@@ -1000,27 +973,24 @@ namespace rmRenderer
                 .setSubresourceRange(colorSubresource);
             preToneMappingBarriers.push_back(motionSampleBarrier);
 
-            if (!reusesPrepassDepth())
-            {
-                vk::ImageMemoryBarrier2 depthSampleBarrier{};
-                depthSampleBarrier
-                    .setSrcStageMask(
-                        vk::PipelineStageFlagBits2::eEarlyFragmentTests |
-                        vk::PipelineStageFlagBits2::eLateFragmentTests)
-                    .setSrcAccessMask(
-                        vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
-                    .setDstStageMask(
-                        vk::PipelineStageFlagBits2::eFragmentShader)
-                    .setDstAccessMask(
-                        vk::AccessFlagBits2::eShaderSampledRead)
-                    .setOldLayout(
-                        vk::ImageLayout::eDepthStencilAttachmentOptimal)
-                    .setNewLayout(
-                        vk::ImageLayout::eDepthStencilReadOnlyOptimal)
-                    .setImage(depthTarget.image)
-                    .setSubresourceRange(depthSubresource);
-                preToneMappingBarriers.push_back(depthSampleBarrier);
-            }
+            vk::ImageMemoryBarrier2 depthSampleBarrier{};
+            depthSampleBarrier
+                .setSrcStageMask(
+                    vk::PipelineStageFlagBits2::eEarlyFragmentTests |
+                    vk::PipelineStageFlagBits2::eLateFragmentTests)
+                .setSrcAccessMask(
+                    vk::AccessFlagBits2::eDepthStencilAttachmentWrite)
+                .setDstStageMask(
+                    vk::PipelineStageFlagBits2::eFragmentShader)
+                .setDstAccessMask(
+                    vk::AccessFlagBits2::eShaderSampledRead)
+                .setOldLayout(
+                    vk::ImageLayout::eDepthStencilAttachmentOptimal)
+                .setNewLayout(
+                    vk::ImageLayout::eDepthStencilReadOnlyOptimal)
+                .setImage(depthTarget.image)
+                .setSubresourceRange(depthSubresource);
+            preToneMappingBarriers.push_back(depthSampleBarrier);
 
             const bool hasPreviousHistoryRead =
                 historyWriteTarget->layout ==
@@ -1879,9 +1849,9 @@ namespace rmRenderer
 
         vk::ImageUsageFlags depthUsage =
             vk::ImageUsageFlagBits::eDepthStencilAttachment;
-        if (usesTaa() || (usesAmbientOcclusion() && !usesMultisampleResolve()))
+        if (usesTaa())
         {
-            // for taa resolve
+            // TAA samples current and previous Forward depth.
             depthUsage |= vk::ImageUsageFlagBits::eSampled;
         }
 
@@ -1947,17 +1917,14 @@ namespace rmRenderer
                 "Forward.Depth" + frameSuffix);
             if (usesAmbientOcclusion())
             {
-                if (usesMultisampleResolve())
-                {
-                    createTarget(
-                        targets.aoDepth,
-                        ForwardDepthFormat,
-                        vk::SampleCountFlagBits::e1,
-                        vk::ImageUsageFlagBits::eDepthStencilAttachment |
-                            vk::ImageUsageFlagBits::eSampled,
-                        vk::ImageAspectFlagBits::eDepth,
-                        "AO.Depth" + frameSuffix);
-                }
+                createTarget(
+                    targets.aoDepth,
+                    ForwardDepthFormat,
+                    vk::SampleCountFlagBits::e1,
+                    vk::ImageUsageFlagBits::eDepthStencilAttachment |
+                        vk::ImageUsageFlagBits::eSampled,
+                    vk::ImageAspectFlagBits::eDepth,
+                    "AO.Depth" + frameSuffix);
                 createTarget(
                     targets.aoNormal,
                     aoNormalFormat,
@@ -2140,9 +2107,7 @@ namespace rmRenderer
 
         const PipelineRenderingConfig sceneRenderingConfig =
             getScenePipelineRenderingConfig();
-        lightingPass.rebuildPipeline(
-            sceneRenderingConfig,
-            getForwardDepthMode());
+        lightingPass.rebuildPipeline(sceneRenderingConfig);
         skyboxPass.rebuildPipeline(sceneRenderingConfig);
         toneMappingPass.rebuildPipeline(
             getToneMappingPipelineRenderingConfig(),
@@ -2175,21 +2140,6 @@ namespace rmRenderer
     {
         return activeAmbientOcclusionSettings.mode ==
                AmbientOcclusionMode::Gtao;
-    }
-
-    bool ForwardRenderer::reusesPrepassDepth() const
-    {
-        // if we are using MSAA, we cannot reuse the prepass depth because
-        // the depth buffer is multisampled and cannot be sampled directly in the AO pass
-        return usesAmbientOcclusion() && !usesMultisampleResolve();
-    }
-
-    ForwardLightingPass::DepthMode
-    ForwardRenderer::getForwardDepthMode() const
-    {
-        return reusesPrepassDepth()
-            ? ForwardLightingPass::DepthMode::ReadEqual
-            : ForwardLightingPass::DepthMode::WriteLess;
     }
 
     vk::PipelineStageFlags

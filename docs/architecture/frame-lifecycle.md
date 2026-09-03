@@ -54,7 +54,7 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
 5. GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
 6. GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 依次生成 weighted linear-depth mip、raw AO 和 filtered AO，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
-7. 将当前 `currentFrame` 的原生 HDR 转到 `eColorAttachmentOptimal`；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion，depth 转为匹配分支的 attachment layout；非 MSAA GTAO 重用 prepass depth 并以 read-only/EQUAL 进入 Forward。
+7. 将当前 `currentFrame` 的原生 HDR 和独立 Forward depth 转到 attachment layout；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion。Forward depth 不复用 AO prepass depth。
 8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA 模式把原生 HDR 声明为 `eAverage` resolve 目标，TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
 9. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～5。
 10. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
@@ -84,7 +84,7 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 - 每个 swapchain image 对应的 render-finished semaphore。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
-- GTAO 模式为每个 in-flight frame 创建单采样 normal、linear-depth mip、raw AO 与 filtered AO；非 MSAA 分支复用 Forward depth，MSAA 分支使用独立单采样 AO depth。
+- GTAO 模式为每个 in-flight frame 创建独立单采样 AO depth、normal、linear-depth mip、raw AO 与 filtered AO；AO depth 不因 AA mode 改变而复用 Forward depth。
 - AO 关闭时使用 Renderer 持有的 1x1 `R16_SFLOAT` white fallback，保证 Forward set 5 始终有效。
 - FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
 - TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion，并让 `D32_SFLOAT` depth 支持 sampled usage；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。

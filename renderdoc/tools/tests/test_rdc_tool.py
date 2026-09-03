@@ -15,6 +15,30 @@ from case_store import CaseStoreError, append_target, load_targets
 
 
 class RenderDocToolTests(unittest.TestCase):
+    def test_normalise_actions_uses_structured_draw_identity_not_pass_label(self):
+        common = {
+            "eid": 10,
+            "type": "DrawIndexed",
+            "name": "vkCmdDrawIndexed()",
+            "marker": "Forward.Opaque",
+            "num_indices": 612,
+            "num_instances": 1,
+            "index_offset": 65631,
+            "vertex_offset": 0,
+            "base_vertex": 22564,
+            "instance_offset": 0,
+        }
+        clear = rdc_cli_backend._normalise_actions(
+            [{**common, "pass": "vkCmdBeginRendering(D=Clear)"}]
+        )[0]
+        load = rdc_cli_backend._normalise_actions(
+            [{**common, "eid": 20, "pass": "vkCmdBeginRendering(D=Load)"}]
+        )[0]
+
+        self.assertEqual(clear["stableKey"], load["stableKey"])
+        self.assertEqual(clear["draw"]["indexOffset"], 65631)
+        self.assertEqual(clear["draw"]["baseVertex"], 22564)
+
     def test_rdc_cli_is_the_only_backend(self):
         args = rdc_tool.build_parser().parse_args(["doctor"])
         self.assertFalse(hasattr(args, "backend"))

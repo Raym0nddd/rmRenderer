@@ -176,12 +176,15 @@ class RdcCliSession:
 
 def _stable_key(event: dict[str, Any]) -> str:
     identity = [
-        event.get("pass", ""),
         event.get("marker", ""),
         event.get("type", ""),
         event.get("name", ""),
         event.get("num_indices", 0),
         event.get("num_instances", 0),
+        event.get("index_offset", 0),
+        event.get("vertex_offset", 0),
+        event.get("base_vertex", 0),
+        event.get("instance_offset", 0),
     ]
     encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode(
         "utf-8"
@@ -201,17 +204,25 @@ def _normalise_actions(events: Any) -> list[dict[str, Any]]:
             for value in (event.get("pass"), event.get("marker"))
             if value not in (None, "", "-")
         ]
-        actions.append(
-            {
-                "eventId": int(event.get("eid", 0)),
-                "parentEventId": None,
-                "depth": max(int(event.get("depth", 0)), 0),
-                "name": str(event.get("name", "")),
-                "markerPath": marker_path,
-                "flags": str(event.get("flags", event.get("type", ""))),
-                "stableKey": _stable_key(event),
+        action = {
+            "eventId": int(event.get("eid", 0)),
+            "parentEventId": None,
+            "depth": max(int(event.get("depth", 0)), 0),
+            "name": str(event.get("name", "")),
+            "markerPath": marker_path,
+            "flags": str(event.get("flags", event.get("type", ""))),
+            "stableKey": _stable_key(event),
+        }
+        if str(event.get("type", "")).casefold() in {"draw", "drawindexed"}:
+            action["draw"] = {
+                "numIndices": int(event.get("num_indices", 0)),
+                "numInstances": int(event.get("num_instances", 0)),
+                "indexOffset": int(event.get("index_offset", 0)),
+                "vertexOffset": int(event.get("vertex_offset", 0)),
+                "baseVertex": int(event.get("base_vertex", 0)),
+                "instanceOffset": int(event.get("instance_offset", 0)),
             }
-        )
+        actions.append(action)
     return actions
 
 

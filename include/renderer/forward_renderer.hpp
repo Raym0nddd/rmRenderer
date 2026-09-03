@@ -143,8 +143,6 @@ namespace rmRenderer
         bool usesFxaa() const;
         bool usesTaa() const;
         bool usesAmbientOcclusion() const;
-        bool reusesPrepassDepth() const;
-        ForwardLightingPass::DepthMode getForwardDepthMode() const;
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;

@@ -35,7 +35,7 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 ### 目标
 
 - 提供 `None / SSAO / GTAO` 互斥运行模式，并与现有 `None / MSAA / FXAA / TAA` AA mode 正交组合。
-- 使用 `DepthNormalPrepass` 让单采样 AO depth 与 view normal 在 Forward lighting 前可用；非 MSAA 复用 scene depth，MSAA 使用独立单采样 AO depth，避免依赖 multisample depth resolve。
+- 使用 `DepthNormalPrepass` 让独立单采样 AO depth 与 view normal 在 Forward lighting 前可用；AO depth 与 Forward depth 分离，避免依赖 multisample depth resolve 或共深度 draw 的 `EQUAL` 重放。
 - SSAO 首先建立全分辨率、可观察、容易与解析场景对照的正确性 baseline。
 - SSAO 质量阶段参考 CACAO 的 half-resolution、depth mip/de-interleave、edge-aware blur/upsample 和 adaptive sampling，但不直接引入完整 FidelityFX SDK/RHI。
 - GTAO 首先实现基础 depth prefilter、horizon search/integration 和空间降噪；参数与采样模式参考 XeGTAO，但保留本项目 GLSL/Vulkan 接口。
@@ -51,7 +51,7 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 ## 当前代码事实与约束
 
 - `ForwardRenderer` 当前按 shadow -> optional depth/normal prepass -> optional GTAO -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
-- 非 MSAA GTAO 复用 prepass 写入的单采样 scene depth，Forward 随后使用只读 depth attachment、`LOAD + EQUAL + depthWrite=false`；MSAA 因 sample count 不同而使用独立单采样 AO depth。
+- GTAO 始终使用独立单采样 AO depth；Forward 始终清理并写入自己的 depth attachment，使用 `LESS + depthWrite=true`。prepass depth 只服务 AO 重建，不决定 Forward fragment ownership。
 - `DepthNormalPrepass` 输出 oct-encoded view-facing mesh normal；它是 normal 朝向契约的唯一执行者，GTAO 与 bilateral filter 解码后直接消费，不再次翻转。
 - `pbr_forward.frag` 通过 set 5 采样 filtered GTAO visibility，并与独立 glTF material occlusion 组合后只调制 diffuse IBL；direct lighting、specular IBL 与 emissive 不受 screen AO 调制。
 - GTAO 当前使用插值 mesh normal，不包含材质 normal map 的逐像素细节。
@@ -64,8 +64,7 @@ update camera / choose AO + AA modes
     -> ShadowPass
     -> DepthNormalPrepass
         -> per-frame single-sample view-facing interpolated view-space mesh normal
-        -> non-MSAA: directly writes reusable scene depth
-        -> MSAA: writes dedicated single-sample AO depth
+        -> writes dedicated per-frame single-sample AO depth
     -> AO prepare
         -> view-space reconstruction
         -> optional GTAO/CACAO-inspired weighted linear-depth mip chain
@@ -85,7 +84,7 @@ update camera / choose AO + AA modes
     -> present
 ```
 
-Depth/normal prepass 使用与 scene rasterization 相同的 current projection：TAA 模式使用 current jittered projection，其余模式使用 unjittered projection。非 MSAA 模式直接写 scene depth，随后 Forward 使用只读 depth attachment、`LOAD + EQUAL + depthWrite=false`；MSAA 模式因 sample count 不同，仍使用独立单采样 AO depth，Forward 保留原多采样 depth 的 clear/less/write 路径。
+Depth/normal prepass 使用与 scene rasterization 相同的 current projection：TAA 模式使用 current jittered projection，其余模式使用 unjittered projection。它始终写入独立单采样 AO depth；Forward 随后清理并以 `LESS + depthWrite=true` 写入匹配 scene sample count 的独立 depth。这样相同量化深度的不同 draw 仍由 Forward 自身的深度写入顺序判定，不会因 prepass 只保留一个标量深度而让所有 `EQUAL` fragment 通过。
 
 ## 输入与输出契约
 
@@ -288,7 +287,7 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ### 阶段 1：AO depth 与重建可视化
 
-1. 新增 `DepthNormalPrepass`；非 MSAA 复用 scene depth，MSAA 创建 per-frame single-sample AO depth。
+1. 新增 `DepthNormalPrepass`，为所有 AA mode 创建 per-frame single-sample AO depth。
 2. 实现 view position、linear depth 与 view-facing mesh normal debug views。
 3. 验证 None/MSAA/FXAA/TAA 下 projection、extent、resize 和 layout。
 
@@ -355,7 +354,7 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ## 风险与实现前确认项
 
-- 已选择 `DepthNormalPrepass` 作为首版，换取 Forward 前可用的 depth/normal 与清楚的 IBL 合成边界；非 MSAA 复用其 scene depth，MSAA 仍承担额外的单采样 depth draw。若改为 Forward 后 AO + indirect-light MRT composite，需要重新设计 MRT、MSAA resolve 和 TAA input，不能视为同一计划内的小改动。
+- 已选择 `DepthNormalPrepass` 作为首版，换取 Forward 前可用的 depth/normal 与清楚的 IBL 合成边界；所有 AA mode 都承担独立的单采样 AO depth draw，以保持 AO visibility generation 与 Forward depth ownership 分离。若改为 Forward 后 AO + indirect-light MRT composite，需要重新设计 MRT、MSAA resolve 和 TAA input，不能视为同一计划内的小改动。
 - `R16_SFLOAT` storage/linear filtering 能力需要在目标设备查询；不支持时的 fallback format 必须在实现计划中明确。
 - 首版使用插值 mesh normal，不包含材质 normal map 细节，AO 与最终材质法线可能不完全一致；在没有视觉证据前不增加额外 normal-mapped MRT。
 - AO pass 会显著增加手工 barrier 数量，但首版仍不以此为理由提前实现 Render Graph。

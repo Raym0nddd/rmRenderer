@@ -15,12 +15,6 @@ namespace rmRenderer
     class ForwardLightingPass
     {
     public:
-        enum class DepthMode
-        {
-            WriteLess,
-            ReadEqual,
-        };
-
         struct SetupInfo
         {
             vk::Device device = nullptr;
@@ -31,7 +25,6 @@ namespace rmRenderer
             IBLResource iblResource{};
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
-            DepthMode depthMode = DepthMode::WriteLess;
         };
 
         struct RecordInfo
@@ -52,8 +45,7 @@ namespace rmRenderer
             const glm::mat4 &previousViewProjection);
         void record(const RecordInfo &recordInfo);
         void rebuildPipeline(
-            const PipelineRenderingConfig &renderingConfig,
-            DepthMode newDepthMode);
+            const PipelineRenderingConfig &renderingConfig);
         void cleanup();
         void invalidateAmbientOcclusionDescriptorCache();
 
@@ -105,7 +97,6 @@ namespace rmRenderer
         VmaAllocator allocator = nullptr;
         uint32_t frameCount = 0;
         PipelineRenderingConfig renderingConfig{};
-        DepthMode depthMode = DepthMode::WriteLess;
 
         RenderSceneInput renderSceneInput{};
         IBLResource iblResource{};

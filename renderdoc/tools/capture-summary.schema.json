@@ -42,7 +42,27 @@
           "name": { "type": "string" },
           "markerPath": { "type": "array", "items": { "type": "string" } },
           "flags": { "type": "string" },
-          "stableKey": { "type": "string", "pattern": "^[0-9a-f]{24}$" }
+          "stableKey": { "type": "string", "pattern": "^[0-9a-f]{24}$" },
+          "draw": {
+            "type": "object",
+            "required": [
+              "numIndices",
+              "numInstances",
+              "indexOffset",
+              "vertexOffset",
+              "baseVertex",
+              "instanceOffset"
+            ],
+            "properties": {
+              "numIndices": { "type": "integer", "minimum": 0 },
+              "numInstances": { "type": "integer", "minimum": 1 },
+              "indexOffset": { "type": "integer", "minimum": 0 },
+              "vertexOffset": { "type": "integer", "minimum": 0 },
+              "baseVertex": { "type": "integer" },
+              "instanceOffset": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
         }
       }
     },

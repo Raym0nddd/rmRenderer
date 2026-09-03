@@ -172,7 +172,7 @@ def compare_reports(
         },
         "baselineOnly": baseline_only,
         "candidateOnly": candidate_only,
-        "matchingNote": "stableKey uses marker path, action name, flags, and draw/dispatch shape; capture-local event IDs are not matched directly",
+        "matchingNote": "stableKey uses the logical marker, action name/type, and structured draw shape/offsets; capture-local event IDs and render-pass load/store labels are not matched directly",
     }
 
 

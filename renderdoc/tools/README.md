@@ -150,7 +150,7 @@ python renderdoc/tools/rdc_tool.py compare `
     --pretty
 ```
 
-比较通过 pass/marker、action name、flags 和 draw shape 生成 `stableKey`；不会假设成对 capture 的 Event ID 相同。
+比较通过 logical marker、action name/type 和结构化 draw shape/offsets 生成 `stableKey`；render-pass load/store label 和 capture-local Event ID 不参与匹配。
 
 ## 退出码
 
@@ -168,6 +168,6 @@ python renderdoc/tools/rdc_tool.py compare `
 - 非 TAA 调查默认保持 `AntiAliasingMode::None`。只有问题本身涉及 TAA 时，才把 jitter/history/temporal phase 当作控制变量。
 - `inspect` 尚未自动导出全部 texture/buffer 原始内容、Pixel History 或 shader debug trace；需要时由 AI 在同一 rdc session 工作流中提出窄查询。
 - `compare` 只比较 action identity，不比较纹理内容或 descriptor 值。
-- 跨 capture 的 `stableKey` 是启发式匹配；pass load-op、marker 层级或资源角色变化可能使同源 action 落入 baseline-only/candidate-only。AI 必须回到相邻 pass、shader 和资源证据复核，不能把数量差直接当成根因。
+- 跨 capture 的 `stableKey` 是启发式匹配；logical marker、action name/type、draw shape/offsets 或资源角色变化仍可能使同源 action 落入 baseline-only/candidate-only。AI 必须回到相邻 pass、shader 和资源证据复核，不能把数量差直接当成根因。
 - `inspect --event` 需要重新打开并 replay capture；批量事件查询将在真实案例证明必要后再增加。
 - 当前 schema 为 v1；消费者必须检查 `schemaVersion`。
