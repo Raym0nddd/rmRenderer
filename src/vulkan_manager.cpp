@@ -211,38 +211,128 @@ namespace rmRenderer
             return requiredExtensions.empty();
         };
 
-        auto isDeviceSuitable = [&](vk::PhysicalDevice candidate) -> bool
+        auto getDeviceTypePriority = [](vk::PhysicalDeviceType deviceType) -> uint32_t
         {
-            bool suitable = candidate.getProperties().apiVersion >= vkApiVersion;
-            if (!suitable)
-                return false;
-
-            const QueueFamilyIndices indices = findQueueFamilies(candidate);
-            const bool extensionsSupported = checkDeviceExtensionSupport(candidate);
-
-            bool swapchainAdequate = false;
-            if (extensionsSupported)
+            switch (deviceType)
             {
-                const VulkanManager::SwapchainSupportDetails supportDetails = querySwapchainSupport(candidate);
-                swapchainAdequate =
-                    !supportDetails.formats.empty() && !supportDetails.presentModes.empty();
+            case vk::PhysicalDeviceType::eDiscreteGpu:
+                return 400;
+            case vk::PhysicalDeviceType::eIntegratedGpu:
+                return 300;
+            case vk::PhysicalDeviceType::eVirtualGpu:
+                return 200;
+            case vk::PhysicalDeviceType::eCpu:
+                return 100;
+            default:
+                return 0;
             }
-
-            suitable &= (indices.isComplete() && extensionsSupported && swapchainAdequate);
-
-            // TODO: Check every required Vulkan 1.3 feature before selecting the device.
-
-            return suitable;
         };
 
         const auto [res, devices] = instance.enumeratePhysicalDevices();
         VK_CHECK(res);
+        uint32_t selectedPriority = 0;
+
         for (const auto &candidate : devices)
         {
-            if (isDeviceSuitable(candidate))
+            const vk::PhysicalDeviceProperties properties = candidate.getProperties();
+            LOG_GPU_SELECTION_TRACE(
+                "GPU candidate: '{}' (type: {}, Vulkan {}.{}.{})",
+                properties.deviceName.data(),
+                vk::to_string(properties.deviceType),
+                VK_API_VERSION_MAJOR(properties.apiVersion),
+                VK_API_VERSION_MINOR(properties.apiVersion),
+                VK_API_VERSION_PATCH(properties.apiVersion));
+
+            if (properties.apiVersion < vkApiVersion)
+            {
+                LOG_GPU_SELECTION_TRACE("  rejected: Vulkan 1.3 is not supported");
+                continue;
+            }
+
+            const QueueFamilyIndices indices = findQueueFamilies(candidate);
+            if (!indices.isComplete())
+            {
+                LOG_GPU_SELECTION_TRACE(
+                    "  rejected: required graphics/transfer and present queues are unavailable");
+                continue;
+            }
+            if (indices.graphicsFamily.value() != indices.transferFamily.value())
+            {
+                LOG_GPU_SELECTION_TRACE(
+                    "  rejected: graphics and transfer queues must use the same queue family");
+                continue;
+            }
+
+            if (!checkDeviceExtensionSupport(candidate))
+            {
+                LOG_GPU_SELECTION_TRACE("  rejected: required device extensions are unavailable");
+                continue;
+            }
+
+            const SwapchainSupportDetails supportDetails = querySwapchainSupport(candidate);
+            if (supportDetails.formats.empty() || supportDetails.presentModes.empty())
+            {
+                LOG_GPU_SELECTION_TRACE("  rejected: swapchain support is incomplete");
+                continue;
+            }
+
+            vk::PhysicalDeviceVulkan12Features vulkan12Features{};
+            vk::PhysicalDeviceVulkan13Features vulkan13Features{};
+            vulkan13Features.setPNext(&vulkan12Features);
+
+            vk::PhysicalDeviceFeatures2 features2{};
+            features2.setPNext(&vulkan13Features);
+            candidate.getFeatures2(&features2);
+
+            bool requiredFeaturesSupported = true;
+            auto requireFeature = [&](vk::Bool32 supported, const char *featureName)
+            {
+                if (supported)
+                {
+                    return;
+                }
+
+                requiredFeaturesSupported = false;
+                LOG_GPU_SELECTION_TRACE("  rejected: required feature '{}' is unavailable", featureName);
+            };
+
+            requireFeature(vulkan12Features.descriptorIndexing, "descriptorIndexing");
+            requireFeature(
+                vulkan12Features.shaderSampledImageArrayNonUniformIndexing,
+                "shaderSampledImageArrayNonUniformIndexing");
+            requireFeature(
+                vulkan12Features.descriptorBindingPartiallyBound,
+                "descriptorBindingPartiallyBound");
+            requireFeature(
+                vulkan12Features.descriptorBindingSampledImageUpdateAfterBind,
+                "descriptorBindingSampledImageUpdateAfterBind");
+            requireFeature(
+                vulkan12Features.descriptorBindingVariableDescriptorCount,
+                "descriptorBindingVariableDescriptorCount");
+            requireFeature(vulkan12Features.runtimeDescriptorArray, "runtimeDescriptorArray");
+            requireFeature(vulkan12Features.bufferDeviceAddress, "bufferDeviceAddress");
+            requireFeature(
+                vulkan12Features.shaderStorageBufferArrayNonUniformIndexing,
+                "shaderStorageBufferArrayNonUniformIndexing");
+            requireFeature(vulkan13Features.dynamicRendering, "dynamicRendering");
+            requireFeature(vulkan13Features.synchronization2, "synchronization2");
+
+            if (!requiredFeaturesSupported)
+            {
+                continue;
+            }
+
+            const uint32_t candidatePriority = getDeviceTypePriority(properties.deviceType);
+            LOG_GPU_SELECTION_TRACE("  accepted: device-type priority {}", candidatePriority);
+            if (!physicalDevice || candidatePriority > selectedPriority)
             {
                 physicalDevice = candidate;
-                break;
+                selectedPriority = candidatePriority;
+                LOG_GPU_SELECTION_TRACE("  selected as the current best candidate");
+            }
+            else
+            {
+                LOG_GPU_SELECTION_TRACE("  not selected: current selection has equal or higher priority");
             }
         }
 
@@ -253,7 +343,11 @@ namespace rmRenderer
         }
         else
         {
-            LOG_INFO("Selected GPU: {}", physicalDevice.getProperties().deviceName.data());
+            const vk::PhysicalDeviceProperties properties = physicalDevice.getProperties();
+            LOG_INFO(
+                "Selected GPU: {} ({})",
+                properties.deviceName.data(),
+                vk::to_string(properties.deviceType));
         }
     }
 
@@ -708,9 +802,13 @@ namespace rmRenderer
 
         for (uint32_t i = 0; i < queueFamilies.size(); ++i)
         {
-            if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eGraphics)
+            const vk::QueueFlags graphicsTransferFlags =
+                vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eTransfer;
+            if (!indices.graphicsFamily.has_value() &&
+                (queueFamilies[i].queueFlags & graphicsTransferFlags) == graphicsTransferFlags)
             {
                 indices.graphicsFamily = i;
+                indices.transferFamily = i;
             }
 
             auto [surfaceSupportResult, supportsPresent] =
@@ -719,11 +817,6 @@ namespace rmRenderer
             if (supportsPresent)
             {
                 indices.presentFamily = i;
-            }
-
-            if (queueFamilies[i].queueFlags & vk::QueueFlagBits::eTransfer)
-            {
-                indices.transferFamily = i;
             }
 
             if (indices.isComplete())

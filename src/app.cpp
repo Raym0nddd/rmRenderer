@@ -297,7 +297,8 @@ namespace rmRenderer
     RMRENDERER_ENABLE_IMAGE_TRACE ||    \
     RMRENDERER_ENABLE_MATERIAL_TRACE || \
     RMRENDERER_ENABLE_IBL_TRACE ||      \
-    RMRENDERER_ENABLE_QUERY_TRACE
+    RMRENDERER_ENABLE_QUERY_TRACE ||    \
+    RMRENDERER_ENABLE_GPU_SELECTION_TRACE
         spdlog::set_level(spdlog::level::trace);
 #endif
         return true;

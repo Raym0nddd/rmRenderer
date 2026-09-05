@@ -13,6 +13,8 @@
 
 `App` 是当前最高层生命周期所有者。清理顺序是 Renderer、Shadow/Lighting、Mipmap、RenderScene、UploadManager、VulkanManager、InputSystem、GLFW，保证 GPU 资源在 device 销毁前释放，并在 window 销毁前恢复 cursor mode 和 GLFW callbacks。
 
+`VulkanManager` 先按 Vulkan 1.3、当前 graphics/transfer 共用队列模型、present、swapchain extension/format/mode 和实际启用的 Vulkan 1.2/1.3 features 过滤物理设备，再按 discrete、integrated、virtual、CPU 的顺序选择；没有合格独显时自动回退。`RMRENDERER_ENABLE_GPU_SELECTION_TRACE` 控制候选设备属性、拒绝原因和优先级日志，常规日志只报告最终设备。
+
 ## 场景与 GPU 输入
 
 `RenderScene` 同时保存 CPU 导入数据和可直接渲染的 GPU 数据：
