@@ -2,7 +2,8 @@
 
 ## 状态
 
-- 当前状态：In Progress（capture launcher/controller 与 structured exporter MVP 已实现）
+- 实现状态：In Progress（capture launcher/controller 与 structured exporter MVP 已实现）
+- 验证状态：真实问题案例、自动日志/截图汇集和回归集成 Pending
 - 定位：横向开发/验证基础设施，不是 renderer runtime 功能。
 - 必须参考：[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 中的 “AI-Assisted Vulkan Development”，特别是 “AI + RenderDoc Integration”、“Vulkan Registry & GPUInfo MCP”、“Agentic Automation & Performance Audits”。
 

@@ -2,7 +2,7 @@
 
 本路线同时服务两个目标：逐步建设现代 Vulkan Renderer，以及让学习者能够解释每个系统的原理、工程边界和验证方法。完成状态必须以当前代码和实际验证结果为准。
 
-路线图使用两层状态：单个 checklist 项表示对应实现或验证工作是否完成；整个目标只有满足文末“每个里程碑的完成标准”后才标记为 Complete。`Implemented baseline` 表示代码路径已经接入但仍可能缺少 build、Validation Layer、RenderDoc、视觉、性能或生命周期验收，不能与 Complete 混用。
+路线图分开记录实现和验证：`Proposed / In Progress / Implemented` 只描述代码或设计落地程度；build、Validation Layer、RenderDoc、视觉、性能和生命周期检查由具体 checklist 与证据记录。整个目标只有满足文末“每个里程碑的工程完成标准”后才标记为 Complete。理解检查属于可选学习记录，不影响工程完成状态。
 
 ## 当前基础
 
@@ -94,7 +94,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 - [ ] 已接入 `DepthNormalPrepass`：单采样 depth 与 view-facing 插值 view-space mesh normal；待中间结果可视化及重建误差验收。
 - [ ] 实现 correctness-first SSAO、旋转采样核和 depth/normal-aware bilateral filter。
 - [ ] 参考 FidelityFX CACAO 评估半分辨率、depth mip/de-interleave、edge-aware upsample 与自适应采样；不直接引入完整 FidelityFX SDK 抽象。
-- [ ] GTAO baseline 已接入 weighted linear-depth 5 mip prefilter、Hilbert/R2 slice/step sampling、horizon integration 与 depth/normal-aware 5x5 空间滤波；已完成一次可运行的 Sponza 视觉检查，随摄像机变化的黑色条状伪影明显改善，AO 强度仍待校准；本轮 normal 契约清理后待重新 build，并待 Validation Layer、RenderDoc 与性能验收。
+- [ ] GTAO baseline 已接入 weighted linear-depth 5 mip prefilter、Hilbert/R2 slice/step sampling、horizon integration 与 depth/normal-aware 5x5 空间滤波；已完成一次 Sponza 视觉检查，黑色条状伪影明显改善，AO 强度仍待校准；文档所述实现待 build、Validation Layer、RenderDoc 与性能验收。
 - [ ] Forward PBR 已采样最终 AO visibility，并修正 glTF 独立 occlusion texture/strength；仅调制 diffuse IBL。待组合场景与 RenderDoc 验收。
 - [ ] 提供互斥的 `None / SSAO / GTAO` AO mode，并完成 None/MSAA/FXAA/TAA 组合、resize、mode switch、Validation Layer、RenderDoc、视觉与性能验证。
 
@@ -239,7 +239,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 - 多线程 command recording/upload 与 async compute：只在 profiling 证明 CPU recording 或 queue utilization 是瓶颈后推进。
 - Vulkan Ray Tracing、ray-traced reflection/shadow、DDGI、ReSTIR 或 path tracing：作为混合/非纯光栅方向独立规划，不与上述 screen-space baseline 合并验收。
 
-## 每个里程碑的完成标准
+## 每个里程碑的工程完成标准
 
 一个功能只有同时满足以下条件才视为完成：
 
@@ -248,4 +248,5 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 3. Validation Layer 无新增错误。
 4. 有可观察的中间输出或最小测试场景。
 5. 明确性能/质量限制和未实现部分。
-6. 用户能够通过 `review-rendering-change` 解释核心实现。
+
+用户主动请求时，可通过 `review-rendering-change` 记录理解检查结果；该结果不作为功能工程完成的门槛。

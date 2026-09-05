@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed
+- 实现状态：Proposed
 - 关联里程碑：近期目标 10
 - 当前代码事实：`App` 直接构造测试场景；`RenderScene` 同时保存导入后的 CPU 数据和 GPU render data；目前只有 glTF loader 进入运行时，xmake 已声明 `tinyobjloader`，尚未接入 EnTT、JSON 或 FBX importer。
 - 必须参考：[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 的 “Advanced glTF: High-Performance Character Pipelines”，实现层级时必须阅读其 `Scene_Graph_Hierarchy` 文档与固定版本的 [node.h](https://github.com/KhronosGroup/Vulkan-Tutorial/blob/e8c3ba2ec309219a61f39a0eb5d32fc565eb233e/attachments/advanced_gltf/node.h)。

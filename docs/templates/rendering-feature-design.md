@@ -2,7 +2,9 @@
 
 ## 状态
 
-- 状态：Proposed / In Progress / Implemented / Validated
+- 实现状态：Proposed / In Progress / Implemented
+- 验证状态：逐项列出检查结果、日期或 revision；未执行项明确写 Pending
+- 学习状态（可选）：Not reviewed / Explained / Understanding checked
 - 负责人：
 - 关联里程碑：
 
@@ -73,16 +75,18 @@ producer
 
 ## 验证
 
-- Validation Layer：
-- RenderDoc 检查点：
-- 中间输出：
-- 视觉基线：
-- 性能指标：
+| 检查 | 状态 | 证据/revision |
+|---|---|---|
+| Shader/C++ build | Pending / Passed / Failed / Not applicable |  |
+| Validation Layer | Pending / Passed / Failed / Not applicable |  |
+| RenderDoc/中间输出 | Pending / Passed / Failed / Not applicable |  |
+| 视觉基线 | Pending / Passed / Failed / Not applicable |  |
+| 性能指标 | Pending / Passed / Failed / Not applicable |  |
 
 ## 风险与待确认取舍
 
 - `<风险或取舍>`
 
-## 理解检查点
+## 可选理解检查点
 
 - `<完成后应能解释的问题>`

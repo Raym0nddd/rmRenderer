@@ -65,7 +65,7 @@ Repository-scoped Codex Skills under `.agents/skills/` support this workflow:
 
 - `$design-rendering-feature`: research and plan broad rendering systems and architecture.
 - `$study-rendering-algorithm`: learn formulas, assumptions, industrial variants, and local integration.
-- `$explain-rendering-implementation`: trace concrete external implementations and their local adaptations when explicitly requested.
+- `$explain-rendering-implementation`: trace concrete external implementations when explicitly requested; combine it with a local design/algorithm Skill only when the request also includes planning or implementation.
 - `$audit-vulkan-contracts`: review resource lifetime, synchronization, descriptors, and CPU/GPU interfaces.
 - `$diagnose-rendering-frame`: diagnose Validation Layer errors, visual failures, GPU hangs, and regressions.
 - `$curate-rendering-debug-knowledge`: preserve an explicitly requested resolved rendering investigation as reusable project knowledge.

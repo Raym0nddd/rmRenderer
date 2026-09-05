@@ -4,7 +4,7 @@ Use this procedure when one or more `.rdc` files are primary evidence. The proje
 
 ## Investigation Boundary
 
-- Treat one symptom, one fixed scene/camera, and its paired or repeated captures as one case.
+- Treat one symptom and one fixed scene/camera as one case. Start from one capture; add comparison captures only when a hypothesis requires them.
 - Store working artifacts under the ignored `renderdoc/debug/<case-id>/` directory.
 - Do not commit raw captures, bulk exports, AI transcripts, or event-by-event notes.
 - A report from one round remains provisional until a discriminating experiment confirms it.
@@ -12,14 +12,14 @@ Use this procedure when one or more `.rdc` files are primary evidence. The proje
 ## Establish the Case
 
 1. Read the manifest, screenshot annotations, reproduction steps, and logs before opening the capture.
-2. Verify that comparison captures share scene, camera, resolution, frame timing, content revision, graphics settings, and GPU path unless a difference is intentional.
-3. Record the intentional variable, such as `GTAO=None` versus `GTAO=GTAO`.
-4. Identify the exact target region using image coordinates or a crop, not only a prose description.
+2. Select the target recorded in `targets.json`; when there is one target, use it automatically.
+3. If comparison captures exist, verify that they share scene, camera, resolution, frame timing, content revision, graphics settings, and GPU path unless a difference is intentional, and record that intentional variable.
+4. Identify the exact target region using its capture-bound pixel/ROI metadata, not only a prose description.
 
 ## Trace Evidence in Order
 
 1. Find the final image and the event that writes the target pixel or region.
-2. Walk backwards to the first pass where the two captures diverge materially.
+2. Walk backwards through the target resource's producers to the first pass where its value or contract becomes wrong. If a comparison capture is needed, find the first material divergence between the stable-matched passes.
 3. Inspect that pass's inputs, output, dimensions, format, mip/layer, pipeline, descriptors, constants, draw/dispatch dimensions, and debug label.
 4. For geometry, inspect mesh input, depth, primitive ownership, interpolation, culling, and normal/tangent data.
 5. For screen-space effects, inspect depth reconstruction, normal encoding, sample radius, thickness/bias, edge handling, temporal inputs, denoise/upsample, and composite math.
@@ -27,7 +27,7 @@ Use this procedure when one or more `.rdc` files are primary evidence. The proje
 
 Do not assume Pixel History supports every target. Compute storage images often require texture inspection, shader debug, resource export, or a temporary diagnostic output instead.
 
-## Compare Paired Captures
+## Compare Captures When Needed
 
 Event IDs and resource IDs can shift between captures. Match work by stable evidence:
 
@@ -37,7 +37,7 @@ Event IDs and resource IDs can shift between captures. Match work by stable evid
 - draw/dispatch dimensions and nearby marker hierarchy;
 - selected pipeline and descriptor signature.
 
-Record both capture-local IDs only after establishing the stable match.
+Record capture-local IDs only after establishing the stable match. Do not require a second capture when the first capture already exposes the broken value or contract.
 
 ## Test Hypotheses
 

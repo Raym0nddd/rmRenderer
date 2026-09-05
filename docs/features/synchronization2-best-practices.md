@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed
+- 实现状态：Proposed
 - 定位：对现有 Vulkan 1.3 + Synchronization2 基线做系统化契约复查和后续多队列演进。
 - 必须参考：[Khronos Vulkan Tutorial 总参考](../references/khronos-vulkan-tutorial.md) 的完整 “Synchronization 2”课程；API 正确性仍以 Vulkan Specification、Synchronization Validation 和实际 capture 为准。
 - 当前代码事实：项目已使用 Dynamic Rendering 和 `pipelineBarrier2`；graphics/present 路径仍使用 legacy `SubmitInfo`、frame fence 与 WSI binary semaphore，`UploadManager` 每次提交后同步等待 transfer fence。

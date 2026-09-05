@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Not implemented
+- 实现状态：Proposed
 - 关联里程碑：近期目标 6
 - 当前实现：Forward fragment Shader 遍历固定容量的 directional、point、spot light arrays。
 - 前置条件：稳定 light buffer、depth 输入、compute pass 与 profiling。

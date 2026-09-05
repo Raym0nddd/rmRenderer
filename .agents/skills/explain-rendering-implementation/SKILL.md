@@ -9,8 +9,9 @@ Turn external references into a source-backed technical walkthrough, not merely 
 
 ## Coordinate With Other Rendering Skills
 
-- Use alongside `study-rendering-algorithm` when the request concerns algorithm theory, reconstruction, sampling, filtering, or quality.
-- Use alongside `design-rendering-feature` when the request concerns renderer architecture, passes, ownership, synchronization, descriptors, or frame orchestration.
+- Combine with `study-rendering-algorithm` when the request also asks for algorithm theory, local integration planning, or implementation.
+- Combine with `design-rendering-feature` when the request also asks for a local architectural proposal or implementation.
+- For a read-only external source walkthrough, use this Skill alone and read only the local context needed for an accurate comparison.
 - Perform the external implementation walkthrough before compressing findings into an rmRenderer proposal.
 - Preserve the other Skill's planning and confirmation requirements when the request also asks for code changes.
 
@@ -18,7 +19,7 @@ Turn external references into a source-backed technical walkthrough, not merely 
 
 1. Read `.codex/instructions.md`, applicable `AGENTS.md` files, and `docs/references/engine-pattern-map.md`.
 2. Read the relevant rmRenderer architecture and feature documents so comparisons use the project's actual constraints.
-3. Read the complete selected companion rendering Skill when one applies.
+3. Read the complete companion rendering Skill only when the request includes that companion workflow.
 
 ## Select And Verify Sources
 

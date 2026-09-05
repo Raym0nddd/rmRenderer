@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed，尚未完成详细设计。
+- 实现状态：Proposed，尚未完成详细设计。
 - 关联里程碑：近期目标 9。
 - 当前代码事实：directional 和 spot shadow 使用 3x3 PCF，point shadow 尚无 PCF；已有 Stable CSM、point cubemap、spot 2D shadow image 和显式 shadow resource 生命周期。
 

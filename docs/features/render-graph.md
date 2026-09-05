@@ -2,11 +2,9 @@
 
 ## 状态
 
-- Pass/Pipeline 封装：Implemented baseline
-- 里程碑 A（逐帧 pass image binding）：Implemented
-- 里程碑 B（dynamic rendering scope 与 pipeline compatibility 分离）：Implemented
-- 轻量 Render Graph：Deferred
-- 已实现基线：`ForwardRenderer` 持有并编排 `ShadowPass`、`ForwardLightingPass` 和 `SkyboxPass`；各 pass 持有自己的 pipeline state 和相关 descriptor。
+- 已实现：Pass/Pipeline 封装、逐帧 pass image binding、dynamic rendering scope 与 pipeline compatibility 分离
+- 待实现：轻量 Render Graph（Deferred）
+- 验证状态：现有基线仍按各 feature/architecture 页登记 build、Validation Layer、RenderDoc 与运行时证据
 - 路线定位：该功能已移出近期目标。先通过 HDR、AA、UI 等真实 pass 验证固定编排边界，只有手工依赖开始难以核对时再增加 resource usage metadata、自动依赖与 barrier。
 
 ## 学习目标
@@ -42,21 +40,16 @@ begin frame / acquire
     -> submit / present
 ```
 
-## 当前本地架构
+## 当前架构边界
 
-| 模块 | 当前职责 | 明确不负责 |
-|---|---|---|
-| `Renderer` | acquire、frame fence、submit、present；提供首个 swapchain 使用阶段 | pass 顺序和 attachment 录制 |
-| `ForwardRenderer` | camera/IBL、swapchain-sized depth targets、dynamic rendering 边界、barrier、固定 pass 顺序 | pass 内 pipeline/descriptor/draw 细节 |
-| `ShadowPass` | shadow pipeline、逐 layer layout transition、三类 shadow draw | shadow image/SSBO 的创建与销毁 |
-| `ShadowResources` | shadow slots、image/view/sampler、per-frame SSBO/descriptor、矩阵数据 | graphics pipeline 和 draw recording |
-| `ForwardLightingPass` | set 0～2、per-frame UBO、forward pipeline、opaque draw | light/shadow set 3～4 的资源所有权 |
-| `SkyboxPass` | environment descriptor、skybox pipeline、fullscreen draw | IBL image/sampler 所有权 |
-| `GraphicsPipeline` | `vk::Pipeline` 与 `vk::PipelineLayout` 的唯一销毁责任 | descriptor layout、shader module 或缓存系统 |
+本页不重复维护完整的当前模块、资源和接口表。当前事实分别见：
 
-当前 descriptor 数据流保持 set 0～4 不变。`ForwardRenderer` 不再拥有 descriptor pool；`ForwardLightingPass` 使用一个 pool 分配 global、IBL 和每帧 UBO sets，`SkyboxPass` 使用独立的单用途 pool。
+- [`frame-lifecycle.md`](../architecture/frame-lifecycle.md)：固定 frame/pass 顺序与同步假设。
+- [`render-pass-catalog.md`](../architecture/render-pass-catalog.md)：pass 输入输出、queue 和 layout。
+- [`resource-ownership.md`](../architecture/resource-ownership.md)：frame targets、history、descriptor 与 pipeline 生命周期。
+- [`gpu-interface-registry.md`](../architecture/gpu-interface-registry.md)：descriptor sets、push constants、C++/GLSL layout 与 sampler。
 
-forward depth target 使用 `D32_SFLOAT`、单 mip、单 layer、无 sampler，仅作 depth attachment；每个 in-flight frame slot 一份，由 `currentFrame` 选择，与 swapchain `imageIndex` 独立。shadow map 仍由 `ShadowResources` 持有，`ShadowPass` 负责 `depth attachment <-> shader read` 的逐 layer Synchronization2 barrier。
+与 Render Graph 演进直接相关的当前边界只有三点：资源仍由 frame/resource 层拥有，逻辑 pass 持有 pipeline/descriptor recording state，`ForwardRenderer` 以固定顺序记录显式 Synchronization2 barrier。现有 `PassImageBinding` 是非拥有的本次 usage 描述，不是物理资源状态 tracker。
 
 ## AA 驱动的前置接口
 
@@ -87,7 +80,7 @@ graphics pipeline
     -> must be compatible with the active scope signature
 ```
 
-当前 Forward opaque 与 Skybox 是两个逻辑 phase、两条 pipeline，但共享一个 scene dynamic rendering scope。TAA motion MRT 暴露了这种共享 scope 的兼容约束；下一轮需在保持共享 scope、拆分 scope、或可选 unused-attachment extension 之间明确取舍。
+当前 Forward opaque 与 Skybox 是两个逻辑 phase、两条 pipeline，但共享一个 scene dynamic rendering scope。TAA 模式下两条 pipeline 都兼容包含 motion MRT 的 scope，并分别写入 geometry motion 与 rotation-only skybox motion。该选择已经落地；只有新的 attachment 组合使 pipeline variant 难以维护时，才重新评估拆分 scope 或 `VK_EXT_dynamic_rendering_unused_attachments`。
 
 ## 已记录但暂缓：Rendering Signature 检查
 

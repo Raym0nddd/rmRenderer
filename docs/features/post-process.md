@@ -2,7 +2,8 @@
 
 ## 状态
 
-- 当前状态：Implemented baseline，待 build、Validation Layer、RenderDoc、视觉与生命周期验证
+- 实现状态：In Progress（HDR/Tone Mapping baseline 已实现；质量栈尚未实现）
+- 验证状态：build、Validation Layer、RenderDoc、视觉与生命周期检查 Pending
 - 关联里程碑：近期目标 1（HDR/Tone Mapping baseline）与目标 5（HDR 后处理质量栈）
 - 当前实现：Forward/Skybox 已写入 per-frame 原生 HDR target；MSAA 可在同一 dynamic rendering scope 内 resolve；None/MSAA 由 `ToneMappingPass` 直接输出 swapchain，FXAA 由 Tone Mapping 写入 per-frame linear LDR 后再输出 swapchain；尚未完成构建、运行时与 RenderDoc 验证。
 

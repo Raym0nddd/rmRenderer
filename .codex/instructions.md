@@ -12,6 +12,19 @@
 
 不要在多个层级复制同一份详细规则。修改架构、资源或 Shader 接口后，应更新对应项目事实文档。
 
+项目级授权、构建限制、Vulkan 不变量和代码规范只在本文件维护。`AGENTS.md` 只提供加载入口、失效时的最低 fallback 和 Skill 路由；Skill 不得重新定义或放宽本文件的授权边界。
+
+当前事实按以下职责维护：
+
+- frame 调用与执行顺序：`docs/architecture/frame-lifecycle.md`。
+- GPU 资源所有权、重建和销毁：`docs/architecture/resource-ownership.md`。
+- pass 输入输出和同步边界：`docs/architecture/render-pass-catalog.md`。
+- descriptor、push constant、C++/GLSL layout、format 与 sampler：`docs/architecture/gpu-interface-registry.md`。
+- 算法目标、近似、设计取舍和未来阶段：对应 `docs/features/` 页面。
+- 实现优先级和里程碑验收：`docs/learning/roadmap.md`。
+
+Feature 状态分开记录：实现状态使用 `Proposed / In Progress / Implemented`；验证状态逐项记录实际执行结果与 revision，不用笼统的 `Validated` 代替证据；理解检查是可选学习状态，不作为工程完成的必需条件。
+
 ## 总体协作原则
 
 - 默认使用中文回答。
@@ -40,7 +53,7 @@
 
 只有用户主动要求“详细解释目前主流设计或实现”、外部开源库源码、具体实现细节或设计所依据的参考内容时，使用 `$explain-rendering-implementation`。
 
-该 Skill 应逐个讲清参考来源、版本、源码位置、调用与资源数据流、Shader/同步/生命周期实现、质量性能取舍和本项目适配。它与 `$design-rendering-feature` 或 `$study-rendering-algorithm` 配合使用，不因普通设计或实现请求自动触发。
+该 Skill 应逐个讲清参考来源、版本、源码位置、调用与资源数据流、Shader/同步/生命周期实现、质量性能取舍和本项目适配。只有请求同时包含本地算法/架构设计或实现时，才与 `$design-rendering-feature` 或 `$study-rendering-algorithm` 组合；纯外部源码讲解可以单独使用。它不因普通设计或实现请求自动触发。
 
 ### Vulkan 正确性审计
 
@@ -50,7 +63,7 @@
 
 ### Bug 与画面诊断
 
-遇到编译错误、崩溃、Validation Layer、黑屏/闪烁、阴影或材质异常、资源加载错误、GPU hang 或性能退化时，使用 `$diagnose-rendering-frame`。
+遇到崩溃、Validation Layer、黑屏/闪烁、阴影或材质异常、资源加载错误、GPU hang 或性能退化时，使用 `$diagnose-rendering-frame`。Shader/C++ 编译或链接错误按 `$validate-rendering-build` 路由；只有错误同时涉及运行时渲染链时才组合诊断 Skill。
 
 诊断默认先分类并沿 CPU frame -> GPU pass -> resource content/lifetime -> synchronization -> descriptor/Shader -> 算法数学追踪。诊断请求不自动授权修改代码。
 

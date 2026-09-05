@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed
+- 实现状态：Proposed
 - 关联里程碑：近期目标 11
 - 前置条件：App 输入模块、可运行的 `World`、stable entity UUID、World 到 Renderer 的 dirty sync。
 - 当前代码事实：xmake 已声明 `imgui` 和 `imguizmo`，当前 `src/`/`include/` 尚无运行时集成。
@@ -52,10 +52,10 @@ UI pass 应位于 tone mapping 和最终 AA resolve/filter 之后，使文字和
 - Inspector position 直接编辑 `glm::vec3`。
 - Inspector rotation 以 degrees Euler 显示，提交时转换并归一化为 quaternion。
 - ImGuizmo 接收 object world matrix 与 camera view/projection，操作模式只提供 translate/rotate。
-- 首版没有 parent，因此 local transform 等于 world transform。
+- World 首版包含 parent/hierarchy；Inspector 编辑 local transform，ImGuizmo 操作 world matrix 后必须通过 parent world inverse 转回 local transform。root entity 的 local transform 才等于 world transform。
 - gizmo 操作期间持续 patch component；操作结束后保留最终值，不引入命令历史。
 
-[ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo)（访问于 2026-07-26）原生操作 4x4 matrix 并支持 translation/rotation/scale；本项目只启用前两项，避免在 World 尚无 scale 与 hierarchy 语义时提前扩展。
+[ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo)（访问于 2026-07-26）原生操作 4x4 matrix 并支持 translation/rotation/scale；World 保存完整 TRS 与 hierarchy，但编辑器首版只开放 translation/rotation，避免同时引入 scale UI、reparent 和负/非均匀 scale 交互。
 
 ## Vulkan 与生命周期
 

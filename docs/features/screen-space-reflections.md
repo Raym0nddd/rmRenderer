@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed，尚未完成详细设计。
+- 实现状态：Proposed，尚未完成详细设计。
 - 关联里程碑：近期目标 8。
 - 当前代码事实：Renderer 已有 HDR、TAA motion/history 和部分模式下可采样的 depth，但没有通用 depth pyramid、reflection trace、hit confidence、reflection denoise 或 IBL fallback composite pass。
 

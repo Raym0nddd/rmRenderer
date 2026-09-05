@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Implemented
+- 实现状态：Implemented
 - 代码入口：`App::setupTestSceneAntiAliasing`
 - 默认相机：位置 `(0, 5, 18)`，目标 `(0, 4, 0)`，垂直 FOV `60°`
 - 当前范围：静态几何、相机运动、轮廓/深度/高光 aliasing；不包含透明或运动物体

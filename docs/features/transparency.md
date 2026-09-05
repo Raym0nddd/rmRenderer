@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 当前状态：Proposed，尚未完成详细设计。
+- 实现状态：Proposed，尚未完成详细设计。
 - 关联里程碑：近期目标 7。
 - 当前代码事实：glTF loader 和 material table 尚未形成 `OPAQUE / MASK / BLEND` 运行时分类；现有 graphics pipelines 均关闭 color blending，也没有透明 render queue 或透明专用 pass。
 

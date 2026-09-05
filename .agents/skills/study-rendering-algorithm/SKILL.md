@@ -7,10 +7,16 @@ description: Teach, compare, and plan rendering algorithms for rmRenderer from t
 
 Build a mental model first, map it to current rmRenderer data flow second, and only then design code.
 
+## Select the Requested Mode
+
+- **Concept explanation**: explain theory, inputs/outputs, assumptions, variants, and failure modes. Read only the local context needed to keep the explanation accurate; do not create or update project documents unless requested.
+- **Implementation planning**: research concrete sources, map the algorithm to rmRenderer, and produce the staged design and validation plan below.
+- **Implementation**: first provide the mental model and follow the repository-wide planning and confirmation rules in `.codex/instructions.md`; this Skill never creates an exception to those rules.
+
 ## Load Project Context
 
 1. Read `.codex/instructions.md` and applicable `AGENTS.md` files.
-2. Read `docs/learning/roadmap.md`, `concept-map.md`, and `docs/references/algorithm-index.md`.
+2. For planning or implementation, read `docs/learning/roadmap.md`, `concept-map.md`, and `docs/references/algorithm-index.md`. For a concept explanation, read only the relevant index and current feature context.
 3. Read the relevant architecture documents, Shader files, C++ resource definitions, and feature page.
 4. Read `docs/templates/algorithm-study.md`.
 5. Use [references/algorithm-analysis-checklist.md](references/algorithm-analysis-checklist.md) for theory and [references/algorithm-validation.md](references/algorithm-validation.md) for experiments.
@@ -42,7 +48,7 @@ Build a mental model first, map it to current rmRenderer data flow second, and o
 
 - Read an original paper or author material when available.
 - Read a Vulkan authority/focused sample for API behavior when relevant.
-- Read one or two concrete industrial renderer implementations.
+- For implementation planning, normally read one or two concrete industrial renderer implementations. For a concept explanation, use external implementation research only when it materially supports the question.
 - Compare quality, GPU cost, memory, bandwidth, latency, stability, content assumptions, and integration complexity.
 - Identify the educational baseline and the later industrial-quality improvements.
 
@@ -51,14 +57,14 @@ Build a mental model first, map it to current rmRenderer data flow second, and o
 - Identify exact C++ and Shader integration points.
 - Define new passes, resources, descriptors, layouts, synchronization, lifetime, resize, and history invalidation.
 - Define debug views and smallest test scene.
-- Write or update the relevant `docs/features/<feature>.md` using the algorithm template sections.
+- Write or update the relevant `docs/features/<feature>.md` only when the user requests a durable design/record or the task includes implementation that changes the documented design.
 
 ### 6. Plan Before Broad Implementation
 
 - Divide work into baseline, correctness visualization, quality improvements, and optimization.
 - Give each stage an observable expected result and rollback boundary.
 - Follow `design-rendering-feature` as well when the algorithm changes pass architecture or resource ownership broadly.
-- Wait for explicit confirmation before broad code changes unless the user explicitly requests direct code; even then, explain the mental model briefly first.
+- Follow the broad-change confirmation boundary in `.codex/instructions.md`; a request for code does not bypass a required confirmed plan.
 
 ### 7. Verify Learning
 

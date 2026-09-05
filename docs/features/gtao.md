@@ -2,7 +2,8 @@
 
 ## 状态
 
-- 当前状态：Implemented baseline；GTAO 已完成一次可运行的 Sponza 视觉检查，随摄像机变化的黑色条状伪影明显改善，AO 强度仍待校准；本轮 normal 契约清理后尚未重新 build，并仍缺少 Validation Layer、RenderDoc 与性能验收。
+- 实现状态：In Progress（当前运行路径为 `None / GTAO`；SSAO 尚未实现）
+- 验证状态：已有一次 Sponza 视觉检查，黑色条状伪影明显改善；文档所述实现的 build、Validation Layer、RenderDoc、性能及 AO 强度校准 Pending
 - 关联里程碑：近期目标 4。
 - 实现范围：当前实现 `None / GTAO`；SSAO 按路线后续补充，且不包含 de-interleave、half-resolution、importance map 或 adaptive samples。
 - 工业参考：SSAO 质量与优化阶段参考 FidelityFX CACAO；GTAO 参考 Activision 原论文与 XeGTAO。
@@ -105,7 +106,7 @@ Depth/normal prepass 使用与 scene rasterization 相同的 current projection�
 - AO depth：depth aspect 2D view、nearest clamp、无 mip、`eDepthStencilReadOnlyOptimal`。
 - linear depth mip：2D float image、nearest clamp、最多 5 mip；compute 链保持 `eGeneral`，各 mip 通过远深度锚定权重生成，写后以 storage-write -> sampled-read barrier 串联。
 - rotation/noise：由 Shader 根据 pixel coordinate 与 UBO noise index 直接生成 Hilbert/R2 序列，不占用 image、sampler 或 descriptor。
-- raw/filtered AO：2D `R16_SFLOAT`、无 mip；storage 阶段使用 `eGeneral`，Forward sampled 阶段使用 linear clamp 和 `eShaderReadOnlyOptimal`。
+- raw/filtered AO：2D `R16_SFLOAT`、无 mip；storage 阶段使用 `eGeneral`，Forward sampled 阶段使用 nearest clamp 和 `eShaderReadOnlyOptimal`。
 - 所有 format 在 setup 时检查所需 depth attachment、sampled image、storage image 与 linear filtering feature；unsupported 时明确 fallback 到 `None` 并记录原因。
 
 ## View-space 重建约定

@@ -1,6 +1,6 @@
 # RenderDoc AI 调试工作流
 
-本文定义 rmRenderer 中“人提供上下文与采集材料，AI 用受控工具分析，再通过最小实验迭代”的 RenderDoc 调试规范。它是初版流程契约；在实际案例中稳定后，再实现项目侧自动采集工具。
+本文定义 rmRenderer 中“项目工具生成结构化 case，AI 用受控工具分析，再通过最小实验迭代”的 RenderDoc 调试规范。capture controller、launcher、registry 和 selected-event exporter 已有 MVP；本页同时记录当前契约和明确标注的后续能力。
 
 ## 目标与边界
 
@@ -79,49 +79,25 @@ renderdoc/debug/<case-id>/
 
 `session.json` 只描述一次 launcher/runtime 会话，不保存当前 pixel/ROI。`captures.json` 是 case 内 `.rdc` 的归档索引，记录相对路径、SHA-256、capture index、加载 EID、来源，以及是否与唯一 native frame manifest 建立关联。目标必须在 capture 已登记后追加到 `targets.json`，并绑定 capture 相对路径与 SHA-256、capture index、EID、resource id/name、mip/slice/sample、显示 type cast、pixel/ROI、预期和来源。这样同一 case 可包含多个独立目标，也不会把一份 capture 的 EventId/ResourceId 误用于另一份 capture。
 
-## 人工输入契约
+## Case 输入契约
 
-最低输入：
+当前 case 不使用单体 `case.json`。结构化事实由以下文件分别承担：
 
-- 一个能表达问题的 `.rdc`；不要求先制作正常/异常成对 capture；
-- 对应截图及一个像素坐标，或矩形 ROI/裁剪图；两个 capture 的对照像素可以不是相同坐标；
-- 预期结果与实际结果；
-- 可重复的操作步骤；
-- 本轮唯一的有意变量。
+| 文件 | 职责 |
+|---|---|
+| `session.json` | launcher 会话、revision、命令与 case 身份 |
+| `runtime.json` | RenderDoc runtime/module/API 与设备窗口信息 |
+| `captures.json` | `.rdc` 路径、SHA-256、capture index、来源及 native metadata 匹配状态 |
+| `frames/capture-N.json` | 对应 native capture 的 camera、swapchain、AA/AO 和 temporal metadata |
+| `targets.json` | capture-bound pixel/ROI、EID、resource、subresource、type cast 与 expectation |
+| `images/`、`logs/` | 可选截图、ROI、application 与 Validation 日志 |
 
-推荐补充：commit/dirty 状态、构建配置、GPU/驱动、RenderDoc 版本、分辨率、场景、camera、时间/随机种子、渲染开关、Validation Layer 输出、相关日志和最近改动。
-
-`case.json` 初版示例：
-
-```json
-{
-  "schemaVersion": 1,
-  "caseId": "sponza-gtao-dark-lines-001",
-  "symptom": "GTAO 开启后墙面接缝出现显著黑线",
-  "expected": "接缝附近亮度连续，不出现窄黑线",
-  "region": { "image": "images/failing.png", "x": 550, "y": 30, "width": 225, "height": 380 },
-  "reproduction": ["加载 Sponza", "固定 camera", "将 AO 从 None 切换到 GTAO", "捕获一帧"],
-  "intentionalDifference": null,
-  "captures": [
-    { "role": "failing", "path": "captures/failing.rdc" }
-  ],
-  "environment": {
-    "revision": "<git-revision>",
-    "dirty": false,
-    "gpu": "<gpu>",
-    "driver": "<driver>",
-    "renderdoc": "<version>",
-    "resolution": [816, 637]
-  }
-}
-```
-
-缺失字段不应阻止首轮分析，但 AI 必须指出它如何降低可比性或结论置信度。
+完整首轮输入是一个可 replay 的 `.rdc`、在 `targets.json` 中绑定该 capture 的目标，以及足以表达视觉意图的 expectation。正常/异常成对 capture 不是前置条件；只有单 capture 无法区分最高优先级假设时才增加对照。缺失字段不应阻止 capture-local 分析，但 AI 必须指出它如何降低 metadata 匹配、可比性或结论置信度。
 
 ## AI 分析流程
 
 1. **接收与校验**：读取 session/runtime/frame metadata、截图、日志和 capture，确认文件可打开，坐标使用左上角还是左下角原点，并记录最终输出尺寸。
-2. **锚定像素/ROI**：在最终输出选定一个代表性像素；ROI 用于寻找稳定样本和观察邻域，不直接把整块区域都送入昂贵 shader debug。
+2. **锚定像素/ROI**：优先读取 `targets.json` 已绑定的代表性像素或 ROI；ROI 用于寻找稳定样本和观察邻域，不直接把整块区域都送入昂贵 shader debug。
 3. **定位最后写入**：用目标像素的 Pixel History 找出有效写入事件，排除 clear、discard、depth/stencil test、blend 和后续覆盖；若格式/MSAA/RenderDoc 限制不支持 Pixel History，则改用资源快照和相邻 event 二分。
 4. **逆向追踪计算链**：从最后有效写入事件读取 pipeline、attachment、descriptor、constant buffer 和 shader；必要时对该像素执行 pixel debug，沿 shader 输入、中间值、纹理采样与输出定位第一个不符合预期的值。
 5. **资源与状态检查**：继续检查 producer resource 的 format、尺寸、mip/layer、layout、采样器、barrier 和 producer-consumer contract，直到找到首次异常的数据来源。
@@ -175,9 +151,9 @@ Case / Round:
 3. **环境隔离**：wrapper 源码与 rdc-cli 子仓库分别位于 `renderdoc/tools/` 和 `renderdoc/rdc-cli/`；venv、RenderDoc replay runtime、session data、build tree、capture 和调查输出位于同一 `renderdoc/` 工作区的已忽略子目录。官方 RenderDoc 与 Vulkan capture layer 保持不变。构建和子仓库维护见 [`renderdoc/SETUP.md`](../../renderdoc/SETUP.md)。
 4. **稳定后**：评估 MCP/其他开源方案作为传输或工具适配层，不让其定义项目的证据模型。
 
-## 已实现：项目 `rdc-debug` capture MVP
+## 当前实现：项目 `rdc-debug` capture MVP
 
-在本工作流经过若干真实案例并稳定之前，只记录设计要求，不实现运行时代码。
+以下是当前已实现的 runtime capture 契约；尚未实现的能力在本节末单独列出。
 
 目标数据流：
 
@@ -202,8 +178,8 @@ rdc_tool capture-run
 - 对确定范围的单帧诊断使用 `StartFrameCapture` / `EndFrameCapture`，开始点必须早于目标帧 command recording，结束点在该帧 submit/present 完成后。`EndFrameCapture` 返回失败时不能把 capture 标记为成功。
 - 当前 MVP 已固定为单 Vulkan API/单 GLFW window，因此 `StartFrameCapture`、`EndFrameCapture` 和 `DiscardFrameCapture` 使用 RenderDoc 官方支持的 `NULL, NULL` wildcard 匹配；初始化仍记录 VkInstance dispatch pointer/native HWND 并用于 `SetActiveWindow` 和诊断。未来扩展到多 device/window 时必须恢复显式且经过验证的匹配对象。
 - Windows capture 子进程必须通过项目 runtime 同目录的未注册 `renderdoc.json` 设置 `ENABLE_VULKAN_RENDERDOC_CAPTURE=1` 和 `VK_IMPLICIT_LAYER_PATH`，确保 ExecuteAndInject、App API 与 Vulkan frame capturer 来自同一 `renderdoc.dll`。缺少或错误指向 manifest 时 launcher 必须直接失败，不能静默回退到系统 implicit layer。
-- 使用 `GetNumCaptures` / `GetCapture` 取得 RenderDoc 实际生成的 `.rdc` 路径与时间戳，再原子更新 `case.json`；不要根据模板猜最终文件名。
-- 可选使用 `SetCaptureTitle` 和 `SetCaptureFileComments` 写入 `caseId`、revision、scene 和 intentional difference，但 manifest 仍是完整元数据的唯一事实来源。
+- 使用 `GetNumCaptures` / `GetCapture` 取得 RenderDoc 实际生成的 `.rdc` 路径与时间戳，再由 launcher/registry 登记到 `captures.json`；native controller 写入对应的 `frames/capture-N.json`。不要根据模板猜最终文件名。
+- 可选使用 `SetCaptureTitle` 和 `SetCaptureFileComments` 写入 `caseId`、revision、scene 和 intentional difference，但完整元数据仍以 case 目录中的版本化结构化文件为准。
 - module 不存在、API 版本不兼容或 capture 失败时，程序保持正常运行；`runtime.json` 或 frame JSON 标记为 `unavailable`/`failed` 并附带原因。
 - 该功能只进入显式 debug/development 配置，不成为发布构建依赖。capture 会引入显著 CPU/GPU 开销，不得用于性能基线。
 
@@ -215,14 +191,6 @@ rdc_tool capture-run --case <case-id> --max-captures 3 -- <rmRenderer executable
 
 launcher 负责注入和会话目录；程序负责确定性帧选择与 capture/frame metadata。当前不主动加载 RenderDoc DLL，也不把“成功 include header”当成 capture 能力存在。capture registry、capture-bound target registry，以及 qrenderdoc active case/自动归档/手动归档/picked-pixel POC 已实现；没有 native frameToken 关联的 capture 会显式降级为 `nativeMetadata.status = unmatched`。自动截图、ROI、日志汇集、后台 evidence job 和进程退出后的 session 收尾仍是下一阶段。
 
-未来模式应在用户显式开启后，自动生成本流程需要的输入包：
-
-- revision、dirty 状态、构建类型、平台、GPU/驱动、RenderDoc/程序版本；
-- scene、camera、分辨率、frame index、时间、随机种子和关键渲染配置；
-- 用户操作与渲染开关变化的有序记录；
-- frame/pass 的稳定 debug labels，以及可关联代码与 capture 的 pass/resource 名称；
-- application/Validation 日志、可选截图和 ROI 标记；
-- in-application capture 的请求帧、开始/结束帧、返回状态、实际 `.rdc` 路径、RenderDoc API 版本和会话 ID；
-- 符合版本化 schema 的 `case.json`，并对敏感路径和机器信息做显式控制。
+当前结构化输出已经覆盖 session/runtime/frame/capture/target 的核心身份。后续能力限于自动截图/ROI、Validation/application 日志汇集、后台 evidence job、进程退出后的完整 session 收尾和必要的跨平台适配。新增输出继续使用职责明确的版本化 schema，并显式控制敏感路径和机器信息，不再恢复单体 `case.json`。
 
 当前 MVP 固定为 Windows + GLFW + Vulkan 单窗口、RenderDoc App API 1.6.0、显式 VkInstance/native HWND、不开启宏即零运行时接入。capture 期间检测到 swapchain generation 变化时会丢弃该 capture 并重新 arm，避免把重建帧当成有效诊断输入。后续需要通过真实黑像素案例验证 metadata 字段、capture 边界和多次 capture 行为，再决定是否加入截图/ROI、日志归档和跨平台支持。
