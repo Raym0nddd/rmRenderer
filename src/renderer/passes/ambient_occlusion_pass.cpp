@@ -65,6 +65,8 @@ namespace rmRenderer
 
     void AmbientOcclusionPass::record(const RecordInfo &recordInfo)
     {
+        const bool usesSsao = recordInfo.settings.mode == AmbientOcclusionMode::Ssao;
+        const bool usesGtao = recordInfo.settings.mode == AmbientOcclusionMode::Gtao;
         if (!recordInfo.commandBuffer ||
             recordInfo.frameIndex >= frames.size() ||
             !recordInfo.depth || !recordInfo.normal ||
@@ -72,7 +74,10 @@ namespace rmRenderer
             !recordInfo.filteredAo ||
             recordInfo.linearDepthMipCount == 0 ||
             !pipelineLayout || !preparePipeline ||
-            !downsamplePipeline || !gtaoPipeline || !filterPipeline)
+            !filterPipeline ||
+            (usesSsao && !ssaoPipeline) ||
+            (usesGtao && (!downsamplePipeline || !gtaoPipeline)) ||
+            (!usesSsao && !usesGtao))
         {
             RM_ASSERT(false, "AmbientOcclusionPass received invalid record state.");
             return;
@@ -80,8 +85,7 @@ namespace rmRenderer
 
         const uint32_t mipCount = std::min(recordInfo.linearDepthMipCount, MaxDepthMipCount);
         const vk::Extent2D extent = recordInfo.linearDepth.extent;
-        const GtaoSettings settings = sanitizeGtaoSettings(recordInfo.settings);
-        const UBOData data{
+        UBOData data{
             .projection = recordInfo.projection,
             .inverseProjection = recordInfo.inverseProjection,
             .viewport = glm::vec4(
@@ -89,17 +93,35 @@ namespace rmRenderer
                 static_cast<float>(extent.height),
                 1.0f / static_cast<float>(extent.width),
                 1.0f / static_cast<float>(extent.height)),
-            .params = glm::vec4(
+        };
+        if (usesSsao)
+        {
+            const SsaoSettings settings = sanitizeSsaoSettings(recordInfo.settings.ssao);
+            data.params = glm::vec4(
+                settings.radius,
+                settings.falloffStart,
+                settings.bias,
+                settings.intensity);
+            data.sampleParams = glm::uvec4(
+                settings.sampleCount,
+                0u,
+                recordInfo.noiseIndex,
+                mipCount);
+        }
+        else
+        {
+            const GtaoSettings settings = sanitizeGtaoSettings(recordInfo.settings.gtao);
+            data.params = glm::vec4(
                 settings.radius,
                 settings.falloffStart,
                 settings.thickness,
-                settings.intensity),
-            .sampleParams = glm::uvec4(
+                settings.intensity);
+            data.sampleParams = glm::uvec4(
                 settings.sliceCount,
                 settings.stepsPerSlice,
                 recordInfo.noiseIndex,
-                mipCount),
-        };
+                mipCount);
+        }
         FrameData &frame = frames[recordInfo.frameIndex];
         std::memcpy(frame.mappedPtr, &data, sizeof(data));
         VK_CHECK(vmaFlushAllocation(allocator, frame.allocation, 0, sizeof(data)));
@@ -108,7 +130,7 @@ namespace rmRenderer
         ScopedDebugLabel label(
             VulkanManager::getInstance().getDebugUtils(),
             recordInfo.commandBuffer,
-            "AO.GTAO",
+            usesSsao ? "AO.SSAO" : "AO.GTAO",
             DebugLabelColor::Forward);
 
         recordInfo.commandBuffer.bindDescriptorSets(
@@ -145,37 +167,42 @@ namespace rmRenderer
             vk::AccessFlagBits2::eShaderSampledRead);
         recordInfo.commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
 
-        recordInfo.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, downsamplePipeline);
-        uint32_t mipWidth = extent.width;
-        uint32_t mipHeight = extent.height;
-        for (uint32_t destinationMip = 1; destinationMip < mipCount; ++destinationMip)
+        if (usesGtao)
         {
-            mipWidth = std::max(1u, mipWidth / 2);
-            mipHeight = std::max(1u, mipHeight / 2);
-            push = {
-                .sourceMip = destinationMip - 1,
-                .destinationMip = destinationMip,
-                .width = mipWidth,
-                .height = mipHeight,
-            };
-            recordInfo.commandBuffer.pushConstants(
-                pipelineLayout,
-                vk::ShaderStageFlagBits::eCompute,
-                0,
-                sizeof(push),
-                &push);
-            recordInfo.commandBuffer.dispatch(divideRoundUp(mipWidth, 8), divideRoundUp(mipHeight, 8), 1);
-            mipSubresource.baseMipLevel = destinationMip;
-            barrier = computeBarrier(
-                recordInfo.linearDepth.image,
-                mipSubresource,
-                vk::AccessFlagBits2::eShaderStorageWrite,
-                vk::AccessFlagBits2::eShaderSampledRead);
-            recordInfo.commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+            recordInfo.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, downsamplePipeline);
+            uint32_t mipWidth = extent.width;
+            uint32_t mipHeight = extent.height;
+            for (uint32_t destinationMip = 1; destinationMip < mipCount; ++destinationMip)
+            {
+                mipWidth = std::max(1u, mipWidth / 2);
+                mipHeight = std::max(1u, mipHeight / 2);
+                push = {
+                    .sourceMip = destinationMip - 1,
+                    .destinationMip = destinationMip,
+                    .width = mipWidth,
+                    .height = mipHeight,
+                };
+                recordInfo.commandBuffer.pushConstants(
+                    pipelineLayout,
+                    vk::ShaderStageFlagBits::eCompute,
+                    0,
+                    sizeof(push),
+                    &push);
+                recordInfo.commandBuffer.dispatch(divideRoundUp(mipWidth, 8), divideRoundUp(mipHeight, 8), 1);
+                mipSubresource.baseMipLevel = destinationMip;
+                barrier = computeBarrier(
+                    recordInfo.linearDepth.image,
+                    mipSubresource,
+                    vk::AccessFlagBits2::eShaderStorageWrite,
+                    vk::AccessFlagBits2::eShaderSampledRead);
+                recordInfo.commandBuffer.pipelineBarrier2(vk::DependencyInfo().setImageMemoryBarriers(barrier));
+            }
         }
 
         push = {.width = extent.width, .height = extent.height};
-        recordInfo.commandBuffer.bindPipeline(vk::PipelineBindPoint::eCompute, gtaoPipeline);
+        recordInfo.commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eCompute,
+            usesSsao ? ssaoPipeline : gtaoPipeline);
         recordInfo.commandBuffer.pushConstants(
             pipelineLayout,
             vk::ShaderStageFlagBits::eCompute,
@@ -201,6 +228,7 @@ namespace rmRenderer
         {
             device.destroyPipeline(filterPipeline);
             device.destroyPipeline(gtaoPipeline);
+            device.destroyPipeline(ssaoPipeline);
             device.destroyPipeline(downsamplePipeline);
             device.destroyPipeline(preparePipeline);
             device.destroyPipelineLayout(pipelineLayout);
@@ -210,6 +238,7 @@ namespace rmRenderer
         }
         filterPipeline = nullptr;
         gtaoPipeline = nullptr;
+        ssaoPipeline = nullptr;
         downsamplePipeline = nullptr;
         preparePipeline = nullptr;
         pipelineLayout = nullptr;
@@ -247,7 +276,7 @@ namespace rmRenderer
                 VMA_MEMORY_USAGE_AUTO_PREFER_HOST,
                 frame.buffer,
                 frame.allocation,
-                "AO.GTAO.UBO[" + std::to_string(frameIndex) + "]");
+                "AO.UBO[" + std::to_string(frameIndex) + "]");
             VK_CHECK(vmaMapMemory(allocator, frame.allocation, &frame.mappedPtr));
         }
     }
@@ -321,8 +350,9 @@ namespace rmRenderer
         auto [layoutResult, layout] = device.createPipelineLayout(layoutInfo);
         VK_CHECK(layoutResult);
         pipelineLayout = layout;
-        preparePipeline = createComputePipeline("shaders/ao/gtao_prepare.comp");
+        preparePipeline = createComputePipeline("shaders/ao/ao_linearize_depth.comp");
         downsamplePipeline = createComputePipeline("shaders/ao/gtao_downsample.comp");
+        ssaoPipeline = createComputePipeline("shaders/ao/ssao.comp");
         gtaoPipeline = createComputePipeline("shaders/ao/gtao.comp");
         filterPipeline = createComputePipeline("shaders/ao/ao_bilateral.comp");
     }

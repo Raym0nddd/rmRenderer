@@ -12,7 +12,7 @@ namespace rmRenderer
     class AmbientOcclusionPass
     {
     public:
-        // GTAO uses at most five linear-depth levels; small extents may allocate fewer.
+        // GTAO uses at most five linear-depth levels; SSAO only needs mip 0.
         static constexpr uint32_t MaxDepthMipCount = 5;
 
         struct SetupInfo
@@ -36,7 +36,7 @@ namespace rmRenderer
             PassImageBinding filteredAo;
             glm::mat4 projection{1.0f};
             glm::mat4 inverseProjection{1.0f};
-            GtaoSettings settings{};
+            AmbientOcclusionSettings settings{};
         };
 
         void setup(const SetupInfo &setupInfo);
@@ -49,8 +49,8 @@ namespace rmRenderer
             glm::mat4 projection{1.0f};
             glm::mat4 inverseProjection{1.0f};
             glm::vec4 viewport{};      // xy: extent, zw: inverse extent
-            glm::vec4 params{};        // x: radius, y: falloff start, z: thickness, w: intensity
-            glm::uvec4 sampleParams{}; // x: slices, y: steps per slice, z: noise index, w: depth mip count
+            glm::vec4 params{};        // x: radius, y: falloff start, z: SSAO bias / GTAO thickness, w: intensity
+            glm::uvec4 sampleParams{}; // x: SSAO samples / GTAO slices, y: GTAO steps, z: noise, w: depth mips
         };
 
         static_assert(sizeof(UBOData) == 176);
@@ -87,6 +87,7 @@ namespace rmRenderer
         vk::PipelineLayout pipelineLayout = nullptr;
         vk::Pipeline preparePipeline = nullptr;
         vk::Pipeline downsamplePipeline = nullptr;
+        vk::Pipeline ssaoPipeline = nullptr;
         vk::Pipeline gtaoPipeline = nullptr;
         vk::Pipeline filterPipeline = nullptr;
     };

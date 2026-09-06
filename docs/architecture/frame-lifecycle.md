@@ -14,7 +14,7 @@ App::run()
     -> InputSystem::publishFrame()
     -> App::processInput()
         -> update Camera for this frame
-        -> optional Camera mode / AA mode / GTAO mode change
+        -> optional Camera mode / AA mode / AO mode change
     -> [RMRENDERER_ENABLE_RDC_DEBUG only]
         -> freeze camera/render settings metadata
         -> optional RdcDebugCaptureController::beginFrame()
@@ -52,8 +52,8 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
 3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
-5. GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
-6. GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 依次生成 weighted linear-depth mip、raw AO 和 filtered AO，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
+5. SSAO/GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
+6. SSAO/GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 先生成 positive linear-depth mip 0。SSAO 直接进行 hemisphere integration；GTAO 继续生成 weighted depth mips 后执行 horizon integration。两者共享 bilateral filter，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
 7. 将当前 `currentFrame` 的原生 HDR 和独立 Forward depth 转到 attachment layout；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion。Forward depth 不复用 AO prepass depth。
 8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA 模式把原生 HDR 声明为 `eAverage` resolve 目标，TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
 9. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～5。
@@ -84,7 +84,7 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 - 每个 swapchain image 对应的 render-finished semaphore。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
-- GTAO 模式为每个 in-flight frame 创建独立单采样 AO depth、normal、linear-depth mip、raw AO 与 filtered AO；AO depth 不因 AA mode 改变而复用 Forward depth。
+- SSAO/GTAO 模式为每个 in-flight frame 创建独立单采样 AO depth、normal、linear-depth、raw AO 与 filtered AO；SSAO linear depth 仅 1 mip，GTAO 最多 5 mip；AO depth 不因 AA mode 改变而复用 Forward depth。
 - AO 关闭时使用 Renderer 持有的 1x1 `R16_SFLOAT` white fallback，保证 Forward set 5 始终有效。
 - FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
 - TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion，并让 `D32_SFLOAT` depth 支持 sampled usage；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。
@@ -114,7 +114,7 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 begin frame / acquire
     -> update frame data
     -> shadow passes
-    -> optional depth/normal prepass -> GTAO compute chain
+    -> optional depth/normal prepass -> SSAO/GTAO compute chain
     -> selected scene-rendering branch
         None / FXAA: native single-sample Forward HDR
         TAA: jittered native Forward HDR + motion/depth -> TAA resolve

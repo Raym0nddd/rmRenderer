@@ -35,20 +35,20 @@ namespace rmRenderer
             return "Unknown";
         }
 
-#if RMRENDERER_ENABLE_RDC_DEBUG
         const char *getAmbientOcclusionModeName(AmbientOcclusionMode mode)
         {
             switch (mode)
             {
             case AmbientOcclusionMode::None:
                 return "None";
+            case AmbientOcclusionMode::Ssao:
+                return "SSAO";
             case AmbientOcclusionMode::Gtao:
                 return "GTAO";
             }
 
             return "Unknown";
         }
-#endif
     } // namespace
 
 #if RMRENDERER_ENABLE_RDC_DEBUG
@@ -600,7 +600,7 @@ namespace rmRenderer
                 .filteredAo = colorBinding(frameTargets.filteredAo, vk::ImageLayout::eGeneral),
                 .projection = jitteredProjection,
                 .inverseProjection = glm::inverse(jitteredProjection),
-                .settings = activeAmbientOcclusionSettings.gtao,
+                .settings = activeAmbientOcclusionSettings,
             });
             const vk::ImageMemoryBarrier2 filteredAoBarrier = vk::ImageMemoryBarrier2()
                 .setSrcStageMask(vk::PipelineStageFlagBits2::eComputeShader)
@@ -1630,12 +1630,23 @@ namespace rmRenderer
                 vk::FormatFeatureFlagBits::eStorageImage);
         if (!depthSupported || !normalSupported || !storageSupported)
         {
-            LOG_WARN("GTAO formats are unsupported. Falling back to disabled AO.");
+            LOG_WARN("Ambient occlusion formats are unsupported. Falling back to disabled AO.");
             return activeSettings;
         }
 
-        activeSettings.mode = AmbientOcclusionMode::Gtao;
-        activeSettings.gtao = sanitizeGtaoSettings(settings.gtao);
+        switch (settings.mode)
+        {
+        case AmbientOcclusionMode::None:
+            break;
+        case AmbientOcclusionMode::Ssao:
+            activeSettings.mode = AmbientOcclusionMode::Ssao;
+            activeSettings.ssao = sanitizeSsaoSettings(settings.ssao);
+            break;
+        case AmbientOcclusionMode::Gtao:
+            activeSettings.mode = AmbientOcclusionMode::Gtao;
+            activeSettings.gtao = sanitizeGtaoSettings(settings.gtao);
+            break;
+        }
         return activeSettings;
     }
 
@@ -1669,7 +1680,7 @@ namespace rmRenderer
         invalidateTemporalHistory();
         LOG_INFO(
             "Ambient occlusion mode changed to {}.",
-            usesAmbientOcclusion() ? "GTAO" : "None");
+            getAmbientOcclusionModeName(activeAmbientOcclusionSettings.mode));
     }
 
     void ForwardRenderer::applyAntiAliasingSettings(
@@ -1935,11 +1946,14 @@ namespace rmRenderer
                     "AO.Normal" + frameSuffix);
 
                 uint32_t mipCount = 1;
-                uint32_t mipExtent = std::max(extent.width, extent.height);
-                while (mipCount < AmbientOcclusionPass::MaxDepthMipCount && mipExtent > 1)
+                if (activeAmbientOcclusionSettings.mode == AmbientOcclusionMode::Gtao)
                 {
-                    mipExtent = std::max(1u, mipExtent / 2);
-                    ++mipCount;
+                    uint32_t mipExtent = std::max(extent.width, extent.height);
+                    while (mipCount < AmbientOcclusionPass::MaxDepthMipCount && mipExtent > 1)
+                    {
+                        mipExtent = std::max(1u, mipExtent / 2);
+                        ++mipCount;
+                    }
                 }
                 const GPUImageDesc linearDepthDesc{
                     .width = extent.width,
@@ -2138,8 +2152,8 @@ namespace rmRenderer
 
     bool ForwardRenderer::usesAmbientOcclusion() const
     {
-        return activeAmbientOcclusionSettings.mode ==
-               AmbientOcclusionMode::Gtao;
+        return activeAmbientOcclusionSettings.mode !=
+               AmbientOcclusionMode::None;
     }
 
     vk::PipelineStageFlags

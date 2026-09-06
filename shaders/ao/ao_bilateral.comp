@@ -3,16 +3,9 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "../common/octahedral.glsl"
+#include "ao_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-layout(std140, set = 0, binding = 0) uniform GtaoData
-{
-    mat4 projection;
-    mat4 inverseProjection;
-    vec4 viewport;
-    vec4 params;
-    uvec4 sampleParams;
-} gtao;
 layout(set = 0, binding = 2) uniform sampler2D encodedNormalTexture;
 layout(set = 0, binding = 3) uniform sampler2D linearDepthTexture;
 layout(set = 0, binding = 6) uniform sampler2D rawAoTexture;
@@ -26,7 +19,7 @@ layout(push_constant) uniform DispatchData
     uint height;
 } dispatchData;
 
-// Filters raw GTAO visibility with spatial, linear-depth, and mesh-normal weights.
+// Filters raw SSAO or GTAO visibility with spatial, linear-depth, and mesh-normal weights.
 // This smooths undersampling noise while limiting leakage across silhouettes and folds.
 void main()
 {

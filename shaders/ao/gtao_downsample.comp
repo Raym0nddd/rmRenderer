@@ -1,16 +1,11 @@
 #version 460
 #pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "ao_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(std140, set = 0, binding = 0) uniform GtaoData
-{
-    mat4 projection;
-    mat4 inverseProjection;
-    vec4 viewport;
-    vec4 params;
-    uvec4 sampleParams;
-} gtao;
 layout(set = 0, binding = 3) uniform sampler2D linearDepthTexture;
 layout(r16f, set = 0, binding = 4) uniform image2D linearDepthMips[5];
 
@@ -56,8 +51,8 @@ void main()
     const float depthRangeScale = 0.75;
     // depthDelta = farthestDepth - sampleDepth. Samples remain fully weighted
     // through falloffFrom, then fade to zero when depthDelta reaches effectRadius.
-    float effectRadius = max(depthRangeScale * gtao.params.x, 1e-4);
-    float falloffFrom = effectRadius * gtao.params.y;
+    float effectRadius = max(depthRangeScale * ao.params.x, 1e-4);
+    float falloffFrom = effectRadius * ao.params.y;
     float falloffRange = max(effectRadius - falloffFrom, 1e-4);
     // Precompute the slope and intercept of saturate((effectRadius-depthDelta) /
     // falloffRange) so the loop only needs a multiply-add and clamp.

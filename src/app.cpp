@@ -225,11 +225,21 @@ namespace rmRenderer
 
         if (inputState.isKeyPressed(GLFW_KEY_G))
         {
-            const AmbientOcclusionMode nextMode =
-                renderer->getActiveAmbientOcclusionSettings().mode == AmbientOcclusionMode::Gtao
-                    ? AmbientOcclusionMode::None
-                    : AmbientOcclusionMode::Gtao;
-            renderer->setAmbientOcclusionSettings({.mode = nextMode});
+            AmbientOcclusionSettings settings =
+                renderer->getActiveAmbientOcclusionSettings();
+            switch (settings.mode)
+            {
+            case AmbientOcclusionMode::None:
+                settings.mode = AmbientOcclusionMode::Ssao;
+                break;
+            case AmbientOcclusionMode::Ssao:
+                settings.mode = AmbientOcclusionMode::Gtao;
+                break;
+            case AmbientOcclusionMode::Gtao:
+                settings.mode = AmbientOcclusionMode::None;
+                break;
+            }
+            renderer->setAmbientOcclusionSettings(settings);
         }
 
 #if RMRENDERER_ENABLE_RDC_DEBUG

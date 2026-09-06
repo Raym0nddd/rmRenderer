@@ -92,11 +92,11 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 - [x] 完成 SSAO/GTAO 的初步算法范围、pass 顺序、资源所有权、同步、MSAA/TAA 兼容和分阶段验证设计。
 - [ ] 已接入 `DepthNormalPrepass`：单采样 depth 与 view-facing 插值 view-space mesh normal；待中间结果可视化及重建误差验收。
-- [ ] 实现 correctness-first SSAO、旋转采样核和 depth/normal-aware bilateral filter。
+- [ ] correctness-first SSAO、Hammersley cosine hemisphere、8×8 blue-noise rotation、TAA temporal scramble 与 shared depth/normal-aware bilateral filter 已接入代码；首版于 2026-09-06 通过编译和运行检查，2026-09-07 common include/blue-noise 重构待重新编译，之后继续 RenderDoc、视觉正确性与性能验收。
 - [ ] 参考 FidelityFX CACAO 评估半分辨率、depth mip/de-interleave、edge-aware upsample 与自适应采样；不直接引入完整 FidelityFX SDK 抽象。
 - [ ] GTAO baseline 已接入 weighted linear-depth 5 mip prefilter、Hilbert/R2 slice/step sampling、horizon integration 与 depth/normal-aware 5x5 空间滤波；已完成一次 Sponza 视觉检查，黑色条状伪影明显改善，AO 强度仍待校准；文档所述实现待 build、Validation Layer、RenderDoc 与性能验收。
 - [ ] Forward PBR 已采样最终 AO visibility，并修正 glTF 独立 occlusion texture/strength；仅调制 diffuse IBL。待组合场景与 RenderDoc 验收。
-- [ ] 提供互斥的 `None / SSAO / GTAO` AO mode，并完成 None/MSAA/FXAA/TAA 组合、resize、mode switch、Validation Layer、RenderDoc、视觉与性能验证。
+- [ ] 已提供互斥的 `None / SSAO / GTAO` AO mode；待完成 None/MSAA/FXAA/TAA 组合、resize、mode switch、Validation Layer、RenderDoc、视觉与性能验证。
 
 详细设计：`docs/features/gtao.md`。
 

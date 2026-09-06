@@ -38,8 +38,8 @@ GltfLoader / GeometryFactory
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
 | `ForwardRenderer` | camera、IBL、每个 in-flight frame 的原生 HDR/depth target、可选 AO/motion/MSAA HDR/FXAA linear LDR target、全局双 TAA history、dynamic rendering 边界与固定 pass 编排 | 当前由固定顺序和 usage metadata 显式编排，尚未引入自动 barrier |
 | `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
-| `DepthNormalPrepass` | GTAO 所需的单采样 depth 与 view-facing oct normal、per-frame camera UBO、scene draw recording | target 和 pass 间 barrier 由 `ForwardRenderer` 提供 |
-| `AmbientOcclusionPass` | linear-depth prepare/downsample、GTAO integrate、双边过滤 compute pipeline 与 per-frame descriptor | AO image 所有权、layout 和 dispatch 顺序由 `ForwardRenderer` 提供 |
+| `DepthNormalPrepass` | SSAO/GTAO 所需的单采样 depth 与 view-facing oct normal、per-frame camera UBO、scene draw recording | target 和 pass 间 barrier 由 `ForwardRenderer` 提供 |
+| `AmbientOcclusionPass` | shared linear-depth prepare、SSAO 或 GTAO integrate、shared 双边过滤 compute pipeline 与 per-frame descriptor | AO image 所有权、layout 和 dispatch 顺序由 `ForwardRenderer` 提供 |
 | `ForwardLightingPass` | forward pipeline、set 0～2 与 AO set 5 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
 | `SkyboxPass` | skybox pipeline、environment cubemap descriptor、jittered 天空采样与 rotation-only motion、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
 | `ToneMappingPass` | HDR sampled descriptor/sampler、tone mapping pipeline、显式 input/output、fullscreen scope 和 draw recording | HDR/LDR image 所有权与 pass 间 barrier 仍由 `ForwardRenderer` 提供 |
@@ -86,4 +86,4 @@ App
 
 ## 当前演进方向
 
-当前固定编排已经包含 shadow、可选 depth/normal + GTAO、forward HDR、skybox、TAA、tone mapping 与 FXAA。GTAO 输出 filtered visibility，只调制 Forward 的间接环境光；关闭 AO 时 set 5 绑定白色 fallback。集中 AA 配置接入互斥的 None/MSAA/FXAA/TAA branch：None 直接写原生单采样 HDR，MSAA 在 scene dynamic rendering 结束时 resolve 到同一原生 HDR，TAA 以 jittered HDR、motion、current/previous depth 和双 history 在线性 HDR 域 resolve，FXAA 在 tone-mapped linear LDR 上执行后再输出 swapchain。逐帧 pass image binding 与 dynamic rendering scope 封装已经落地；UI、自动依赖验证与 barrier generation 尚未实现。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`。
+当前固定编排已经包含 shadow、可选 depth/normal + SSAO/GTAO、forward HDR、skybox、TAA、tone mapping 与 FXAA。SSAO/GTAO 输出 filtered visibility，只调制 Forward 的间接环境光；关闭 AO 时 set 5 绑定白色 fallback。集中 AA 配置接入互斥的 None/MSAA/FXAA/TAA branch：None 直接写原生单采样 HDR，MSAA 在 scene dynamic rendering 结束时 resolve 到同一原生 HDR，TAA 以 jittered HDR、motion、current/previous depth 和双 history 在线性 HDR 域 resolve，FXAA 在 tone-mapped linear LDR 上执行后再输出 swapchain。逐帧 pass image binding 与 dynamic rendering scope 封装已经落地；UI、自动依赖验证与 barrier generation 尚未实现。近期路线见 `docs/learning/roadmap.md`，AA 共同数据流见 `docs/features/post-process.md`。

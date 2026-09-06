@@ -1,16 +1,11 @@
 #version 460
 #pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+
+#include "ao_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-layout(std140, set = 0, binding = 0) uniform GtaoData
-{
-    mat4 projection;
-    mat4 inverseProjection;
-    vec4 viewport;
-    vec4 params;
-    uvec4 sampleParams;
-} gtao;
 layout(set = 0, binding = 1) uniform sampler2D sourceDepth;
 layout(r16f, set = 0, binding = 4) uniform image2D linearDepthMips[5];
 
@@ -23,8 +18,8 @@ layout(push_constant) uniform DispatchData
 } dispatchData;
 
 // Converts the raster depth buffer's nonlinear Vulkan [0, 1] depth into positive
-// view-space linear depth. The result is mip 0 of the depth hierarchy consumed by
-// GTAO horizon sampling and its depth-aware filter; cleared background becomes 0.
+// view-space linear depth. The result is mip 0 consumed directly by SSAO and the
+// shared filter, and is also the base of GTAO's hierarchy; background becomes 0.
 void main()
 {
     uvec2 pixel = gl_GlobalInvocationID.xy;
@@ -33,13 +28,15 @@ void main()
         return;
     }
 
-    vec2 uv = (vec2(pixel) + 0.5) * gtao.viewport.zw;
+    vec2 uv = (vec2(pixel) + 0.5) * ao.viewport.zw;
     float deviceDepth = textureLod(sourceDepth, uv, 0.0).r;
     float linearDepth = 0.0;
     if (deviceDepth < 1.0)
     {
-        vec4 viewPosition = gtao.inverseProjection * vec4(uv * 2.0 - 1.0, deviceDepth, 1.0);
-        linearDepth = max(-viewPosition.z / viewPosition.w, 0.0);
+        linearDepth = reconstructPositiveLinearDepth(
+            uv,
+            deviceDepth,
+            ao.inverseProjection);
     }
     imageStore(linearDepthMips[0], ivec2(pixel), vec4(linearDepth));
 }

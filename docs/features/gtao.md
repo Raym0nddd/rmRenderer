@@ -2,14 +2,14 @@
 
 ## 状态
 
-- 实现状态：In Progress（当前运行路径为 `None / GTAO`；SSAO 尚未实现）
-- 验证状态：已有一次 Sponza 视觉检查，黑色条状伪影明显改善；文档所述实现的 build、Validation Layer、RenderDoc、性能及 AO 强度校准 Pending
+- 实现状态：In Progress（`None / SSAO / GTAO` 三条运行路径均已接入；SSAO 为全分辨率 correctness baseline）
+- 验证状态：2026-09-06 的首版已通过变更 Shader 编译、Debug build，并在 RTX 4060 Laptop GPU 上完成 `GTAO -> None -> SSAO` 切换与约 5 秒运行检查；运行存在既有的非 TAA motion location 1 未被 attachment 消费警告。2026-09-07 的 AO common include、Shader 重命名与 SSAO blue-noise 重构尚未重新编译；RenderDoc、视觉正确性与性能验证 Pending
 - 关联里程碑：近期目标 4。
-- 实现范围：当前实现 `None / GTAO`；SSAO 按路线后续补充，且不包含 de-interleave、half-resolution、importance map 或 adaptive samples。
+- 实现范围：当前实现 `None / SSAO / GTAO`；SSAO 不包含 de-interleave、half-resolution、importance map、adaptive samples 或 temporal accumulation。
 - 工业参考：SSAO 质量与优化阶段参考 FidelityFX CACAO；GTAO 参考 Activision 原论文与 XeGTAO。
 - 前置条件：建立可采样的单采样 AO depth、view-space 重建和 AO/Forward IBL 合成边界。
 
-本文同时记录当前 GTAO baseline 的运行时事实和 SSAO/后续质量阶段的目标设计；已实现接口同步登记到 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 与 `gpu-interface-registry.md`。
+本文同时记录当前 SSAO/GTAO baseline 的运行时事实和后续质量阶段设计；已实现接口同步登记到 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 与 `gpu-interface-registry.md`。
 
 ## 要解决的问题
 
@@ -51,11 +51,11 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 
 ## 当前代码事实与约束
 
-- `ForwardRenderer` 当前按 shadow -> optional depth/normal prepass -> optional GTAO -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
-- GTAO 始终使用独立单采样 AO depth；Forward 始终清理并写入自己的 depth attachment，使用 `LESS + depthWrite=true`。prepass depth 只服务 AO 重建，不决定 Forward fragment ownership。
-- `DepthNormalPrepass` 输出 oct-encoded view-facing mesh normal；它是 normal 朝向契约的唯一执行者，GTAO 与 bilateral filter 解码后直接消费，不再次翻转。
-- `pbr_forward.frag` 通过 set 5 采样 filtered GTAO visibility，并与独立 glTF material occlusion 组合后只调制 diffuse IBL；direct lighting、specular IBL 与 emissive 不受 screen AO 调制。
-- GTAO 当前使用插值 mesh normal，不包含材质 normal map 的逐像素细节。
+- `ForwardRenderer` 当前按 shadow -> optional depth/normal prepass -> optional SSAO/GTAO -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
+- SSAO/GTAO 始终使用独立单采样 AO depth；Forward 始终清理并写入自己的 depth attachment，使用 `LESS + depthWrite=true`。prepass depth 只服务 AO 重建，不决定 Forward fragment ownership。
+- `DepthNormalPrepass` 输出 oct-encoded view-facing mesh normal；它是 normal 朝向契约的唯一执行者，SSAO、GTAO 与 bilateral filter 解码后直接消费，不再次翻转。
+- `pbr_forward.frag` 通过 set 5 采样 filtered AO visibility，并与独立 glTF material occlusion 组合后只调制 diffuse IBL；direct lighting、specular IBL 与 emissive 不受 screen AO 调制。
+- SSAO/GTAO 当前使用插值 mesh normal，不包含材质 normal map 的逐像素细节。
 - 所有 AO 工作与 graphics pass 录制在同一个 graphics queue command buffer；compute dispatch 仍运行在 graphics queue，不发生 queue-family ownership transfer。
 
 ## 目标 Frame 数据流
@@ -68,7 +68,8 @@ update camera / choose AO + AA modes
         -> writes dedicated per-frame single-sample AO depth
     -> AO prepare
         -> view-space reconstruction
-        -> optional GTAO/CACAO-inspired weighted linear-depth mip chain
+        -> SSAO: positive linear-depth mip 0
+        -> GTAO: weighted linear-depth mip chain
     -> selected AO branch
         -> None: constant white visibility
         -> SSAO: hemisphere sampling -> raw AO
@@ -94,9 +95,9 @@ Depth/normal prepass 使用与 scene rasterization 相同的 current projection�
 | 输入 | AO depth | native extent、`D32_SFLOAT`、1 sample、Vulkan depth `[0, 1]` | `DepthNormalPrepass` -> AO compute |
 | 输入 | inverse projection | current jittered/unjittered projection 的 inverse | Camera/frame data -> AO compute |
 | 派生 | view position | right-handed view space，camera 看向 `-Z`，单位沿用 scene world unit | depth reconstruction -> SSAO/GTAO |
-| 输入 | view normal | 插值 mesh normal，经 inverse-transpose model 与 view 变换，并按逐像素 view direction 翻转到可见半球后 oct 编码；优先 `R16G16_SNORM` | `DepthNormalPrepass` -> GTAO/filter |
-| 输入 | rotation/noise | 64×64 Hilbert index 驱动二维 R2 序列；TAA 时使用 0～63 temporal noise index，其他模式固定 0 | `AmbientOcclusionPass` -> GTAO |
-| 中间 | linear depth mip | `R16_SFLOAT`、单 layer、最多 5 mip；远深度锚定的 radius/falloff 权重下采样 | GTAO prepare -> horizon pass |
+| 输入 | view normal | 插值 mesh normal，经 inverse-transpose model 与 view 变换，并按逐像素 view direction 翻转到可见半球后 oct 编码；优先 `R16G16_SNORM` | `DepthNormalPrepass` -> SSAO/GTAO/filter |
+| 输入 | rotation/noise | SSAO 使用 8×8 void-and-cluster blue-noise rank tile，并用 golden-ratio temporal offset 旋转 Hammersley cosine hemisphere；GTAO 使用 64×64 Hilbert/R2；TAA 时 noise index 为 0～63，其他模式固定 0 | `AmbientOcclusionPass` -> SSAO/GTAO |
+| 中间 | linear depth mip | `R16_SFLOAT`、单 layer；SSAO 仅 mip 0，GTAO 最多 5 mip并使用远深度锚定权重下采样 | shared prepare -> SSAO 或 GTAO horizon pass |
 | 中间 | raw AO | `R16_SFLOAT`、visibility `[0, 1]`、1 sample | SSAO/GTAO -> spatial filter |
 | 输出 | filtered AO | `R16_SFLOAT`、visibility `[0, 1]`、1 sample | spatial filter -> Forward fragment |
 | fallback | white AO | 1x1 visibility `1.0` | AO disabled/资源不可用 -> Forward fragment |
@@ -104,8 +105,8 @@ Depth/normal prepass 使用与 scene rasterization 相同的 current projection�
 ### Sampled image 假设
 
 - AO depth：depth aspect 2D view、nearest clamp、无 mip、`eDepthStencilReadOnlyOptimal`。
-- linear depth mip：2D float image、nearest clamp、最多 5 mip；compute 链保持 `eGeneral`，各 mip 通过远深度锚定权重生成，写后以 storage-write -> sampled-read barrier 串联。
-- rotation/noise：由 Shader 根据 pixel coordinate 与 UBO noise index 直接生成 Hilbert/R2 序列，不占用 image、sampler 或 descriptor。
+- linear depth mip：2D float image、nearest clamp；SSAO 创建 1 mip，GTAO 最多 5 mip；compute 链保持 `eGeneral`，写后以 storage-write -> sampled-read barrier 串联。
+- rotation/noise：SSAO 与 GTAO 的采样工具集中在 `ao_sampling.glsl`，不占用 image、sampler 或 descriptor。SSAO 从 8×8 blue-noise rank tile 取得空间旋转，并以 golden-ratio offset 做 temporal scramble；GTAO 使用 Hilbert/R2。两者在 TAA 模式使用 temporal noise index，其他模式固定 0。
 - raw/filtered AO：2D `R16_SFLOAT`、无 mip；storage 阶段使用 `eGeneral`，Forward sampled 阶段使用 nearest clamp 和 `eShaderReadOnlyOptimal`。
 - 所有 format 在 setup 时检查所需 depth attachment、sampled image、storage image 与 linear filtering feature；unsupported 时明确 fallback 到 `None` 并记录原因。
 
@@ -126,9 +127,9 @@ viewP  = viewH.xyz / viewH.w
 
 ### 核心步骤
 
-1. 从 AO depth 重建中心 view position `P`，并读取 `DepthNormalPrepass` 生成的 view normal `N`。
-2. 用固定、分层分布的半球 kernel，通过每像素 rotation 把 sample 方向绕 `N` 旋转。
-3. 将 `P + sampleDirection * radius` 投影回 screen UV，采样该位置的 depth 并重建 sample view depth。
+1. shared prepare 将 AO depth 转为 positive view-space linear depth，SSAO 从 mip 0 重建中心 view position `P`，并读取 `DepthNormalPrepass` 生成的 view normal `N`。
+2. Shader 复用 `common/math.glsl` 的 Hammersley/cosine hemisphere sampling 生成最多 32 个 sample，通过 8×8 blue-noise + 可选 temporal scramble 绕 `N` 旋转，并用二次 radial scale 增加近场密度。
+3. 将 `P + sampleDirection * radius * sampleScale` 用当前 Vulkan projection 投影回 screen UV，以 nearest 采样 positive linear depth。
 4. 用 depth relation、bias 和 radius/range falloff 判断 sample 是否遮挡中心点。
 5. 累积 weighted obscurance，输出 `visibility = 1 - obscurance`。
 6. 使用 depth/normal-aware bilateral filter，避免跨 silhouette 和几何折角扩散 AO。
@@ -189,7 +190,7 @@ ambientDiffuse *= diffuseVisibility
 |---|---|---|---|
 | `ForwardRenderer` | 固定编排、创建/销毁 per-frame AO targets、记录 barrier、选择 AO mode/fallback | camera、extent、scene input、settings | AO depth/raw/filter/depth-mip resources |
 | `DepthNormalPrepass` | 录制 opaque depth + view-facing 插值 view normal；不采样材质 normal map | scene vertex/index、model、view/current projection | 非拥有 depth 与 normal attachments |
-| `AmbientOcclusionPass` | depth prepare、GTAO compute、spatial filter pipeline 与 descriptor | per-frame AO bindings、frame constants | 写入非拥有 raw/filtered AO；拥有 sampler、descriptor 与 pipeline state；noise 在 Shader 内生成 |
+| `AmbientOcclusionPass` | shared depth prepare、SSAO/GTAO 独立 compute branch、shared spatial filter 与 descriptor | per-frame AO bindings、mode-specific frame constants | 写入非拥有 raw/filtered AO；拥有 sampler、descriptor 与 pipeline state；rotation/noise 在 Shader 内生成 |
 | `ForwardLightingPass` | 绑定最终 AO visibility，并只在 IBL 合成处消费 | per-frame filtered/white AO view | set 5 sampled descriptor；不拥有 AO image |
 | `RenderScene`/loader | 正确保存 material occlusion texture、sampler、texCoord 和 strength | glTF material | material GPU table/interface |
 
@@ -204,11 +205,8 @@ AmbientOcclusionMode = None / Ssao / Gtao
 
 AmbientOcclusionSettings
     mode
-    radiusViewSpace
-    intensity
-    biasOrThickness
-    falloffStart / falloffEnd
-    halfResolution  // SSAO 质量阶段才启用
+    ssao = radius / falloffStart / bias / intensity / sampleCount
+    gtao = radius / falloffStart / thickness / intensity / sliceCount / stepsPerSlice
 ```
 
 requested/active settings 分离，和 AA capability fallback 保持一致。改变 mode、resolution path 或影响资源规格的设置时重建对应 targets/pipeline；只改变 radius/intensity 等常量时不重建资源。
@@ -229,10 +227,10 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 | 资源 | 数量/所有者 | 创建与销毁 | 生产者 -> 消费者 | Layout 与 barrier |
 |---|---|---|---|---|
 | AO depth | per-frame / `ForwardRenderer` | setup、resize、AO mode enable；对应 destroy/cleanup | depth prepass -> AO compute | depth attachment write -> compute sampled read；`eDepthStencilAttachmentOptimal` -> `eDepthStencilReadOnlyOptimal` |
-| linear depth mip | per-frame / `ForwardRenderer`，GTAO 路径 | mode/extent 变化重建 | prepare/weighted downsample compute -> GTAO horizon pass | compute storage write -> compute sampled read；各 mip subresource 分别跟踪 |
+| linear depth mip | per-frame / `ForwardRenderer`，SSAO 为 1 mip，GTAO 最多 5 mip | mode/extent 变化重建 | shared prepare；GTAO 额外 weighted downsample -> selected AO main pass | compute storage write -> compute sampled read；各有效 mip subresource 分别跟踪 |
 | raw AO | per-frame / `ForwardRenderer` | AO enable/resize | SSAO/GTAO compute -> filter | compute storage write -> compute sampled/storage read-write |
 | filtered AO | per-frame / `ForwardRenderer` | AO enable/resize | filter compute -> Forward fragment | compute storage write -> fragment sampled read；`eGeneral` -> `eShaderReadOnlyOptimal` |
-| noise/rotation | 无 GPU 资源 | Shader 根据 pixel coordinate/noise index 生成 | procedural noise -> GTAO slice/step sampling | 无 image layout 或生命周期 |
+| noise/rotation | 无 GPU 资源 | `ao_sampling.glsl` 根据 pixel coordinate/noise index 生成 | blue-noise rotation/Hammersley -> SSAO；Hilbert/R2 -> GTAO | 无 image layout 或生命周期 |
 | white fallback AO | singleton / `ForwardRenderer` 或共享默认资源 | renderer setup/cleanup | initialization -> Forward fragment | immutable sampled image |
 
 所有 pass 首版在同一个 graphics queue、同一个 primary command buffer 中顺序录制：
@@ -246,7 +244,7 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 
 - AO depth 始终为单采样，因此 MSAA 无需在首版 resolve depth；Forward MSAA color/depth 流程保持现状，所有 coverage samples 共用当前像素的 AO visibility。
 - TAA 模式的 AO depth prepass 使用同一 current jittered projection；最终 TAA 会累积已经应用 AO 的 HDR color，但这不等于 dedicated AO temporal denoise。
-- TAA 模式把 `temporalFrameIndex % 64` 传给 GTAO procedural noise；其他 AA 模式固定 noise index 为 0，保留稳定的空间采样图案而不引入无历史支持的闪烁。
+- TAA 模式把 `temporalFrameIndex % 64` 传给 SSAO blue-noise temporal scramble 与 GTAO Hilbert/R2 noise；其他 AA 模式固定 noise index 为 0，保留稳定空间图案而不引入无历史支持的闪烁。
 - AO mode change 不影响 TAA history 的几何重投影，但会造成大范围 shading discontinuity；切换 `None/SSAO/GTAO` 时应使 TAA history 失效。
 - resize、minimize/restore 或 AO extent path 改变时销毁并重建全部 per-frame AO targets，失效 descriptor view cache 和 TAA history。
 - dedicated AO temporal history 后续若实现，必须定义 motion producer、history ping-pong、camera cut、disocclusion 和独立 invalidation，不能直接复用当前 TAA history image。
@@ -296,10 +294,7 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ### 阶段 2：SSAO Correctness Baseline
 
-1. 全分辨率 hemisphere SSAO、固定 sample count、tiled rotation。
-2. raw AO debug view；radius/bias/range/intensity 参数。
-3. depth/normal-aware bilateral filter。
-4. Forward 只在 diffuse IBL 合成处采样 filtered AO。
+代码已接入全分辨率 hemisphere SSAO、最多 32 个 Hammersley cosine-weighted sample、8×8 blue-noise rotation、TAA temporal scramble、radius/bias/range/intensity 参数与 shared depth/normal-aware bilateral filter；Forward 复用既有 filtered AO diffuse IBL 合成边界。2026-09-07 重构后的 build、Validation Layer、RenderDoc、视觉与性能验收仍待完成。
 
 可观察结果：墙角和球面接触处变暗，单平面接近 1；关闭 IBL 后 screen AO 不应压暗 direct/emissive。
 
