@@ -18,6 +18,18 @@ namespace rmRenderer
     inline constexpr uint32_t MaxSamplerTableSize = 32;
     inline constexpr int32_t InvalidMaterialIndex = -1;
 
+    enum class MaterialAlphaMode : uint32_t
+    {
+        Opaque = 0,
+        Mask = 1,
+        Blend = 2,
+    };
+
+    enum MaterialRenderFlagBits : uint32_t
+    {
+        MaterialRenderFlagDoubleSided = 1u << 0u,
+    };
+
     using MeshHandle = uint32_t;
     using RenderableHandle = uint32_t;
     inline constexpr MeshHandle InvalidMeshHandle = std::numeric_limits<MeshHandle>::max();
@@ -37,6 +49,9 @@ namespace rmRenderer
         float metallicFactor = 0.0f;
         float roughnessFactor = 1.0f;
         float occlusionStrength = 1.0f;
+        float alphaCutoff = 0.5f;
+        MaterialAlphaMode alphaMode = MaterialAlphaMode::Opaque;
+        bool doubleSided = false;
 
         Texture baseColorTexture;
         Texture metallicRoughnessTexture;

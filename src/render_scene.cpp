@@ -29,7 +29,8 @@ namespace
 
     static_assert(sizeof(GlobalMaterialTableItem) == 96, "Material table item must match GLSL std430 stride.");
     static_assert(alignof(GlobalMaterialTableItem) == 16, "Material table item must be 16-byte aligned.");
-
+    static_assert(offsetof(GlobalMaterialTableItem, materialFactors) == 16);
+    static_assert(offsetof(GlobalMaterialTableItem, textureFlags) == 80);
     bool hasTexture(const rmRenderer::Texture &texture)
     {
         return texture.imageIndex >= 0;
@@ -280,6 +281,7 @@ namespace rmRenderer
         input.meshLods = meshLods;
         input.submeshes = submeshes;
         input.renderables = renderables;
+        input.materials = materials;
         input.materialTableBuffer = materialTableBuffer.buffer;
         input.materialTableBufferSize = materialTableBufferSize;
         input.images = gpuImages;
@@ -557,7 +559,7 @@ namespace rmRenderer
                 material.metallicFactor,
                 material.roughnessFactor,
                 material.occlusionStrength,
-                0.0f);
+                material.alphaCutoff);
             item.textureIndices0 = glm::uvec4(
                 resolveTextureIndex(material.baseColorTexture, defaultWhiteTexture),
                 resolveSamplerIndex(material.baseColorTexture, defaultWhiteTexture),
@@ -573,7 +575,15 @@ namespace rmRenderer
                 resolveSamplerIndex(material.occlusionTexture, defaultWhiteTexture),
                 0u,
                 0u);
-            item.textureFlags = glm::uvec4(textureFlags, 0u, 0u, 0u);
+            const uint32_t renderFlags =
+                material.doubleSided
+                    ? rmRenderer::MaterialRenderFlagDoubleSided
+                    : 0u;
+            item.textureFlags = glm::uvec4(
+                textureFlags,
+                static_cast<uint32_t>(material.alphaMode),
+                renderFlags,
+                0u);
             materialTable[index] = item;
 
             LOG_MATERIAL_TRACE(

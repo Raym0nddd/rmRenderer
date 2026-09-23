@@ -81,8 +81,10 @@ namespace rmRenderer
 
         // Test scenes
         bool setupTestSceneAntiAliasing();
+        bool setupTestSceneAlphaBlendMode();
         bool setupTestSceneSponzaAtrium();
         bool setupTestSceneSimpleHelmet();
+        bool setupTestSceneTransparencyShowcase();
 
         bool isWindowInitialized = false;
         bool isInputInitialized = false;

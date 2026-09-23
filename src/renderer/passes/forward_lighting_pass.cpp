@@ -9,6 +9,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace rmRenderer
@@ -19,8 +20,9 @@ namespace rmRenderer
         allocator = setupInfo.allocator;
         frameCount = setupInfo.frameCount;
         renderingConfig = setupInfo.renderingConfig;
-        renderSceneInput = setupInfo.renderSceneInput;
+        transparentRenderingConfig = setupInfo.transparentRenderingConfig;
         iblResource = setupInfo.iblResource;
+        materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
         shadowDescriptorSetLayout = setupInfo.shadowDescriptorSetLayout;
 
@@ -36,16 +38,22 @@ namespace rmRenderer
             renderingConfig.depthAttachmentFormat !=
                 vk::Format::eUndefined,
             "ForwardLightingPass requires a valid depth format.");
-        RM_ASSERT(renderSceneInput.vertexBuffer, "ForwardLightingPass requires a valid scene vertex buffer.");
-        RM_ASSERT(renderSceneInput.indexBuffer, "ForwardLightingPass requires a valid scene index buffer.");
-        RM_ASSERT(renderSceneInput.materialTableBuffer, "ForwardLightingPass requires a valid material table buffer.");
+        RM_ASSERT(
+            !transparentRenderingConfig.colorAttachmentFormats.empty() &&
+                transparentRenderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid transparent color attachment format.");
+        RM_ASSERT(
+            transparentRenderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid transparent depth format.");
+        RM_ASSERT(materialDescriptorSetLayout, "ForwardLightingPass requires a material descriptor set layout.");
         RM_ASSERT(lightDescriptorSetLayout, "ForwardLightingPass requires a light descriptor set layout.");
         RM_ASSERT(shadowDescriptorSetLayout, "ForwardLightingPass requires a shadow descriptor set layout.");
 
         createFrameData();
         createDescriptorSetLayouts();
         createDescriptorPoolAndSets();
-        writeGlobalDescriptors();
         writeFrameDataDescriptors();
         writeIBLDescriptors();
 
@@ -59,7 +67,7 @@ namespace rmRenderer
         auto [aoSamplerResult, aoSampler] = device.createSampler(aoSamplerInfo);
         VK_CHECK(aoSamplerResult);
         ambientOcclusionSampler = aoSampler;
-        createPipeline();
+        createPipelines();
     }
 
     void ForwardLightingPass::updateFrameData(
@@ -91,13 +99,15 @@ namespace rmRenderer
             sizeof(UBOData)));
     }
 
-    void ForwardLightingPass::record(const RecordInfo &recordInfo)
+    void ForwardLightingPass::recordOpaque(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || !pipeline ||
+        if (!recordInfo.commandBuffer || !opaquePipeline || !maskPipeline ||
             recordInfo.frameIndex >= frames.size() ||
+            !recordInfo.materialDescriptorSet ||
             !recordInfo.lightDescriptorSet ||
             !recordInfo.shadowDescriptorSet ||
-            !recordInfo.ambientOcclusion)
+            !recordInfo.ambientOcclusion || !recordInfo.scene ||
+            !recordInfo.opaqueDraws || !recordInfo.maskedDraws)
         {
             RM_ASSERT(false, "ForwardLightingPass received invalid record state.");
             return;
@@ -109,81 +119,106 @@ namespace rmRenderer
             "Forward.Opaque",
             DebugLabelColor::Forward);
 
-        const vk::PipelineLayout pipelineLayout = pipeline.getLayout();
-        recordInfo.commandBuffer.bindPipeline(
-            vk::PipelineBindPoint::eGraphics,
-            pipeline.getPipeline());
         recordInfo.commandBuffer.bindVertexBuffers(
             0,
-            renderSceneInput.vertexBuffer,
+            recordInfo.scene->vertexBuffer,
             vk::DeviceSize{0});
         recordInfo.commandBuffer.bindIndexBuffer(
-            renderSceneInput.indexBuffer,
+            recordInfo.scene->indexBuffer,
             0,
-            renderSceneInput.indexType);
+            recordInfo.scene->indexType);
 
         updateAmbientOcclusionDescriptor(
             recordInfo.frameIndex,
             recordInfo.ambientOcclusion);
-        const std::array descriptorSets = {
-            frames[recordInfo.frameIndex].descriptorSet,
-            globalDescriptorSet,
-            iblDescriptorSet,
-            recordInfo.lightDescriptorSet,
-            recordInfo.shadowDescriptorSet,
-            ambientOcclusionDescriptorSets[recordInfo.frameIndex],
-        };
-        recordInfo.commandBuffer.bindDescriptorSets(
+
+        recordInfo.commandBuffer.bindPipeline(
             vk::PipelineBindPoint::eGraphics,
-            pipelineLayout,
-            0,
-            descriptorSets,
-            {});
+            opaquePipeline.getPipeline());
+        bindSceneResources(
+            recordInfo.commandBuffer,
+            opaquePipeline.getLayout(),
+            recordInfo.frameIndex,
+            recordInfo.materialDescriptorSet,
+            recordInfo.lightDescriptorSet,
+            recordInfo.shadowDescriptorSet);
+        recordDrawBucket(
+            recordInfo.commandBuffer,
+            opaquePipeline.getLayout(),
+            *recordInfo.opaqueDraws);
 
-        for (const Renderable &renderable : renderSceneInput.renderables)
-        {
-            if (!renderable.visible || renderable.mesh >= renderSceneInput.meshes.size())
-            {
-                continue;
-            }
-
-            const Mesh &mesh = renderSceneInput.meshes[renderable.mesh];
-            if (mesh.lodCount == 0 || mesh.firstLod >= renderSceneInput.meshLods.size())
-            {
-                continue;
-            }
-            const MeshLod &lod = renderSceneInput.meshLods[mesh.firstLod];
-
-            PushConstants pushConstants{};
-            pushConstants.model = renderable.worldTransform;
-            for (uint32_t submeshOffset = 0; submeshOffset < lod.submeshCount; ++submeshOffset)
-            {
-                const uint32_t submeshIndex = lod.firstSubmesh + submeshOffset;
-                if (submeshIndex >= renderSceneInput.submeshes.size())
-                {
-                    continue;
-                }
-
-                const Submesh &submesh = renderSceneInput.submeshes[submeshIndex];
-                pushConstants.materialIndex = submesh.materialIndex;
-                recordInfo.commandBuffer.pushConstants(
-                    pipelineLayout,
-                    vk::ShaderStageFlagBits::eVertex | vk::ShaderStageFlagBits::eFragment,
-                    0,
-                    sizeof(PushConstants),
-                    &pushConstants);
-                recordInfo.commandBuffer.drawIndexed(
-                    submesh.indexCount,
-                    1,
-                    submesh.firstIndex,
-                    submesh.vertexOffset,
-                    0);
-            }
-        }
+        recordInfo.commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            maskPipeline.getPipeline());
+        bindSceneResources(
+            recordInfo.commandBuffer,
+            maskPipeline.getLayout(),
+            recordInfo.frameIndex,
+            recordInfo.materialDescriptorSet,
+            recordInfo.lightDescriptorSet,
+            recordInfo.shadowDescriptorSet);
+        recordDrawBucket(
+            recordInfo.commandBuffer,
+            maskPipeline.getLayout(),
+            *recordInfo.maskedDraws);
     }
 
-    void ForwardLightingPass::rebuildPipeline(
-        const PipelineRenderingConfig &newRenderingConfig)
+    void ForwardLightingPass::recordTransparent(
+        const TransparentRecordInfo &recordInfo)
+    {
+        if (!recordInfo.commandBuffer || !transparentPipeline ||
+            recordInfo.frameIndex >= frames.size() ||
+            !recordInfo.materialDescriptorSet ||
+            !recordInfo.lightDescriptorSet ||
+            !recordInfo.shadowDescriptorSet ||
+            !recordInfo.ambientOcclusion || !recordInfo.scene)
+        {
+            RM_ASSERT(false, "ForwardLightingPass received invalid transparent record state.");
+            return;
+        }
+
+        if (recordInfo.draws.empty())
+        {
+            return;
+        }
+
+        ScopedDebugLabel passLabel(
+            VulkanManager::getInstance().getDebugUtils(),
+            recordInfo.commandBuffer,
+            "Forward.TransparentSorted",
+            DebugLabelColor::Forward);
+
+        recordInfo.commandBuffer.bindVertexBuffers(
+            0,
+            recordInfo.scene->vertexBuffer,
+            vk::DeviceSize{0});
+        recordInfo.commandBuffer.bindIndexBuffer(
+            recordInfo.scene->indexBuffer,
+            0,
+            recordInfo.scene->indexType);
+
+        updateAmbientOcclusionDescriptor(
+            recordInfo.frameIndex,
+            recordInfo.ambientOcclusion);
+        recordInfo.commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            transparentPipeline.getPipeline());
+        bindSceneResources(
+            recordInfo.commandBuffer,
+            transparentPipeline.getLayout(),
+            recordInfo.frameIndex,
+            recordInfo.materialDescriptorSet,
+            recordInfo.lightDescriptorSet,
+            recordInfo.shadowDescriptorSet);
+        recordDrawItems(
+            recordInfo.commandBuffer,
+            transparentPipeline.getLayout(),
+            recordInfo.draws);
+    }
+
+    void ForwardLightingPass::rebuildPipelines(
+        const PipelineRenderingConfig &newRenderingConfig,
+        const PipelineRenderingConfig &newTransparentRenderingConfig)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -195,19 +230,36 @@ namespace rmRenderer
                 vk::Format::eUndefined,
             "ForwardLightingPass requires a valid depth format.");
 
-        if (renderingConfig == newRenderingConfig && pipeline)
+        RM_ASSERT(
+            !newTransparentRenderingConfig.colorAttachmentFormats.empty() &&
+                newTransparentRenderingConfig.colorAttachmentFormats[0] !=
+                    vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid transparent color attachment format.");
+        RM_ASSERT(
+            newTransparentRenderingConfig.depthAttachmentFormat !=
+                vk::Format::eUndefined,
+            "ForwardLightingPass requires a valid transparent depth format.");
+
+        if (renderingConfig == newRenderingConfig &&
+            transparentRenderingConfig == newTransparentRenderingConfig &&
+            opaquePipeline && maskPipeline && transparentPipeline)
         {
             return;
         }
 
         renderingConfig = newRenderingConfig;
-        pipeline.cleanup();
-        createPipeline();
+        transparentRenderingConfig = newTransparentRenderingConfig;
+        opaquePipeline.cleanup();
+        maskPipeline.cleanup();
+        transparentPipeline.cleanup();
+        createPipelines();
     }
 
     void ForwardLightingPass::cleanup()
     {
-        pipeline.cleanup();
+        transparentPipeline.cleanup();
+        maskPipeline.cleanup();
+        opaquePipeline.cleanup();
 
         if (device && ambientOcclusionSampler)
         {
@@ -220,7 +272,6 @@ namespace rmRenderer
             device.destroyDescriptorPool(descriptorPool);
         }
         descriptorPool = nullptr;
-        globalDescriptorSet = nullptr;
         iblDescriptorSet = nullptr;
         ambientOcclusionDescriptorSets.clear();
         ambientOcclusionDescriptorViews.clear();
@@ -237,14 +288,9 @@ namespace rmRenderer
         {
             device.destroyDescriptorSetLayout(uboDescriptorSetLayout);
         }
-        if (device && globalDescriptorSetLayout)
-        {
-            device.destroyDescriptorSetLayout(globalDescriptorSetLayout);
-        }
         iblDescriptorSetLayout = nullptr;
         ambientOcclusionDescriptorSetLayout = nullptr;
         uboDescriptorSetLayout = nullptr;
-        globalDescriptorSetLayout = nullptr;
 
         for (FrameData &frame : frames)
         {
@@ -260,11 +306,12 @@ namespace rmRenderer
         }
         frames.clear();
 
-        renderSceneInput = {};
         iblResource = {};
+        materialDescriptorSetLayout = nullptr;
         lightDescriptorSetLayout = nullptr;
         shadowDescriptorSetLayout = nullptr;
         renderingConfig = {};
+        transparentRenderingConfig = {};
         frameCount = 0;
         allocator = nullptr;
         device = nullptr;
@@ -294,36 +341,6 @@ namespace rmRenderer
 
     void ForwardLightingPass::createDescriptorSetLayouts()
     {
-        std::array<vk::DescriptorBindingFlags, 3> bindingFlags{};
-        bindingFlags.fill(vk::DescriptorBindingFlagBits::ePartiallyBound);
-        vk::DescriptorSetLayoutBindingFlagsCreateInfo bindingFlagsInfo{};
-        bindingFlagsInfo.setBindingFlags(bindingFlags);
-
-        std::array<vk::DescriptorSetLayoutBinding, 3> globalBindings{};
-        globalBindings[0]
-            .setBinding(0)
-            .setDescriptorType(vk::DescriptorType::eStorageBuffer)
-            .setDescriptorCount(1)
-            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
-        globalBindings[1]
-            .setBinding(1)
-            .setDescriptorType(vk::DescriptorType::eSampledImage)
-            .setDescriptorCount(MaxTextureTableSize)
-            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
-        globalBindings[2]
-            .setBinding(2)
-            .setDescriptorType(vk::DescriptorType::eSampler)
-            .setDescriptorCount(MaxSamplerTableSize)
-            .setStageFlags(vk::ShaderStageFlagBits::eFragment);
-
-        vk::DescriptorSetLayoutCreateInfo globalLayoutInfo{};
-        globalLayoutInfo.setBindings(globalBindings)
-            .setPNext(&bindingFlagsInfo);
-        auto [globalResult, globalLayout] =
-            device.createDescriptorSetLayout(globalLayoutInfo);
-        VK_CHECK(globalResult);
-        globalDescriptorSetLayout = globalLayout;
-
         vk::DescriptorSetLayoutBinding uboBinding{};
         uboBinding.setBinding(0)
             .setDescriptorType(vk::DescriptorType::eUniformBuffer)
@@ -369,9 +386,6 @@ namespace rmRenderer
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
         debugUtils.setObjectName(
-            globalDescriptorSetLayout,
-            "Forward.Global.DescriptorSetLayout");
-        debugUtils.setObjectName(
             uboDescriptorSetLayout,
             "Forward.UBO.DescriptorSetLayout");
         debugUtils.setObjectName(
@@ -386,18 +400,6 @@ namespace rmRenderer
     {
         const std::array poolSizes = {
             vk::DescriptorPoolSize{
-                vk::DescriptorType::eStorageBuffer,
-                1,
-            },
-            vk::DescriptorPoolSize{
-                vk::DescriptorType::eSampledImage,
-                MaxTextureTableSize,
-            },
-            vk::DescriptorPoolSize{
-                vk::DescriptorType::eSampler,
-                MaxSamplerTableSize,
-            },
-            vk::DescriptorPoolSize{
                 vk::DescriptorType::eUniformBuffer,
                 frameCount,
             },
@@ -409,16 +411,14 @@ namespace rmRenderer
 
         vk::DescriptorPoolCreateInfo poolInfo{};
         poolInfo.setPoolSizes(poolSizes)
-            .setMaxSets(frameCount * 2 + 2);
+            .setMaxSets(frameCount * 2 + 1);
         auto [poolResult, createdPool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolResult);
         descriptorPool = createdPool;
 
-        // Allocate descriptor sets for global resources, per-frame UBOs,
-        // IBL resources, and per-frame ambient occlusion resources
+        // Allocate per-frame UBO, IBL, and per-frame ambient occlusion sets.
         std::vector<vk::DescriptorSetLayout> setLayouts;
-        setLayouts.reserve(frameCount * 2 + 2);
-        setLayouts.push_back(globalDescriptorSetLayout);
+        setLayouts.reserve(frameCount * 2 + 1);
         setLayouts.insert(
             setLayouts.end(),
             frameCount,
@@ -436,21 +436,19 @@ namespace rmRenderer
             device.allocateDescriptorSets(allocateInfo);
         VK_CHECK(allocateResult);
 
-        globalDescriptorSet = descriptorSets.front();
         for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         {
-            frames[frameIndex].descriptorSet = descriptorSets[frameIndex + 1];
+            frames[frameIndex].descriptorSet = descriptorSets[frameIndex];
         }
-        iblDescriptorSet = descriptorSets[frameCount + 1];
+        iblDescriptorSet = descriptorSets[frameCount];
         ambientOcclusionDescriptorSets.assign(
-            descriptorSets.begin() + frameCount + 2,
+            descriptorSets.begin() + frameCount + 1,
             descriptorSets.end());
         ambientOcclusionDescriptorViews.assign(frameCount, nullptr);
 
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
         debugUtils.setObjectName(descriptorPool, "Forward.DescriptorPool");
-        debugUtils.setObjectName(globalDescriptorSet, "Forward.Global.DescriptorSet");
         debugUtils.setObjectName(iblDescriptorSet, "Forward.IBL.DescriptorSet");
         for (uint32_t frameIndex = 0; frameIndex < frameCount; ++frameIndex)
         {
@@ -463,55 +461,6 @@ namespace rmRenderer
             debugUtils.setObjectName(
                 ambientOcclusionDescriptorSets[frameIndex],
                 "Forward.AO.DescriptorSet[" + std::to_string(frameIndex) + "]");
-        }
-    }
-
-    void ForwardLightingPass::writeGlobalDescriptors()
-    {
-        vk::DescriptorBufferInfo materialBufferInfo{};
-        materialBufferInfo.setBuffer(renderSceneInput.materialTableBuffer)
-            .setOffset(0)
-            .setRange(renderSceneInput.materialTableBufferSize);
-        vk::WriteDescriptorSet materialWrite{};
-        materialWrite.setDstSet(globalDescriptorSet)
-            .setDstBinding(0)
-            .setDescriptorType(vk::DescriptorType::eStorageBuffer)
-            .setBufferInfo(materialBufferInfo);
-        device.updateDescriptorSets(materialWrite, {});
-
-        RM_ASSERT(
-            renderSceneInput.images.size() <= MaxTextureTableSize,
-            "Scene textures exceed the global texture table capacity.");
-        for (uint32_t imageIndex = 0; imageIndex < renderSceneInput.images.size(); ++imageIndex)
-        {
-            vk::DescriptorImageInfo imageInfo{};
-            imageInfo.setImageView(renderSceneInput.images[imageIndex].imageView)
-                .setImageLayout(vk::ImageLayout::eShaderReadOnlyOptimal);
-            vk::WriteDescriptorSet imageWrite{};
-            imageWrite.setDstSet(globalDescriptorSet)
-                .setDstBinding(1)
-                .setDstArrayElement(imageIndex)
-                .setDescriptorType(vk::DescriptorType::eSampledImage)
-                .setImageInfo(imageInfo);
-            device.updateDescriptorSets(imageWrite, {});
-        }
-
-        RM_ASSERT(
-            renderSceneInput.samplers.size() <= MaxSamplerTableSize,
-            "Scene samplers exceed the global sampler table capacity.");
-        for (uint32_t samplerIndex = 0;
-             samplerIndex < renderSceneInput.samplers.size();
-             ++samplerIndex)
-        {
-            vk::DescriptorImageInfo samplerInfo{};
-            samplerInfo.setSampler(renderSceneInput.samplers[samplerIndex].sampler);
-            vk::WriteDescriptorSet samplerWrite{};
-            samplerWrite.setDstSet(globalDescriptorSet)
-                .setDstBinding(2)
-                .setDstArrayElement(samplerIndex)
-                .setDescriptorType(vk::DescriptorType::eSampler)
-                .setImageInfo(samplerInfo);
-            device.updateDescriptorSets(samplerWrite, {});
         }
     }
 
@@ -607,11 +556,123 @@ namespace rmRenderer
         ambientOcclusionDescriptorViews[frameIndex] = ambientOcclusion.imageView;
     }
 
-    void ForwardLightingPass::createPipeline()
+    void ForwardLightingPass::bindSceneResources(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout pipelineLayout,
+        uint32_t frameIndex,
+        vk::DescriptorSet materialDescriptorSet,
+        vk::DescriptorSet lightDescriptorSet,
+        vk::DescriptorSet shadowDescriptorSet)
+    {
+        const std::array descriptorSets = {
+            frames[frameIndex].descriptorSet,
+            materialDescriptorSet,
+            iblDescriptorSet,
+            lightDescriptorSet,
+            shadowDescriptorSet,
+            ambientOcclusionDescriptorSets[frameIndex],
+        };
+        commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            pipelineLayout,
+            0,
+            descriptorSets,
+            {});
+    }
+
+    void ForwardLightingPass::recordDrawBucket(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout pipelineLayout,
+        const SceneDrawBucket &drawBucket)
+    {
+        if (!drawBucket.oneSided.empty())
+        {
+            recordDrawItems(
+                commandBuffer,
+                pipelineLayout,
+                drawBucket.oneSided);
+        }
+
+        if (!drawBucket.doubleSided.empty())
+        {
+            recordDrawItems(
+                commandBuffer,
+                pipelineLayout,
+                drawBucket.doubleSided);
+        }
+    }
+
+    void ForwardLightingPass::recordDrawItems(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout pipelineLayout,
+        std::span<const SceneDrawItem> drawItems)
+    {
+        std::optional<bool> currentDoubleSided;
+        for (const SceneDrawItem &drawItem : drawItems)
+        {
+            if (!currentDoubleSided ||
+                *currentDoubleSided != drawItem.doubleSided)
+            {
+                commandBuffer.setCullMode(
+                    drawItem.doubleSided
+                        ? vk::CullModeFlags{}
+                        : vk::CullModeFlags(
+                              vk::CullModeFlagBits::eBack));
+                currentDoubleSided = drawItem.doubleSided;
+            }
+
+            const PushConstants pushConstants{
+                .model = drawItem.model,
+                .materialIndex = drawItem.materialIndex,
+            };
+            commandBuffer.pushConstants(
+                pipelineLayout,
+                vk::ShaderStageFlagBits::eVertex |
+                    vk::ShaderStageFlagBits::eFragment,
+                0,
+                sizeof(PushConstants),
+                &pushConstants);
+            commandBuffer.drawIndexed(
+                drawItem.indexCount,
+                1,
+                drawItem.firstIndex,
+                drawItem.vertexOffset,
+                0);
+        }
+    }
+
+    void ForwardLightingPass::createPipelines()
+    {
+        static_assert(static_cast<uint32_t>(RenderDomain::Opaque) == 0u);
+        static_assert(static_cast<uint32_t>(RenderDomain::Mask) == 1u);
+        static_assert(static_cast<uint32_t>(RenderDomain::Blend) == 2u);
+
+        createPipeline(
+            RenderDomain::Opaque,
+            renderingConfig,
+            opaquePipeline,
+            "Forward.Opaque.Pipeline");
+        createPipeline(
+            RenderDomain::Mask,
+            renderingConfig,
+            maskPipeline,
+            "Forward.Mask.Pipeline");
+        createPipeline(
+            RenderDomain::Blend,
+            transparentRenderingConfig,
+            transparentPipeline,
+            "Forward.TransparentSorted.Pipeline");
+    }
+
+    void ForwardLightingPass::createPipeline(
+        RenderDomain renderDomain,
+        const PipelineRenderingConfig &config,
+        GraphicsPipeline &outPipeline,
+        const char *debugName)
     {
         const std::array setLayouts = {
             uboDescriptorSetLayout,
-            globalDescriptorSetLayout,
+            materialDescriptorSetLayout,
             iblDescriptorSetLayout,
             lightDescriptorSetLayout,
             shadowDescriptorSetLayout,
@@ -647,6 +708,20 @@ namespace rmRenderer
             .setStage(vk::ShaderStageFlagBits::eFragment)
             .setModule(forwardFrag)
             .setPName("main");
+
+        const uint32_t renderDomainValue =
+            static_cast<uint32_t>(renderDomain);
+        const vk::SpecializationMapEntry renderDomainEntry(
+            6,
+            0,
+            sizeof(renderDomainValue));
+        vk::SpecializationInfo specializationInfo{};
+        specializationInfo
+            .setMapEntryCount(1)
+            .setPMapEntries(&renderDomainEntry)
+            .setDataSize(sizeof(renderDomainValue))
+            .setPData(&renderDomainValue);
+        shaderStages[1].setPSpecializationInfo(&specializationInfo);
 
         vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
         vk::VertexInputBindingDescription bindingDescription{};
@@ -684,6 +759,7 @@ namespace rmRenderer
         const std::array dynamicStates = {
             vk::DynamicState::eViewport,
             vk::DynamicState::eScissor,
+            vk::DynamicState::eCullMode,
         };
         vk::PipelineDynamicStateCreateInfo dynamicState{};
         dynamicState.setDynamicStates(dynamicStates);
@@ -696,7 +772,7 @@ namespace rmRenderer
         rasterizer.setDepthClampEnable(false)
             .setRasterizerDiscardEnable(false)
             .setPolygonMode(vk::PolygonMode::eFill)
-            .setCullMode(vk::CullModeFlagBits::eNone)
+            .setCullMode(vk::CullModeFlagBits::eBack)
             .setFrontFace(vk::FrontFace::eCounterClockwise)
             .setDepthBiasEnable(false)
             .setLineWidth(1.0f);
@@ -704,11 +780,11 @@ namespace rmRenderer
         vk::PipelineMultisampleStateCreateInfo multisampling{};
         multisampling.setSampleShadingEnable(false)
             .setRasterizationSamples(
-                renderingConfig.rasterizationSamples);
+                config.rasterizationSamples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(true)
+            .setDepthWriteEnable(renderDomain != RenderDomain::Blend)
             .setDepthCompareOp(vk::CompareOp::eLess)
             .setDepthBoundsTestEnable(false)
             .setStencilTestEnable(false);
@@ -720,10 +796,21 @@ namespace rmRenderer
                 vk::ColorComponentFlagBits::eG |
                 vk::ColorComponentFlagBits::eB |
                 vk::ColorComponentFlagBits::eA)
-            .setBlendEnable(false);
+            .setBlendEnable(renderDomain == RenderDomain::Blend);
+
+        if (renderDomain == RenderDomain::Blend)
+        {
+            colorBlendAttachment
+                .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+                .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+                .setColorBlendOp(vk::BlendOp::eAdd)
+                .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+                .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+                .setAlphaBlendOp(vk::BlendOp::eAdd);
+        }
 
         const std::vector<vk::Format> &colorFormats =
-            renderingConfig.colorAttachmentFormats;
+            config.colorAttachmentFormats;
         std::vector<vk::PipelineColorBlendAttachmentState>
             colorBlendAttachments(
                 colorFormats.size(),
@@ -738,10 +825,10 @@ namespace rmRenderer
         vk::PipelineRenderingCreateInfo renderingInfo{};
         renderingInfo.setColorAttachmentFormats(colorFormats)
             .setDepthAttachmentFormat(
-                renderingConfig.depthAttachmentFormat)
+                config.depthAttachmentFormat)
             .setStencilAttachmentFormat(
-                renderingConfig.stencilAttachmentFormat)
-            .setViewMask(renderingConfig.viewMask);
+                config.stencilAttachmentFormat)
+            .setViewMask(config.viewMask);
 
         vk::GraphicsPipelineCreateInfo pipelineInfo{};
         pipelineInfo.setStages(shaderStages)
@@ -764,8 +851,10 @@ namespace rmRenderer
 
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
-        debugUtils.setObjectName(pipelineLayout, "Forward.PipelineLayout");
-        debugUtils.setObjectName(createdPipeline, "Forward.Pipeline");
-        pipeline.adopt(device, createdPipeline, pipelineLayout);    // Adopt the created pipeline and layout into the GraphicsPipeline wrapper
+        debugUtils.setObjectName(
+            pipelineLayout,
+            std::string(debugName) + ".Layout");
+        debugUtils.setObjectName(createdPipeline, debugName);
+        outPipeline.adopt(device, createdPipeline, pipelineLayout);
     }
 } // namespace rmRenderer

@@ -10,6 +10,43 @@
 
 namespace rmRenderer
 {
+    namespace
+    {
+        void setupTransparencyTestLighting(
+            LightingResources &lightResources,
+            ShadowResources &shadowResources)
+        {
+            lightResources.clearAllLights();
+
+            DirectionalLight sunLight{};
+            sunLight.direction = glm::normalize(glm::vec3(-0.45f, -1.0f, -0.3f));
+            sunLight.intensity = 3.0f;
+            sunLight.color = glm::vec3(1.0f, 0.97f, 0.92f);
+            sunLight.shadow.enabled = true;
+            sunLight.shadow.type = ShadowType::CSM;
+            sunLight.shadow.resolution = 2048;
+            sunLight.shadow.cascadeCount = MaxShadowCascades;
+            sunLight.shadow.depthBias = 0.0015f;
+            sunLight.shadow.normalBias = 0.01f;
+            lightResources.addDirectionalLight(sunLight);
+
+            PointLight fillLight{};
+            fillLight.position = glm::vec3(0.0f, 7.0f, 6.0f);
+            fillLight.intensity = 220.0f;
+            fillLight.color = glm::vec3(0.78f, 0.88f, 1.0f);
+            fillLight.range = 20.0f;
+            fillLight.shadow.enabled = false;
+            lightResources.addPointLight(fillLight);
+
+            shadowResources.rebuildShadowData(
+                lightResources.getMutableDirectionalLights(),
+                lightResources.getMutablePointLights(),
+                lightResources.getMutableSpotLights());
+            lightResources.rebuildGPUData();
+            lightResources.uploadGPUData();
+        }
+    }
+
     bool App::setupTestSceneAntiAliasing()
     {
         VulkanManager &vulkanManager = VulkanManager::getInstance();
@@ -281,6 +318,310 @@ namespace rmRenderer
             lightResources.getMutableSpotLights());
         lightResources.rebuildGPUData();
         lightResources.uploadGPUData();
+        return true;
+    }
+
+    bool App::setupTestSceneAlphaBlendMode()
+    {
+        VulkanManager &vulkanManager = VulkanManager::getInstance();
+        renderScene.init(
+            vulkanManager.getDevice(),
+            vulkanManager.getAllocator(),
+            UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+
+        RenderAssetData assetData{};
+        if (!GltfLoader::loadGltfModel(
+                "assets/AlphaBlendModeTest/AlphaBlendModeTest.glb",
+                assetData))
+        {
+            return false;
+        }
+
+        // The upstream model spans roughly y = [-0.1, 2.3]. Center it on the
+        // renderer's current y = 4 camera target without changing its scale.
+        const glm::mat4 sceneTransform = glm::translate(
+            glm::mat4(1.0f),
+            glm::vec3(0.0f, 2.8f, 0.0f));
+        for (RenderableData &renderable : assetData.renderables)
+        {
+            renderable.worldTransform = sceneTransform * renderable.worldTransform;
+        }
+
+        if (!renderScene.addRenderAsset(std::move(assetData)) ||
+            !renderScene.uploadPendingResources())
+        {
+            return false;
+        }
+
+        setupTransparencyTestLighting(lightResources, shadowResources);
+        return true;
+    }
+
+    bool App::setupTestSceneTransparencyShowcase()
+    {
+        VulkanManager &vulkanManager = VulkanManager::getInstance();
+        renderScene.init(
+            vulkanManager.getDevice(),
+            vulkanManager.getAllocator(),
+            UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+
+        RenderAssetData assetData{};
+
+        auto addMaterial = [&assetData](
+                               const glm::vec4 &baseColor,
+                               MaterialAlphaMode alphaMode,
+                               float alphaCutoff,
+                               bool doubleSided) -> int32_t
+        {
+            const int32_t materialIndex = static_cast<int32_t>(assetData.materials.size());
+            PBRMaterial material{};
+            material.baseColorFactor = baseColor;
+            material.metallicFactor = 0.0f;
+            material.roughnessFactor = 0.58f;
+            material.alphaMode = alphaMode;
+            material.alphaCutoff = alphaCutoff;
+            material.doubleSided = doubleSided;
+            assetData.materials.push_back(material);
+            return materialIndex;
+        };
+
+        const int32_t groundMaterialIndex = addMaterial(
+            glm::vec4(0.10f, 0.12f, 0.15f, 1.0f),
+            MaterialAlphaMode::Opaque,
+            0.5f,
+            false);
+        const int32_t backdropMaterialIndex = addMaterial(
+            glm::vec4(0.018f, 0.024f, 0.035f, 1.0f),
+            MaterialAlphaMode::Opaque,
+            0.5f,
+            false);
+        const int32_t occluderMaterialIndex = addMaterial(
+            glm::vec4(0.82f, 0.86f, 0.92f, 1.0f),
+            MaterialAlphaMode::Opaque,
+            0.5f,
+            false);
+
+        const int32_t redBlendMaterialIndex = addMaterial(
+            glm::vec4(0.95f, 0.08f, 0.06f, 0.42f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+        const int32_t greenBlendMaterialIndex = addMaterial(
+            glm::vec4(0.08f, 0.92f, 0.20f, 0.42f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+        const int32_t blueBlendMaterialIndex = addMaterial(
+            glm::vec4(0.06f, 0.22f, 0.98f, 0.42f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+        const int32_t cyanBlendMaterialIndex = addMaterial(
+            glm::vec4(0.05f, 0.90f, 0.92f, 0.30f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+        const int32_t magentaBlendMaterialIndex = addMaterial(
+            glm::vec4(0.92f, 0.08f, 0.82f, 0.52f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+        const int32_t yellowBlendMaterialIndex = addMaterial(
+            glm::vec4(0.95f, 0.78f, 0.06f, 0.68f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            true);
+
+        // Constant-alpha cards make the expected alpha-mode result independent
+        // of texture sampling: visible, discarded, visible, half-transparent.
+        const int32_t opaqueAlphaZeroMaterialIndex = addMaterial(
+            glm::vec4(0.05f, 0.85f, 0.95f, 0.0f),
+            MaterialAlphaMode::Opaque,
+            0.5f,
+            false);
+        const int32_t maskBelowCutoffMaterialIndex = addMaterial(
+            glm::vec4(0.95f, 0.08f, 0.08f, 0.49f),
+            MaterialAlphaMode::Mask,
+            0.5f,
+            false);
+        const int32_t maskAboveCutoffMaterialIndex = addMaterial(
+            glm::vec4(0.08f, 0.95f, 0.12f, 0.51f),
+            MaterialAlphaMode::Mask,
+            0.5f,
+            false);
+        const int32_t blendHalfMaterialIndex = addMaterial(
+            glm::vec4(0.95f, 0.72f, 0.08f, 0.5f),
+            MaterialAlphaMode::Blend,
+            0.5f,
+            false);
+
+        auto addMesh = [&assetData](MeshData &&mesh) -> uint32_t
+        {
+            const uint32_t meshIndex = static_cast<uint32_t>(assetData.meshes.size());
+            assetData.meshes.push_back(std::move(mesh));
+            return meshIndex;
+        };
+
+        const uint32_t groundMeshIndex = addMesh(GeometryFactory::createPlane(
+            glm::vec2(18.0f, 14.0f),
+            GeometryFactory::PlaneOrientation::XZ,
+            groundMaterialIndex));
+        const uint32_t backdropMeshIndex = addMesh(GeometryFactory::createBox(
+            glm::vec3(18.0f, 9.0f, 0.2f),
+            backdropMaterialIndex));
+        const uint32_t occluderMeshIndex = addMesh(GeometryFactory::createBox(
+            glm::vec3(0.75f, 5.2f, 0.7f),
+            occluderMaterialIndex));
+        const uint32_t redPanelMeshIndex = addMesh(GeometryFactory::createPlane(
+            glm::vec2(4.6f),
+            GeometryFactory::PlaneOrientation::XY,
+            redBlendMaterialIndex));
+        const uint32_t greenPanelMeshIndex = addMesh(GeometryFactory::createPlane(
+            glm::vec2(4.6f),
+            GeometryFactory::PlaneOrientation::XY,
+            greenBlendMaterialIndex));
+        const uint32_t bluePanelMeshIndex = addMesh(GeometryFactory::createPlane(
+            glm::vec2(4.6f),
+            GeometryFactory::PlaneOrientation::XY,
+            blueBlendMaterialIndex));
+
+        const std::array<int32_t, 6> sphereMaterialIndices = {
+            redBlendMaterialIndex,
+            greenBlendMaterialIndex,
+            blueBlendMaterialIndex,
+            cyanBlendMaterialIndex,
+            magentaBlendMaterialIndex,
+            yellowBlendMaterialIndex,
+        };
+        std::array<uint32_t, 6> sphereMeshIndices{};
+        for (uint32_t index = 0; index < sphereMaterialIndices.size(); ++index)
+        {
+            sphereMeshIndices[index] = addMesh(GeometryFactory::createUVSphere(
+                0.58f,
+                32,
+                16,
+                sphereMaterialIndices[index]));
+        }
+        const uint32_t opaqueSphereMeshIndex = addMesh(GeometryFactory::createUVSphere(
+            0.58f,
+            32,
+            16,
+            occluderMaterialIndex));
+
+        const std::array<int32_t, 4> cardMaterialIndices = {
+            opaqueAlphaZeroMaterialIndex,
+            maskBelowCutoffMaterialIndex,
+            maskAboveCutoffMaterialIndex,
+            blendHalfMaterialIndex,
+        };
+        std::array<uint32_t, 4> cardMeshIndices{};
+        for (uint32_t index = 0; index < cardMaterialIndices.size(); ++index)
+        {
+            cardMeshIndices[index] = addMesh(GeometryFactory::createBox(
+                glm::vec3(1.05f, 1.05f, 0.22f),
+                cardMaterialIndices[index]));
+        }
+
+        auto addRenderable = [&assetData](
+                                 uint32_t meshIndex,
+                                 const glm::vec3 &position,
+                                 const glm::vec3 &scale,
+                                 bool castsShadow)
+        {
+            RenderableData renderable{};
+            renderable.meshIndex = meshIndex;
+            renderable.worldTransform =
+                glm::translate(glm::mat4(1.0f), position) *
+                glm::scale(glm::mat4(1.0f), scale);
+            renderable.castsShadow = castsShadow;
+            assetData.renderables.push_back(renderable);
+        };
+
+        addRenderable(
+            groundMeshIndex,
+            glm::vec3(0.0f, 0.0f, 0.0f),
+            glm::vec3(1.0f),
+            true);
+        addRenderable(
+            backdropMeshIndex,
+            glm::vec3(0.0f, 4.5f, -4.0f),
+            glm::vec3(1.0f),
+            false);
+
+        // Camera-facing layers are ordered red -> green -> blue from far to near.
+        // The opaque bar sits between green and blue and must occlude only layers
+        // behind its depth while the front blue layer continues to blend over it.
+        addRenderable(
+            redPanelMeshIndex,
+            glm::vec3(-4.1f, 4.2f, -1.25f),
+            glm::vec3(1.0f),
+            false);
+        addRenderable(
+            greenPanelMeshIndex,
+            glm::vec3(-4.1f, 4.2f, 0.0f),
+            glm::vec3(1.0f),
+            false);
+        addRenderable(
+            occluderMeshIndex,
+            glm::vec3(-4.1f, 4.2f, 0.62f),
+            glm::vec3(1.0f),
+            true);
+        addRenderable(
+            bluePanelMeshIndex,
+            glm::vec3(-4.1f, 4.2f, 1.25f),
+            glm::vec3(1.0f),
+            false);
+
+        // Left-to-right expected card states:
+        // OPAQUE alpha=0 visible, MASK 0.49 discarded, MASK 0.51 visible,
+        // BLEND alpha=0.5 translucent.
+        for (uint32_t index = 0; index < cardMeshIndices.size(); ++index)
+        {
+            addRenderable(
+                cardMeshIndices[index],
+                glm::vec3(-6.0f + static_cast<float>(index) * 1.28f, 1.0f, 2.4f),
+                glm::vec3(1.0f),
+                true);
+        }
+
+        // Consolidated NVIDIA/Khronos-style OIT stress workload. A fixed 4x4x4
+        // lattice gives 64 intersecting shells with deterministic color/opacity;
+        // occasional opaque spheres verify depth rejection inside the cluster.
+        constexpr uint32_t sphereAxisCount = 4;
+        uint32_t sphereIndex = 0;
+        for (uint32_t z = 0; z < sphereAxisCount; ++z)
+        {
+            for (uint32_t y = 0; y < sphereAxisCount; ++y)
+            {
+                for (uint32_t x = 0; x < sphereAxisCount; ++x)
+                {
+                    const glm::vec3 position(
+                        4.2f + (static_cast<float>(x) - 1.5f) * 0.68f,
+                        4.0f + (static_cast<float>(y) - 1.5f) * 0.68f,
+                        -1.05f + static_cast<float>(z) * 0.68f);
+                    const bool opaque = sphereIndex % 11 == 0;
+                    const uint32_t meshIndex = opaque
+                        ? opaqueSphereMeshIndex
+                        : sphereMeshIndices[sphereIndex % sphereMeshIndices.size()];
+                    addRenderable(
+                        meshIndex,
+                        position,
+                        glm::vec3(1.0f),
+                        opaque);
+                    ++sphereIndex;
+                }
+            }
+        }
+
+        if (!renderScene.addRenderAsset(std::move(assetData)) ||
+            !renderScene.uploadPendingResources())
+        {
+            return false;
+        }
+
+        setupTransparencyTestLighting(lightResources, shadowResources);
         return true;
     }
 

@@ -6,8 +6,10 @@
 #include "renderer/pipeline/graphics_pipeline.hpp"
 #include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/pass_resource_binding.hpp"
+#include "renderer/scene_draw_list.hpp"
 
 #include <cstddef>
+#include <span>
 #include <vector>
 
 namespace rmRenderer
@@ -21,8 +23,9 @@ namespace rmRenderer
             VmaAllocator allocator = nullptr;
             uint32_t frameCount = 0;
             PipelineRenderingConfig renderingConfig{};
-            RenderSceneInput renderSceneInput{};
+            PipelineRenderingConfig transparentRenderingConfig{};
             IBLResource iblResource{};
+            vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
         };
@@ -31,9 +34,25 @@ namespace rmRenderer
         {
             vk::CommandBuffer commandBuffer = nullptr;
             uint32_t frameIndex = 0;
+            vk::DescriptorSet materialDescriptorSet = nullptr;
             vk::DescriptorSet lightDescriptorSet = nullptr;
             vk::DescriptorSet shadowDescriptorSet = nullptr;
             PassImageBinding ambientOcclusion;
+            const RenderSceneInput *scene = nullptr;
+            const SceneDrawBucket *opaqueDraws = nullptr;
+            const SceneDrawBucket *maskedDraws = nullptr;
+        };
+
+        struct TransparentRecordInfo
+        {
+            vk::CommandBuffer commandBuffer = nullptr;
+            uint32_t frameIndex = 0;
+            vk::DescriptorSet materialDescriptorSet = nullptr;
+            vk::DescriptorSet lightDescriptorSet = nullptr;
+            vk::DescriptorSet shadowDescriptorSet = nullptr;
+            PassImageBinding ambientOcclusion;
+            const RenderSceneInput *scene = nullptr;
+            std::span<const SceneDrawItem> draws;
         };
 
         void setup(const SetupInfo &setupInfo);
@@ -43,9 +62,11 @@ namespace rmRenderer
             const glm::mat4 &jitteredProjection,
             const glm::mat4 &currentViewProjection,
             const glm::mat4 &previousViewProjection);
-        void record(const RecordInfo &recordInfo);
-        void rebuildPipeline(
-            const PipelineRenderingConfig &renderingConfig);
+        void recordOpaque(const RecordInfo &recordInfo);
+        void recordTransparent(const TransparentRecordInfo &recordInfo);
+        void rebuildPipelines(
+            const PipelineRenderingConfig &renderingConfig,
+            const PipelineRenderingConfig &transparentRenderingConfig);
         void cleanup();
         void invalidateAmbientOcclusionDescriptorCache();
 
@@ -85,36 +106,63 @@ namespace rmRenderer
         void createFrameData();
         void createDescriptorSetLayouts();
         void createDescriptorPoolAndSets();
-        void writeGlobalDescriptors();
         void writeFrameDataDescriptors();
         void writeIBLDescriptors();
         void updateAmbientOcclusionDescriptor(
             uint32_t frameIndex,
             const PassImageBinding &ambientOcclusion);
-        void createPipeline();
+        enum class RenderDomain : uint32_t
+        {
+            Opaque = 0,
+            Mask = 1,
+            Blend = 2,
+        };
+
+        void bindSceneResources(
+            vk::CommandBuffer commandBuffer,
+            vk::PipelineLayout pipelineLayout,
+            uint32_t frameIndex,
+            vk::DescriptorSet materialDescriptorSet,
+            vk::DescriptorSet lightDescriptorSet,
+            vk::DescriptorSet shadowDescriptorSet);
+        void recordDrawBucket(
+            vk::CommandBuffer commandBuffer,
+            vk::PipelineLayout pipelineLayout,
+            const SceneDrawBucket &drawBucket);
+        void recordDrawItems(
+            vk::CommandBuffer commandBuffer,
+            vk::PipelineLayout pipelineLayout,
+            std::span<const SceneDrawItem> drawItems);
+        void createPipelines();
+        void createPipeline(
+            RenderDomain renderDomain,
+            const PipelineRenderingConfig &config,
+            GraphicsPipeline &outPipeline,
+            const char *debugName);
 
         vk::Device device = nullptr;
         VmaAllocator allocator = nullptr;
         uint32_t frameCount = 0;
         PipelineRenderingConfig renderingConfig{};
+        PipelineRenderingConfig transparentRenderingConfig{};
 
-        RenderSceneInput renderSceneInput{};
         IBLResource iblResource{};
+        vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
 
         std::vector<FrameData> frames;
-        vk::DescriptorSetLayout globalDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout uboDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout iblDescriptorSetLayout = nullptr;
         vk::DescriptorSetLayout ambientOcclusionDescriptorSetLayout = nullptr;
         vk::DescriptorPool descriptorPool = nullptr;
-        vk::DescriptorSet globalDescriptorSet = nullptr;
         vk::DescriptorSet iblDescriptorSet = nullptr;
         vk::Sampler ambientOcclusionSampler = nullptr;
         std::vector<vk::DescriptorSet> ambientOcclusionDescriptorSets;
         std::vector<vk::ImageView> ambientOcclusionDescriptorViews;
 
-        GraphicsPipeline pipeline;
+        GraphicsPipeline opaquePipeline;
+        GraphicsPipeline maskPipeline;
+        GraphicsPipeline transparentPipeline;
     };
 } // namespace rmRenderer

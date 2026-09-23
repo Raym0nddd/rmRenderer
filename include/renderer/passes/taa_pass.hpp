@@ -30,6 +30,7 @@ namespace rmRenderer
             PassImageBinding depth;
             PassImageBinding previousHistory;
             PassImageBinding previousDepth;
+            PassImageBinding reactiveMask;
             PassColorAttachmentBinding output;
             TaaSettings settings{};
             bool historyValid = false;
@@ -46,10 +47,12 @@ namespace rmRenderer
             float inverseWidth = 0.0f;
             float inverseHeight = 0.0f;
             float historyWeight = 0.0f;
+            float reactiveStrength = 0.0f;
             uint32_t historyValid = 0;
+            uint32_t padding[3]{};
         };
 
-        static_assert(sizeof(PushConstants) == 16);
+        static_assert(sizeof(PushConstants) == 32);
 
         void createDescriptorResources();
         void createInputDescriptorSets(uint32_t frameCount);
@@ -66,7 +69,7 @@ namespace rmRenderer
         vk::DescriptorSetLayout descriptorSetLayout = nullptr;
         vk::DescriptorPool descriptorPool = nullptr;
         std::vector<vk::DescriptorSet> descriptorSets;
-        std::vector<std::array<vk::ImageView, 5>> descriptorImageViews;
+        std::vector<std::array<vk::ImageView, 6>> descriptorImageViews;
 
         GraphicsPipeline pipeline;
     };

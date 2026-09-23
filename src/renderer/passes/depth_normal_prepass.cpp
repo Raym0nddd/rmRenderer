@@ -19,16 +19,19 @@ namespace rmRenderer
         frameCount = setupInfo.frameCount;
         normalFormat = setupInfo.normalFormat;
         depthFormat = setupInfo.depthFormat;
-        renderSceneInput = setupInfo.renderSceneInput;
+        materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
 
         RM_ASSERT(device && allocator, "DepthNormalPrepass requires a device and allocator.");
         RM_ASSERT(frameCount > 0, "DepthNormalPrepass requires frame resources.");
         RM_ASSERT(normalFormat != vk::Format::eUndefined, "DepthNormalPrepass requires a normal format.");
         RM_ASSERT(depthFormat != vk::Format::eUndefined, "DepthNormalPrepass requires a depth format.");
+        RM_ASSERT(
+            materialDescriptorSetLayout,
+            "DepthNormalPrepass requires the material descriptor set layout.");
 
         createFrameData();
         createDescriptors();
-        createPipeline();
+        createPipelines();
     }
 
     void DepthNormalPrepass::updateFrameData(
@@ -56,8 +59,10 @@ namespace rmRenderer
 
     void DepthNormalPrepass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || !pipeline ||
-            recordInfo.frameIndex >= frames.size())
+        if (!recordInfo.commandBuffer || !opaquePipeline || !maskPipeline ||
+            recordInfo.frameIndex >= frames.size() || !recordInfo.scene ||
+            !recordInfo.opaqueDraws || !recordInfo.maskedDraws ||
+            !recordInfo.materialDescriptorSet)
         {
             RM_ASSERT(false, "DepthNormalPrepass received invalid record state.");
             return;
@@ -69,67 +74,52 @@ namespace rmRenderer
             "AO.DepthNormalPrepass",
             DebugLabelColor::Forward);
 
-        const vk::PipelineLayout layout = pipeline.getLayout();
-        recordInfo.commandBuffer.bindPipeline(
-            vk::PipelineBindPoint::eGraphics,
-            pipeline.getPipeline());
-        recordInfo.commandBuffer.bindDescriptorSets(
-            vk::PipelineBindPoint::eGraphics,
-            layout,
-            0,
-            frames[recordInfo.frameIndex].descriptorSet,
-            {});
         recordInfo.commandBuffer.bindVertexBuffers(
             0,
-            renderSceneInput.vertexBuffer,
+            recordInfo.scene->vertexBuffer,
             vk::DeviceSize{0});
         recordInfo.commandBuffer.bindIndexBuffer(
-            renderSceneInput.indexBuffer,
+            recordInfo.scene->indexBuffer,
             0,
-            renderSceneInput.indexType);
+            recordInfo.scene->indexType);
 
-        for (const Renderable &renderable : renderSceneInput.renderables)
-        {
-            if (!renderable.visible || renderable.mesh >= renderSceneInput.meshes.size())
-            {
-                continue;
-            }
+        recordInfo.commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            opaquePipeline.getPipeline());
+        const std::array descriptorSets = {
+            frames[recordInfo.frameIndex].descriptorSet,
+            recordInfo.materialDescriptorSet,
+        };
+        recordInfo.commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            opaquePipeline.getLayout(),
+            0,
+            descriptorSets,
+            {});
+        recordDrawBucket(
+            recordInfo.commandBuffer,
+            opaquePipeline.getLayout(),
+            *recordInfo.opaqueDraws);
 
-            const Mesh &mesh = renderSceneInput.meshes[renderable.mesh];
-            if (mesh.lodCount == 0 || mesh.firstLod >= renderSceneInput.meshLods.size())
-            {
-                continue;
-            }
-            const MeshLod &lod = renderSceneInput.meshLods[mesh.firstLod];
-            const PushConstants pushConstants{.model = renderable.worldTransform};
-            recordInfo.commandBuffer.pushConstants(
-                layout,
-                vk::ShaderStageFlagBits::eVertex,
-                0,
-                sizeof(pushConstants),
-                &pushConstants);
-
-            for (uint32_t submeshOffset = 0; submeshOffset < lod.submeshCount; ++submeshOffset)
-            {
-                const uint32_t submeshIndex = lod.firstSubmesh + submeshOffset;
-                if (submeshIndex >= renderSceneInput.submeshes.size())
-                {
-                    continue;
-                }
-                const Submesh &submesh = renderSceneInput.submeshes[submeshIndex];
-                recordInfo.commandBuffer.drawIndexed(
-                    submesh.indexCount,
-                    1,
-                    submesh.firstIndex,
-                    submesh.vertexOffset,
-                    0);
-            }
-        }
+        recordInfo.commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            maskPipeline.getPipeline());
+        recordInfo.commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            maskPipeline.getLayout(),
+            0,
+            descriptorSets,
+            {});
+        recordDrawBucket(
+            recordInfo.commandBuffer,
+            maskPipeline.getLayout(),
+            *recordInfo.maskedDraws);
     }
 
     void DepthNormalPrepass::cleanup()
     {
-        pipeline.cleanup();
+        maskPipeline.cleanup();
+        opaquePipeline.cleanup();
         if (device && descriptorPool)
         {
             device.destroyDescriptorPool(descriptorPool);
@@ -154,7 +144,7 @@ namespace rmRenderer
             frame = {};
         }
         frames.clear();
-        renderSceneInput = {};
+        materialDescriptorSetLayout = nullptr;
         device = nullptr;
         allocator = nullptr;
         frameCount = 0;
@@ -225,25 +215,104 @@ namespace rmRenderer
         }
     }
 
-    void DepthNormalPrepass::createPipeline()
+    void DepthNormalPrepass::recordDrawBucket(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout pipelineLayout,
+        const SceneDrawBucket &drawBucket)
+    {
+        const auto recordDrawItems = [&](
+                                         std::span<const SceneDrawItem> drawItems,
+                                         vk::CullModeFlags cullMode)
+        {
+            if (drawItems.empty())
+            {
+                return;
+            }
+
+            commandBuffer.setCullMode(cullMode);
+            for (const SceneDrawItem &drawItem : drawItems)
+            {
+                const PushConstants pushConstants{
+                    .model = drawItem.model,
+                    .materialIndex = drawItem.materialIndex,
+                };
+                commandBuffer.pushConstants(
+                    pipelineLayout,
+                    vk::ShaderStageFlagBits::eVertex |
+                        vk::ShaderStageFlagBits::eFragment,
+                    0,
+                    sizeof(pushConstants),
+                    &pushConstants);
+                commandBuffer.drawIndexed(
+                    drawItem.indexCount,
+                    1,
+                    drawItem.firstIndex,
+                    drawItem.vertexOffset,
+                    0);
+            }
+        };
+
+        recordDrawItems(
+            drawBucket.oneSided,
+            vk::CullModeFlagBits::eBack);
+        recordDrawItems(
+            drawBucket.doubleSided,
+            vk::CullModeFlags{});
+    }
+
+    void DepthNormalPrepass::createPipelines()
+    {
+        createPipeline(
+            false,
+            opaquePipeline,
+            "AO.DepthNormalPrepass.Opaque.Pipeline");
+        createPipeline(
+            true,
+            maskPipeline,
+            "AO.DepthNormalPrepass.Mask.Pipeline");
+    }
+
+    void DepthNormalPrepass::createPipeline(
+        bool masked,
+        GraphicsPipeline &outPipeline,
+        const char *debugName)
     {
         vk::PushConstantRange pushRange{};
-        pushRange.setStageFlags(vk::ShaderStageFlagBits::eVertex)
+        pushRange.setStageFlags(
+            vk::ShaderStageFlagBits::eVertex |
+            vk::ShaderStageFlagBits::eFragment)
             .setOffset(0)
             .setSize(sizeof(PushConstants));
+        const std::array setLayouts = {
+            descriptorSetLayout,
+            materialDescriptorSetLayout,
+        };
         vk::PipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.setSetLayouts(descriptorSetLayout).setPushConstantRanges(pushRange);
+        layoutInfo.setSetLayouts(setLayouts).setPushConstantRanges(pushRange);
         auto [layoutResult, pipelineLayout] = device.createPipelineLayout(layoutInfo);
         VK_CHECK(layoutResult);
 
         const vk::ShaderModule vertexModule =
             VulkanManager::getInstance().createShaderModule("shaders/depth_normal_prepass.vert");
         const vk::ShaderModule fragmentModule =
-            VulkanManager::getInstance().createShaderModule("shaders/depth_normal_prepass.frag");
-        const std::array shaderStages = {
+            VulkanManager::getInstance().createShaderModule(
+                "shaders/depth_normal_prepass.frag");
+        std::array shaderStages = {
             vk::PipelineShaderStageCreateInfo({}, vk::ShaderStageFlagBits::eVertex, vertexModule, "main"),
             vk::PipelineShaderStageCreateInfo({}, vk::ShaderStageFlagBits::eFragment, fragmentModule, "main"),
         };
+        const uint32_t maskedPassValue = masked ? 1u : 0u;
+        const vk::SpecializationMapEntry maskedPassEntry(
+            0,
+            0,
+            sizeof(maskedPassValue));
+        vk::SpecializationInfo specializationInfo{};
+        specializationInfo
+            .setMapEntryCount(1)
+            .setPMapEntries(&maskedPassEntry)
+            .setDataSize(sizeof(maskedPassValue))
+            .setPData(&maskedPassValue);
+        shaderStages[1].setPSpecializationInfo(&specializationInfo);
 
         const vk::VertexInputBindingDescription vertexBinding{
             0,
@@ -253,20 +322,25 @@ namespace rmRenderer
         const std::array vertexAttributes = {
             vk::VertexInputAttributeDescription(0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)),
             vk::VertexInputAttributeDescription(1, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)),
+            vk::VertexInputAttributeDescription(2, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texCoord)),
         };
         vk::PipelineVertexInputStateCreateInfo vertexInput{};
         vertexInput.setVertexBindingDescriptions(vertexBinding)
             .setVertexAttributeDescriptions(vertexAttributes);
         vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList);
-        const std::array dynamicStates = {vk::DynamicState::eViewport, vk::DynamicState::eScissor};
+        const std::array dynamicStates = {
+            vk::DynamicState::eViewport,
+            vk::DynamicState::eScissor,
+            vk::DynamicState::eCullMode,
+        };
         vk::PipelineDynamicStateCreateInfo dynamicState{};
         dynamicState.setDynamicStates(dynamicStates);
         vk::PipelineViewportStateCreateInfo viewportState{};
         viewportState.setViewportCount(1).setScissorCount(1);
         vk::PipelineRasterizationStateCreateInfo rasterization{};
         rasterization.setPolygonMode(vk::PolygonMode::eFill)
-            .setCullMode(vk::CullModeFlagBits::eNone)
+            .setCullMode(vk::CullModeFlagBits::eBack)
             .setFrontFace(vk::FrontFace::eCounterClockwise)
             .setLineWidth(1.0f);
         vk::PipelineMultisampleStateCreateInfo multisampling{};
@@ -300,6 +374,12 @@ namespace rmRenderer
         VK_CHECK(pipelineResult);
         device.destroyShaderModule(vertexModule);
         device.destroyShaderModule(fragmentModule);
-        pipeline.adopt(device, createdPipeline, pipelineLayout);
+        const DebugUtils &debugUtils =
+            VulkanManager::getInstance().getDebugUtils();
+        debugUtils.setObjectName(
+            pipelineLayout,
+            std::string(debugName) + ".Layout");
+        debugUtils.setObjectName(createdPipeline, debugName);
+        outPipeline.adopt(device, createdPipeline, pipelineLayout);
     }
 } // namespace rmRenderer

@@ -52,7 +52,7 @@ namespace rmRenderer
 
             // Initialize application-owned render resources before creating the renderer.
             if (!initLighting() ||
-                !setupTestSceneSponzaAtrium() ||
+                !setupTestSceneTransparencyShowcase() ||
                 !initRenderer())
             {
                 throw std::runtime_error("Failed to initialize test scene or renderer resources.");

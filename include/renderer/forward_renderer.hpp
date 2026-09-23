@@ -16,6 +16,8 @@
 #include "renderer/passes/shadow_pass.hpp"
 #include "renderer/passes/skybox_pass.hpp"
 #include "renderer/passes/tone_mapping_pass.hpp"
+#include "renderer/scene_draw_list.hpp"
+#include "renderer/transparency.hpp"
 #if RMRENDERER_ENABLE_RDC_DEBUG
 #include "debug/rdc_debug_frame_snapshot.hpp"
 #endif
@@ -57,6 +59,8 @@ namespace rmRenderer
             const AntiAliasingSettings &settings);
         void setAmbientOcclusionSettings(
             const AmbientOcclusionSettings &settings);
+        void setTransparencySettings(
+            const TransparencySettings &settings);
         const AmbientOcclusionSettings &getActiveAmbientOcclusionSettings() const
         {
             return activeAmbientOcclusionSettings;
@@ -64,6 +68,10 @@ namespace rmRenderer
         const AntiAliasingSettings &getActiveAntiAliasingSettings() const
         {
             return activeAntiAliasingSettings;
+        }
+        const TransparencySettings &getTransparencySettings() const
+        {
+            return transparencySettings;
         }
         void invalidateTemporalHistory();
 #if RMRENDERER_ENABLE_RDC_DEBUG
@@ -77,6 +85,7 @@ namespace rmRenderer
             GPUImage nativeHdr;
             GPUImage depth;
             GPUImage motion;
+            GPUImage reactiveMask;
             GPUImage multisampleHdr;
             GPUImage linearLdr;
             GPUImage aoDepth;
@@ -92,6 +101,8 @@ namespace rmRenderer
             vk::ImageLayout depthLayout =
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout motionLayout =
+                vk::ImageLayout::eUndefined;
+            vk::ImageLayout reactiveMaskLayout =
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout linearLdrLayout =
                 vk::ImageLayout::eUndefined;
@@ -113,6 +124,10 @@ namespace rmRenderer
         static constexpr vk::Format ForwardDepthFormat = vk::Format::eD32Sfloat;
         static constexpr vk::Format MotionFormat =
             vk::Format::eR16G16Sfloat;
+        static constexpr vk::Format PreferredReactiveMaskFormat =
+            vk::Format::eR8Unorm;
+        static constexpr vk::Format FallbackReactiveMaskFormat =
+            vk::Format::eR16Sfloat;
         static constexpr vk::Format LinearLdrFormat =
             vk::Format::eR8G8B8A8Unorm;
         static constexpr vk::Format AoLinearDepthFormat =
@@ -130,14 +145,18 @@ namespace rmRenderer
         void applyAmbientOcclusionSettings(
             const AmbientOcclusionSettings &settings);
         PipelineRenderingConfig getScenePipelineRenderingConfig() const;
+        PipelineRenderingConfig getTransparentPipelineRenderingConfig() const;
         PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
         PipelineRenderingConfig getFxaaPipelineRenderingConfig() const;
         PipelineRenderingConfig getTaaPipelineRenderingConfig() const;
         bool shouldEncodeFinalOutputSrgbInShader() const;
         glm::mat4 getJitteredProjection(vk::Extent2D extent) const;
+        vk::Format selectReactiveMaskFormat() const;
 
         void createSceneFrameTargets();
         void destroySceneFrameTargets();
+        void createMaterialDescriptor();
+        void destroyMaterialDescriptor();
         void rebuildDependentPipelines();
         bool usesMultisampleResolve() const;
         bool usesFxaa() const;
@@ -159,12 +178,18 @@ namespace rmRenderer
             .mode = AmbientOcclusionMode::Gtao,
         };
         AmbientOcclusionSettings activeAmbientOcclusionSettings{};
+        TransparencySettings transparencySettings{};
         vk::Format aoNormalFormat = vk::Format::eUndefined;
+        vk::Format reactiveMaskFormat = vk::Format::eUndefined;
 
         IBL ibl;
         IBLResource iblResource{};
         std::array<SceneFrameTargets, MaxFramesInFlight> sceneFrameTargets{};
         std::array<TemporalHistoryTarget, 2> temporalHistoryTargets{};
+        SceneDrawLists sceneDrawLists;
+        vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
+        vk::DescriptorPool materialDescriptorPool = nullptr;
+        vk::DescriptorSet materialDescriptorSet = nullptr;
         uint64_t temporalFrameIndex = 0;
         uint32_t previousTemporalDepthFrameIndex = 0;
         bool temporalHistoryValid = false;

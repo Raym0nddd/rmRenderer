@@ -23,63 +23,99 @@ namespace rmRenderer
     void ShadowPass::setup(const SetupInfo &setupInfo)
     {
         device = setupInfo.device;
-        renderSceneInput = setupInfo.renderSceneInput;
         shadowResources = setupInfo.shadowResources;
+        materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
 
         RM_ASSERT(device, "ShadowPass requires a valid Vulkan device.");
         RM_ASSERT(shadowResources, "ShadowPass requires valid shadow resources.");
-        RM_ASSERT(renderSceneInput.vertexBuffer, "ShadowPass requires a valid scene vertex buffer.");
-        RM_ASSERT(renderSceneInput.indexBuffer, "ShadowPass requires a valid scene index buffer.");
+        RM_ASSERT(
+            materialDescriptorSetLayout,
+            "ShadowPass requires the material descriptor set layout.");
 
-        createPipeline();
+        createPipelines();
     }
 
     void ShadowPass::record(const RecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || !pipeline || !shadowResources)
+        if (!recordInfo.commandBuffer || !opaquePipeline || !maskPipeline ||
+            !shadowResources || !recordInfo.scene ||
+            !recordInfo.opaqueDraws || !recordInfo.maskedDraws ||
+            !recordInfo.materialDescriptorSet)
         {
             RM_ASSERT(false, "ShadowPass received invalid record state.");
             return;
         }
 
-        recordDirectionalShadows(recordInfo.commandBuffer, recordInfo.directionalLights);
-        recordPointShadows(recordInfo.commandBuffer, recordInfo.pointLights);
-        recordSpotShadows(recordInfo.commandBuffer, recordInfo.spotLights);
+        recordDirectionalShadows(recordInfo);
+        recordPointShadows(recordInfo);
+        recordSpotShadows(recordInfo);
     }
 
     void ShadowPass::cleanup()
     {
-        pipeline.cleanup();
+        maskPipeline.cleanup();
+        opaquePipeline.cleanup();
         shadowResources = nullptr;
-        renderSceneInput = {};
+        materialDescriptorSetLayout = nullptr;
         device = nullptr;
     }
 
-    void ShadowPass::createPipeline()
+    void ShadowPass::createPipelines()
+    {
+        createPipeline(
+            false,
+            opaquePipeline,
+            "Shadow.Opaque.Pipeline");
+        createPipeline(
+            true,
+            maskPipeline,
+            "Shadow.Mask.Pipeline");
+    }
+
+    void ShadowPass::createPipeline(
+        bool masked,
+        GraphicsPipeline &outPipeline,
+        const char *debugName)
     {
         constexpr const char *vertexShaderPath = "shaders/shadow_depth.vert";
 
         vk::PushConstantRange pushConstantRange{};
-        pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eVertex)
+        pushConstantRange.setStageFlags(
+            vk::ShaderStageFlagBits::eVertex |
+            vk::ShaderStageFlagBits::eFragment)
             .setOffset(0)
             .setSize(sizeof(PushConstants));
 
         vk::PipelineLayoutCreateInfo layoutInfo{};
-        layoutInfo.setPushConstantRanges(pushConstantRange);
+        layoutInfo.setSetLayouts(materialDescriptorSetLayout)
+            .setPushConstantRanges(pushConstantRange);
 
         auto [layoutResult, pipelineLayout] = device.createPipelineLayout(layoutInfo);
         VK_CHECK(layoutResult);
         VulkanManager::getInstance().getDebugUtils().setObjectName(
             pipelineLayout,
-            "Shadow.PipelineLayout");
+            std::string(debugName) + ".Layout");
 
         vk::ShaderModule shadowVert =
             VulkanManager::getInstance().createShaderModule(vertexShaderPath);
 
-        vk::PipelineShaderStageCreateInfo shaderStage{};
-        shaderStage.setStage(vk::ShaderStageFlagBits::eVertex)
+        std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages{};
+        shaderStages[0]
+            .setStage(vk::ShaderStageFlagBits::eVertex)
             .setModule(shadowVert)
             .setPName("main");
+        vk::ShaderModule shadowFrag = nullptr;
+        uint32_t shaderStageCount = 1;
+        if (masked)
+        {
+            shadowFrag = VulkanManager::getInstance().createShaderModule(
+                "shaders/shadow_mask.frag");
+            shaderStages[1]
+                .setStage(vk::ShaderStageFlagBits::eFragment)
+                .setModule(shadowFrag)
+                .setPName("main");
+            shaderStageCount = 2;
+        }
 
         vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
         vk::VertexInputBindingDescription bindingDescription{};
@@ -93,8 +129,19 @@ namespace rmRenderer
             .setFormat(vk::Format::eR32G32B32Sfloat)
             .setOffset(offsetof(Vertex, position));
 
+        vk::VertexInputAttributeDescription texCoordAttribute{};
+        texCoordAttribute.setBinding(0)
+            .setLocation(1)
+            .setFormat(vk::Format::eR32G32Sfloat)
+            .setOffset(offsetof(Vertex, texCoord));
+
+        const std::array vertexAttributes = {
+            positionAttribute,
+            texCoordAttribute,
+        };
+
         vertexInputInfo.setVertexBindingDescriptions(bindingDescription)
-            .setVertexAttributeDescriptions(positionAttribute);
+            .setVertexAttributeDescriptions(vertexAttributes);
 
         vk::PipelineInputAssemblyStateCreateInfo inputAssembly{};
         inputAssembly.setTopology(vk::PrimitiveTopology::eTriangleList)
@@ -104,6 +151,7 @@ namespace rmRenderer
             vk::DynamicState::eViewport,
             vk::DynamicState::eScissor,
             vk::DynamicState::eDepthBias,
+            vk::DynamicState::eCullMode,
         };
         vk::PipelineDynamicStateCreateInfo dynamicState{};
         dynamicState.setDynamicStates(dynamicStates);
@@ -140,7 +188,8 @@ namespace rmRenderer
         renderingInfo.setDepthAttachmentFormat(vk::Format::eD32Sfloat);
 
         vk::GraphicsPipelineCreateInfo pipelineInfo{};
-        pipelineInfo.setStages(shaderStage)
+        pipelineInfo.setStageCount(shaderStageCount)
+            .setPStages(shaderStages.data())
             .setPVertexInputState(&vertexInputInfo)
             .setPInputAssemblyState(&inputAssembly)
             .setPViewportState(&viewportState)
@@ -156,18 +205,21 @@ namespace rmRenderer
             device.createGraphicsPipeline(VK_NULL_HANDLE, pipelineInfo);
         VK_CHECK(pipelineResult);
         device.destroyShaderModule(shadowVert);
+        if (shadowFrag)
+        {
+            device.destroyShaderModule(shadowFrag);
+        }
 
         VulkanManager::getInstance().getDebugUtils().setObjectName(
             createdPipeline,
-            "Shadow.Pipeline");
-        pipeline.adopt(device, createdPipeline, pipelineLayout);
+            debugName);
+        outPipeline.adopt(device, createdPipeline, pipelineLayout);
     }
 
     void ShadowPass::recordDirectionalShadows(
-        vk::CommandBuffer commandBuffer,
-        std::span<const DirectionalLight> directionalLights)
+        const RecordInfo &recordInfo)
     {
-        for (const DirectionalLight &light : directionalLights)
+        for (const DirectionalLight &light : recordInfo.directionalLights)
         {
             if (!light.shadow.enabled ||
                 light.shadow.type != ShadowType::CSM ||
@@ -194,7 +246,7 @@ namespace rmRenderer
                 }
 
                 recordSingleShadow(
-                    commandBuffer,
+                    recordInfo.commandBuffer,
                     slot->resource,
                     cascadeIndex,
                     slot->resource.attachmentViews[cascadeIndex],
@@ -204,16 +256,16 @@ namespace rmRenderer
                         .directionalShadows[light.shadowIndex]
                         .lightViewProj[cascadeIndex],
                     "Shadow.Directional[" + std::to_string(light.shadowIndex) +
-                        "].Cascade[" + std::to_string(cascadeIndex) + "]");
+                        "].Cascade[" + std::to_string(cascadeIndex) + "]",
+                    recordInfo);
             }
         }
     }
 
     void ShadowPass::recordPointShadows(
-        vk::CommandBuffer commandBuffer,
-        std::span<const PointLight> pointLights)
+        const RecordInfo &recordInfo)
     {
-        for (const PointLight &light : pointLights)
+        for (const PointLight &light : recordInfo.pointLights)
         {
             if (!light.shadow.enabled ||
                 light.shadow.type != ShadowType::ShadowCubemap ||
@@ -239,7 +291,7 @@ namespace rmRenderer
                 }
 
                 recordSingleShadow(
-                    commandBuffer,
+                    recordInfo.commandBuffer,
                     slot->resource,
                     faceIndex,
                     slot->resource.attachmentViews[faceIndex],
@@ -249,16 +301,16 @@ namespace rmRenderer
                         .pointShadows[light.shadowIndex]
                         .lightViewProj[faceIndex],
                     "Shadow.Point[" + std::to_string(light.shadowIndex) +
-                        "].Face[" + std::to_string(faceIndex) + "]");
+                        "].Face[" + std::to_string(faceIndex) + "]",
+                    recordInfo);
             }
         }
     }
 
     void ShadowPass::recordSpotShadows(
-        vk::CommandBuffer commandBuffer,
-        std::span<const SpotLight> spotLights)
+        const RecordInfo &recordInfo)
     {
-        for (const SpotLight &light : spotLights)
+        for (const SpotLight &light : recordInfo.spotLights)
         {
             if (!light.shadow.enabled ||
                 light.shadow.type != ShadowType::ShadowMap2D ||
@@ -276,14 +328,15 @@ namespace rmRenderer
             }
 
             recordSingleShadow(
-                commandBuffer,
+                recordInfo.commandBuffer,
                 slot->resource,
                 0,
                 slot->resource.attachmentViews[0],
                 vk::Extent2D{slot->resource.width, slot->resource.height},
                 slot->settings,
                 shadowResources->gpuShadowData.spotShadows[light.shadowIndex].lightViewProj,
-                "Shadow.Spot[" + std::to_string(light.shadowIndex) + "]");
+                "Shadow.Spot[" + std::to_string(light.shadowIndex) + "]",
+                recordInfo);
         }
     }
 
@@ -295,7 +348,8 @@ namespace rmRenderer
         vk::Extent2D extent,
         const ShadowSettings &settings,
         const glm::mat4 &lightViewProj,
-        std::string_view debugLabel)
+        std::string_view debugLabel,
+        const RecordInfo &recordInfo)
     {
         if (!resource.image.image || !attachmentView ||
             extent.width == 0u || extent.height == 0u)
@@ -344,8 +398,10 @@ namespace rmRenderer
         commandBuffer.setScissor(0, scissor);
 
         commandBuffer.setDepthBias(settings.depthBias, 0.0f, 0.0f);
-        commandBuffer.bindPipeline(vk::PipelineBindPoint::eGraphics, pipeline.getPipeline());
-        recordShadowCasters(commandBuffer, lightViewProj);
+        recordShadowCasters(
+            commandBuffer,
+            lightViewProj,
+            recordInfo);
         commandBuffer.endRendering();
 
         transitionShadowLayer(
@@ -357,57 +413,95 @@ namespace rmRenderer
 
     void ShadowPass::recordShadowCasters(
         vk::CommandBuffer commandBuffer,
-        const glm::mat4 &lightViewProj)
+        const glm::mat4 &lightViewProj,
+        const RecordInfo &recordInfo)
     {
-        commandBuffer.bindVertexBuffers(0, renderSceneInput.vertexBuffer, vk::DeviceSize{0});
-        commandBuffer.bindIndexBuffer(
-            renderSceneInput.indexBuffer,
+        commandBuffer.bindVertexBuffers(
             0,
-            renderSceneInput.indexType);
+            recordInfo.scene->vertexBuffer,
+            vk::DeviceSize{0});
+        commandBuffer.bindIndexBuffer(
+            recordInfo.scene->indexBuffer,
+            0,
+            recordInfo.scene->indexType);
 
-        for (const Renderable &renderable : renderSceneInput.renderables)
+        // opaque pipeline
+        commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            opaquePipeline.getPipeline());
+        recordDrawBucket(
+            commandBuffer,
+            opaquePipeline.getLayout(),
+            lightViewProj,
+            *recordInfo.opaqueDraws);
+
+        // mask pipeline
+        commandBuffer.bindPipeline(
+            vk::PipelineBindPoint::eGraphics,
+            maskPipeline.getPipeline());
+        commandBuffer.bindDescriptorSets(
+            vk::PipelineBindPoint::eGraphics,
+            maskPipeline.getLayout(),
+            0,
+            recordInfo.materialDescriptorSet,
+            {});
+        recordDrawBucket(
+            commandBuffer,
+            maskPipeline.getLayout(),
+            lightViewProj,
+            *recordInfo.maskedDraws);
+    }
+
+    void ShadowPass::recordDrawBucket(
+        vk::CommandBuffer commandBuffer,
+        vk::PipelineLayout pipelineLayout,
+        const glm::mat4 &lightViewProj,
+        const SceneDrawBucket &drawBucket)
+    {
+        const auto recordDrawItems = [&](
+                                         std::span<const SceneDrawItem> drawItems,
+                                         vk::CullModeFlags cullMode)
         {
-            if (!renderable.visible ||
-                !renderable.castsShadow ||
-                renderable.mesh >= renderSceneInput.meshes.size())
+            bool cullModeSet = false;
+            for (const SceneDrawItem &drawItem : drawItems)
             {
-                continue;
-            }
-
-            const Mesh &mesh = renderSceneInput.meshes[renderable.mesh];
-            if (mesh.lodCount == 0 || mesh.firstLod >= renderSceneInput.meshLods.size())
-            {
-                continue;
-            }
-            const MeshLod &lod = renderSceneInput.meshLods[mesh.firstLod];
-
-            PushConstants pushConstants{};
-            pushConstants.model = renderable.worldTransform;
-            pushConstants.lightViewProj = lightViewProj;
-            commandBuffer.pushConstants(
-                pipeline.getLayout(),
-                vk::ShaderStageFlagBits::eVertex,
-                0,
-                sizeof(PushConstants),
-                &pushConstants);
-
-            for (uint32_t submeshOffset = 0; submeshOffset < lod.submeshCount; ++submeshOffset)
-            {
-                const uint32_t submeshIndex = lod.firstSubmesh + submeshOffset;
-                if (submeshIndex >= renderSceneInput.submeshes.size())
+                if (!drawItem.castsShadow)
                 {
                     continue;
                 }
+                if (!cullModeSet)
+                {
+                    commandBuffer.setCullMode(cullMode);
+                    cullModeSet = true;
+                }
 
-                const Submesh &submesh = renderSceneInput.submeshes[submeshIndex];
+                const PushConstants pushConstants{
+                    .lightViewProjectionModel =
+                        lightViewProj * drawItem.model,
+                    .materialIndex = drawItem.materialIndex,
+                };
+                commandBuffer.pushConstants(
+                    pipelineLayout,
+                    vk::ShaderStageFlagBits::eVertex |
+                        vk::ShaderStageFlagBits::eFragment,
+                    0,
+                    sizeof(pushConstants),
+                    &pushConstants);
                 commandBuffer.drawIndexed(
-                    submesh.indexCount,
+                    drawItem.indexCount,
                     1,
-                    submesh.firstIndex,
-                    submesh.vertexOffset,
+                    drawItem.firstIndex,
+                    drawItem.vertexOffset,
                     0);
             }
-        }
+        };
+
+        recordDrawItems(
+            drawBucket.oneSided,
+            vk::CullModeFlagBits::eBack);
+        recordDrawItems(
+            drawBucket.doubleSided,
+            vk::CullModeFlags{});
     }
 
     void ShadowPass::transitionShadowLayer(

@@ -22,6 +22,7 @@ namespace rmRenderer
         std::span<const MeshLod> meshLods;
         std::span<const Submesh> submeshes;
         std::span<const Renderable> renderables;
+        std::span<const PBRMaterial> materials;
 
         vk::Buffer materialTableBuffer = nullptr;
         vk::DeviceSize materialTableBufferSize = 0;

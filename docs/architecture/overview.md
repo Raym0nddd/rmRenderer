@@ -36,11 +36,11 @@ GltfLoader / GeometryFactory
 | 模块 | 当前职责 | 当前边界问题 |
 |---|---|---|
 | `Renderer` | 两帧并行的 command buffer、acquire/submit/present、frame fence 和 semaphore | frame orchestration 与派生类 command recording 通过虚函数连接 |
-| `ForwardRenderer` | camera、IBL、每个 in-flight frame 的原生 HDR/depth target、可选 AO/motion/MSAA HDR/FXAA linear LDR target、全局双 TAA history、dynamic rendering 边界与固定 pass 编排 | 当前由固定顺序和 usage metadata 显式编排，尚未引入自动 barrier |
+| `ForwardRenderer` | camera、IBL、共享材质 descriptor、每个 in-flight frame 的原生 HDR/depth target、可选 AO/motion/MSAA HDR/FXAA linear LDR target、全局双 TAA history、dynamic rendering 边界与固定 pass 编排 | 当前由固定顺序和 usage metadata 显式编排，尚未引入自动 barrier |
 | `ShadowPass` | shadow depth pipeline、shadow image layer transition、directional/point/spot shadow draw recording | 通过非拥有的 scene input 和 `ShadowResources` 工作 |
 | `DepthNormalPrepass` | SSAO/GTAO 所需的单采样 depth 与 view-facing oct normal、per-frame camera UBO、scene draw recording | target 和 pass 间 barrier 由 `ForwardRenderer` 提供 |
 | `AmbientOcclusionPass` | shared linear-depth prepare、SSAO 或 GTAO integrate、shared 双边过滤 compute pipeline 与 per-frame descriptor | AO image 所有权、layout 和 dispatch 顺序由 `ForwardRenderer` 提供 |
-| `ForwardLightingPass` | forward pipeline、set 0～2 与 AO set 5 descriptor、per-frame camera UBO、opaque draw recording | light/shadow set 3～4 由外部资源模块提供 |
+| `ForwardLightingPass` | forward pipeline、自有 set 0/2 与 AO set 5 descriptor、per-frame camera UBO、opaque/mask/sorted transparent draw recording | material set 1 由 `ForwardRenderer` 提供，light/shadow set 3～4 由外部资源模块提供 |
 | `SkyboxPass` | skybox pipeline、environment cubemap descriptor、jittered 天空采样与 rotation-only motion、fullscreen draw recording | 与 lighting pass 共享同一 dynamic rendering scope |
 | `ToneMappingPass` | HDR sampled descriptor/sampler、tone mapping pipeline、显式 input/output、fullscreen scope 和 draw recording | HDR/LDR image 所有权与 pass 间 barrier 仍由 `ForwardRenderer` 提供 |
 | `FXAAPass` | linear LDR sampled descriptor/sampler、FXAA pipeline、fullscreen scope 和 draw recording | LDR image 所有权和 pass 间 barrier 仍由 `ForwardRenderer` 提供 |

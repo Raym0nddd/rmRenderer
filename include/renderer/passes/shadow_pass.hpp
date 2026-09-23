@@ -3,6 +3,7 @@
 #include "light/light.hpp"
 #include "render_scene.hpp"
 #include "renderer/pipeline/graphics_pipeline.hpp"
+#include "renderer/scene_draw_list.hpp"
 
 #include <span>
 #include <string_view>
@@ -17,8 +18,8 @@ namespace rmRenderer
         struct SetupInfo
         {
             vk::Device device = nullptr;
-            RenderSceneInput renderSceneInput{};
             ShadowResources *shadowResources = nullptr;
+            vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
         };
 
         struct RecordInfo
@@ -27,6 +28,10 @@ namespace rmRenderer
             std::span<const DirectionalLight> directionalLights;
             std::span<const PointLight> pointLights;
             std::span<const SpotLight> spotLights;
+            const RenderSceneInput *scene = nullptr;
+            const SceneDrawBucket *opaqueDraws = nullptr;
+            const SceneDrawBucket *maskedDraws = nullptr;
+            vk::DescriptorSet materialDescriptorSet = nullptr;
         };
 
         void setup(const SetupInfo &setupInfo);
@@ -36,20 +41,24 @@ namespace rmRenderer
     private:
         struct alignas(16) PushConstants
         {
-            glm::mat4 model{1.0f};
-            glm::mat4 lightViewProj{1.0f};
+            glm::mat4 lightViewProjectionModel{1.0f};
+            uint32_t materialIndex = 0;
+            uint32_t padding[3]{};
         };
 
-        void createPipeline();
+        static_assert(sizeof(PushConstants) == 80);
+
+        void createPipelines();
+        void createPipeline(
+            bool masked,
+            GraphicsPipeline &outPipeline,
+            const char *debugName);
         void recordDirectionalShadows(
-            vk::CommandBuffer commandBuffer,
-            std::span<const DirectionalLight> directionalLights);
+            const RecordInfo &recordInfo);
         void recordPointShadows(
-            vk::CommandBuffer commandBuffer,
-            std::span<const PointLight> pointLights);
+            const RecordInfo &recordInfo);
         void recordSpotShadows(
-            vk::CommandBuffer commandBuffer,
-            std::span<const SpotLight> spotLights);
+            const RecordInfo &recordInfo);
         void recordSingleShadow(
             vk::CommandBuffer commandBuffer,
             GPUShadowMapResource &resource,
@@ -58,8 +67,17 @@ namespace rmRenderer
             vk::Extent2D extent,
             const ShadowSettings &settings,
             const glm::mat4 &lightViewProj,
-            std::string_view debugLabel);
-        void recordShadowCasters(vk::CommandBuffer commandBuffer, const glm::mat4 &lightViewProj);
+            std::string_view debugLabel,
+            const RecordInfo &recordInfo);
+        void recordShadowCasters(
+            vk::CommandBuffer commandBuffer,
+            const glm::mat4 &lightViewProj,
+            const RecordInfo &recordInfo);
+        void recordDrawBucket(
+            vk::CommandBuffer commandBuffer,
+            vk::PipelineLayout pipelineLayout,
+            const glm::mat4 &lightViewProj,
+            const SceneDrawBucket &drawBucket);
         void transitionShadowLayer(
             vk::CommandBuffer commandBuffer,
             GPUShadowMapResource &resource,
@@ -67,8 +85,9 @@ namespace rmRenderer
             vk::ImageLayout newLayout);
 
         vk::Device device = nullptr;
-        RenderSceneInput renderSceneInput{};
         ShadowResources *shadowResources = nullptr;
-        GraphicsPipeline pipeline;
+        vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
+        GraphicsPipeline opaquePipeline;
+        GraphicsPipeline maskPipeline;
     };
 } // namespace rmRenderer

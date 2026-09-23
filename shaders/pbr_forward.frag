@@ -11,6 +11,11 @@ layout(constant_id = 2) const uint MAX_SPOT_LIGHTS = 16;
 layout(constant_id = 3) const uint MAX_MATERIALS = 64;
 layout(constant_id = 4) const uint MAX_TEXTURES = 128;
 layout(constant_id = 5) const uint MAX_SAMPLERS = 32;
+layout(constant_id = 6) const uint RENDER_DOMAIN = 0;
+
+const uint RENDER_DOMAIN_OPAQUE = 0u;
+const uint RENDER_DOMAIN_MASK = 1u;
+const uint RENDER_DOMAIN_BLEND = 2u;
 
 const uint INVALID_SHADOW_INDEX = 0xffffffffu;
 
@@ -30,13 +35,13 @@ layout(location = 6) in vec4 inPreviousClip;
 
 // Frag output
 layout(location = 0) out vec4 outColor;
-layout(location = 1) out vec2 outMotion;
+layout(location = 1) out vec4 outAuxiliary;
 
 // Push Constants
 layout(push_constant) uniform PushConstants
 {
     mat4 model;
-    int matIndex;
+    uint matIndex;
 };
 
 // Camera
@@ -57,6 +62,8 @@ layout(set = 1, binding = 0) readonly buffer GlobalMaterialTable
 };
 layout(set = 1, binding = 1) uniform texture2D Textures[MAX_TEXTURES];
 layout(set = 1, binding = 2) uniform sampler Samplers[MAX_SAMPLERS];
+
+#include "common/material_alpha.glsl"
 
 // IBL
 layout(set = 2, binding = 0) uniform samplerCube irradianceMap;
@@ -324,6 +331,14 @@ void main()
     // return;
 
     vec4 albedo = baseColorTexel * material.baseColorFactor;
+    float coverage = ComputeMaterialCoverage(
+        material,
+        baseColorTexel.a);
+    if (RENDER_DOMAIN == RENDER_DOMAIN_MASK &&
+        IsMaterialCoverageDiscarded(material, coverage))
+    {
+        discard;
+    }
     float roughness = max(material.materialFactors.y, 0.04);
     float metallic = material.materialFactors.x;
     float ao = 1.0;
@@ -349,6 +364,10 @@ void main()
     }
 
     vec3 N = GetNormalFromMap(material);
+    if (IsMaterialDoubleSided(material) && !gl_FrontFacing)
+    {
+        N = -N;
+    }
     vec3 V = normalize(cameraPos - inPos);
 
     // emissive
@@ -427,15 +446,21 @@ void main()
     }
 
     vec3 color = ambient + Lo + emissive;
-    outColor = vec4(color, 1.0);
+    if (RENDER_DOMAIN == RENDER_DOMAIN_BLEND)
+    {
+        outColor = vec4(color * coverage, coverage);
+        outAuxiliary = vec4(coverage);
+        return;
+    }
 
-    outMotion = vec2(0.0);
+    outColor = vec4(color, 1.0);
+    outAuxiliary = vec4(0.0);
     if (inCurrentClip.w > 0.0 && inPreviousClip.w > 0.0)
     {
         vec2 currentNdc = inCurrentClip.xy / inCurrentClip.w;
         vec2 previousNdc = inPreviousClip.xy / inPreviousClip.w;
         vec2 currentUv = currentNdc * 0.5 + 0.5;
         vec2 previousUv = previousNdc * 0.5 + 0.5;
-        outMotion = previousUv - currentUv;
+        outAuxiliary.xy = previousUv - currentUv;
     }
 }

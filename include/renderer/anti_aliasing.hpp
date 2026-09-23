@@ -16,6 +16,7 @@ namespace rmRenderer
     struct TaaSettings
     {
         float historyWeight = 0.9f;
+        float reactiveStrength = 1.0f;
 
         bool operator==(const TaaSettings &) const = default;
     };

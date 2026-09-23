@@ -24,11 +24,13 @@ App::run()
         -> reset current-frame fence
         -> acquire swapchain image
         -> ForwardRenderer::recordCmd()
+            -> build per-frame SceneDrawLists
             -> ShadowPass
             -> optional DepthNormalPrepass
             -> optional AmbientOcclusionPass
-            -> ForwardLightingPass
+            -> ForwardLightingPass opaque/mask
             -> SkyboxPass
+            -> sorted transparent lighting
             -> optional TaaPass
             -> ToneMappingPass
             -> optional FXAAPass
@@ -49,22 +51,23 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 `ForwardRenderer::recordCmd` 当前按以下顺序录制到当前 frame 的 primary command buffer：
 
 1. 重置并开始 command buffer，开启 frame debug label。
-2. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`。
-3. `ShadowPass` 录制 directional CSM、point cubemap 和 spot 2D shadow passes。
+2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，transparent 按 view-space AABB 最远深度全局 back-to-front 排序。
+3. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`；`ShadowPass` 只绘制 opaque/masked caster，其中 MASK 采样 base-color Alpha 并执行 cutoff。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
 5. SSAO/GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
 6. SSAO/GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 先生成 positive linear-depth mip 0。SSAO 直接进行 hemisphere integration；GTAO 继续生成 weighted depth mips 后执行 horizon integration。两者共享 bilateral filter，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
 7. 将当前 `currentFrame` 的原生 HDR 和独立 Forward depth 转到 attachment layout；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion。Forward depth 不复用 AO prepass depth。
 8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA 模式把原生 HDR 声明为 `eAverage` resolve 目标，TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
-9. `ForwardLightingPass` 绑定 forward pipeline、scene vertex/index buffer，以及 set 0～5。
-10. 遍历 visible renderables，按 LOD 0/submesh 推送 model/material index 并 `drawIndexed`。
+9. `ForwardLightingPass` 分别绑定 opaque/mask pipeline、scene vertex/index buffer 与 set 0～5，其中 material set 1 由 `ForwardRenderer` 传入；直接消费对应 draw buckets，Vulkan 1.3 dynamic cull 在 one-sided/double-sided 边界切换。
+10. 每个 `SceneDrawItem` 推送 model/material index 并 `drawIndexed`；MASK 在 Forward、AO prepass 和 Shadow 使用同一 Alpha/cutoff 语义。
 11. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景；颜色使用 jittered rotation-only VP，motion 使用 current/previous unjittered rotation-only VP。
-12. 结束 Forward dynamic rendering；MSAA resolve 在该结束操作中完成。随后将原生单采样 HDR 从 color attachment 转为 fragment sampled image。
-13. TAA 模式再把 motion/current depth 转为 sampled layout，把按 temporal frame index 选出的 history-write 转为 color attachment；`TaaPass` 读取 current HDR、motion、current depth、previous history 和上一有效 temporal frame slot 的 previous depth，写入另一张 history。
-14. TAA 输出从 color-write 转为 sampled-read，既作为 Tone Mapping input，也作为后续 temporal frame 的 previous history；首次/失效帧绑定 current HDR 作为安全的 history descriptor 并只输出 current color。
-15. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
-16. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
-17. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
+12. None/FXAA/MSAA 在同一 scene scope 末尾按全局顺序绘制 BLEND，使用 premultiplied Alpha、读取 opaque depth 且不写 depth；MSAA resolve 在 scope 结束时完成。
+13. TAA 模式结束 opaque scene scope 后，将 depth 转为 attachment read-only，并开启透明 scope：load native HDR、clear per-frame reactive mask、绘制 Sorted Blend；mask 沿用 premultiplied blend并累积为 `1 - Π(1 - alpha)`，无需 `independentBlend`。
+14. 将 HDR、motion、depth 与 reactive mask 转为 sampled layout，把按 temporal frame index 选出的 history-write 转为 color attachment；`TaaPass` 读取 current HDR、motion、current depth、previous history、上一有效 temporal frame slot 的 previous depth 和 reactive mask，写入另一张 history；reactive coverage 降低局部 history weight。
+15. TAA 输出从 color-write 转为 sampled-read，既作为 Tone Mapping input，也作为后续 temporal frame 的 previous history；首次/失效帧绑定 current HDR 作为安全的 history descriptor 并只输出 current color。
+16. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
+17. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
+18. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
 
 ## 帧同步对象
 
@@ -87,8 +90,9 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 - SSAO/GTAO 模式为每个 in-flight frame 创建独立单采样 AO depth、normal、linear-depth、raw AO 与 filtered AO；SSAO linear depth 仅 1 mip，GTAO 最多 5 mip；AO depth 不因 AA mode 改变而复用 Forward depth。
 - AO 关闭时使用 Renderer 持有的 1x1 `R16_SFLOAT` white fallback，保证 Forward set 5 始终有效。
 - FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
-- TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion，并让 `D32_SFLOAT` depth 支持 sampled usage；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。
+- TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion 与 reactive mask，并让 `D32_SFLOAT` depth 支持 sampled usage；reactive mask 优先 `R8_UNORM`、回退 `R16_SFLOAT`，要求 color attachment、blend 与 sampled 支持；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。
 - `DepthNormalPrepass`、`AmbientOcclusionPass`、`ToneMappingPass`、`FXAAPass` 与 `TaaPass` 各维护所需的 per-frame buffer/descriptor；在 frame fence 完成后按本帧显式 binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
+- 共享 material descriptor 由 `ForwardRenderer` 在 setup 时从静态 `RenderSceneInput` 创建并写入，lighting、depth/normal 与 shadow 只绑定非拥有句柄；它不随 swapchain resize 重建。场景资源运行时替换仍需要另行设计安全的 descriptor 更新和旧资源退役。
 
 销毁顺序固定为：等待相关 queue 空闲，执行 swapchain-destroy callbacks，销毁 swapchain image views，清除非拥有的 image handles，最后销毁 swapchain。增加 swapchain 相关资源时，应明确注册者、回调句柄所有者、destroy/create 顺序和 cleanup 时取消注册的位置。
 
@@ -103,6 +107,7 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 - 原生 HDR 的 layout 状态保存在 `SceneFrameTargets::nativeHdrLayout` 中；`GPUImage` 只封装 image、allocation、view 与创建描述，不混入随录制变化的 layout 状态。Forward 写入或 MSAA resolve 结束后，通过 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead` barrier 转为 `eShaderReadOnlyOptimal`。
 - FXAA linear LDR 的 layout 状态保存在 `SceneFrameTargets::linearLdrLayout` 中；每次 slot reuse 执行 `FragmentShader/ShaderSampledRead -> ColorAttachmentOutput/ColorAttachmentWrite`，Tone Mapping 后再转回 sampled-read。
 - TAA motion/depth 的 layout 按 frame slot 跟踪，并单独记录上一有效 temporal depth 的 frame slot；双 history 的 layout 独立按 history version 跟踪。全局 history 与 previous depth 依赖同一 graphics queue 的 submission 顺序和显式 barrier，不增加 CPU wait。
+- TAA reactive mask 的 layout 按 frame slot跟踪：上一次 fragment sampled read 转为本帧 color attachment clear/write，再转回 fragment sampled read；透明 depth 在 opaque write 后转为 read-only attachment，随后以同一 read-only layout建立到 TAA sampled read 的依赖。
 - swapchain color、不保留内容的非 TAA depth 和 MSAA HDR 每帧以 `eUndefined` 作为旧 layout；原生 HDR 与 TAA 资源跟踪最后一次 sampled/attachment layout，供下一次复用。
 - 当前没有跨 queue 的 render pass 调度、async compute 或 render graph 自动 barrier。
 
@@ -117,8 +122,8 @@ begin frame / acquire
     -> optional depth/normal prepass -> SSAO/GTAO compute chain
     -> selected scene-rendering branch
         None / FXAA: native single-sample Forward HDR
-        TAA: jittered native Forward HDR + motion/depth -> TAA resolve
-        MSAA: native multisample Forward HDR/depth -> inline resolve to native single-sample HDR
+        TAA: jittered opaque HDR + motion/depth -> sorted transparent HDR/reactive -> TAA resolve
+        MSAA: native multisample opaque + sorted transparent HDR/depth -> inline resolve to native single-sample HDR
     -> native single-sample HDR
     -> tone mapping（已接入）
     -> FXAA only when selected

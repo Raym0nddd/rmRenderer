@@ -38,7 +38,8 @@ namespace rmRenderer
             recordInfo.frameIndex >= descriptorSets.size() ||
             !recordInfo.currentColor || !recordInfo.motion ||
             !recordInfo.depth || !recordInfo.previousHistory ||
-            !recordInfo.previousDepth || !recordInfo.output.image ||
+            !recordInfo.previousDepth || !recordInfo.reactiveMask ||
+            !recordInfo.output.image ||
             recordInfo.previousDepth.layout !=
                 vk::ImageLayout::eDepthStencilReadOnlyOptimal)
         {
@@ -54,6 +55,8 @@ namespace rmRenderer
                 recordInfo.depth.layout ==
                     vk::ImageLayout::eDepthStencilReadOnlyOptimal &&
                 recordInfo.previousHistory.layout ==
+                    vk::ImageLayout::eShaderReadOnlyOptimal &&
+                recordInfo.reactiveMask.layout ==
                     vk::ImageLayout::eShaderReadOnlyOptimal,
             "TaaPass inputs must be in sampled image layouts.");
         RM_ASSERT(
@@ -122,6 +125,10 @@ namespace rmRenderer
                 recordInfo.settings.historyWeight,
                 0.0f,
                 1.0f),
+            .reactiveStrength = std::clamp(
+                recordInfo.settings.reactiveStrength,
+                0.0f,
+                1.0f),
             .historyValid = recordInfo.historyValid ? 1u : 0u,
         };
         recordInfo.commandBuffer.pushConstants(
@@ -174,7 +181,7 @@ namespace rmRenderer
 
     void TaaPass::createDescriptorResources()
     {
-        std::array<vk::DescriptorSetLayoutBinding, 5> bindings{};
+        std::array<vk::DescriptorSetLayoutBinding, 6> bindings{};
         for (uint32_t bindingIndex = 0;
              bindingIndex < bindings.size();
              ++bindingIndex)
@@ -237,7 +244,7 @@ namespace rmRenderer
     {
         vk::DescriptorPoolSize poolSize{};
         poolSize.setType(vk::DescriptorType::eCombinedImageSampler)
-            .setDescriptorCount(frameCount * 5);
+            .setDescriptorCount(frameCount * 6);
         vk::DescriptorPoolCreateInfo poolInfo{};
         poolInfo.setPoolSizes(poolSize)
             .setMaxSets(frameCount);
@@ -285,12 +292,14 @@ namespace rmRenderer
             recordInfo.depth,
             recordInfo.previousHistory,
             recordInfo.previousDepth,
+            recordInfo.reactiveMask,
         };
         const std::array samplers = {
             linearSampler,
             nearestSampler,
             nearestSampler,
             linearSampler,
+            nearestSampler,
             nearestSampler,
         };
 
@@ -309,8 +318,8 @@ namespace rmRenderer
             return;
         }
 
-        std::array<vk::DescriptorImageInfo, 5> imageInfos{};
-        std::array<vk::WriteDescriptorSet, 5> writes{};
+        std::array<vk::DescriptorImageInfo, 6> imageInfos{};
+        std::array<vk::WriteDescriptorSet, 6> writes{};
         for (uint32_t bindingIndex = 0;
              bindingIndex < inputs.size();
              ++bindingIndex)

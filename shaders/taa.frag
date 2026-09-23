@@ -6,11 +6,13 @@ layout(set = 0, binding = 1) uniform sampler2D motionTexture;
 layout(set = 0, binding = 2) uniform sampler2D depthTexture;
 layout(set = 0, binding = 3) uniform sampler2D historyTexture;
 layout(set = 0, binding = 4) uniform sampler2D previousDepthTexture;
+layout(set = 0, binding = 5) uniform sampler2D reactiveMaskTexture;
 
 layout(push_constant) uniform PushConstants
 {
     vec2 inverseResolution;
     float historyWeight;
+    float reactiveStrength;
     uint historyValid;
 };
 
@@ -41,6 +43,7 @@ void main()
     vec3 neighborhoodMax = currentColor;
     bool neighborhoodHasForeground = false;
     bool neighborhoodHasBackground = false;
+    float reactive = 0.0;
     for (int y = -1; y <= 1; ++y)
     {
         for (int x = -1; x <= 1; ++x)
@@ -70,6 +73,12 @@ void main()
                 0).rgb;
             neighborhoodMin = min(neighborhoodMin, sampleColor);
             neighborhoodMax = max(neighborhoodMax, sampleColor);
+            reactive = max(
+                reactive,
+                texelFetch(
+                    reactiveMaskTexture,
+                    samplePixel,
+                    0).r);
         }
     }
 
@@ -115,7 +124,11 @@ void main()
         resolvedColor = mix(
             currentColor,
             historyColor,
-            historyWeight);
+            historyWeight *
+                (1.0 - clamp(
+                    reactive * reactiveStrength,
+                    0.0,
+                    1.0)));
     }
 
     outColor = vec4(resolvedColor, 1.0);

@@ -45,7 +45,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 - [ ] 资源管线与 GameWorld 场景图：目标 10 实现时必须参考 “Advanced glTF: High-Performance Character Pipelines”；首阶段固定 asset/import/World/RenderWorldSync 边界，后续再分别推进 compute skinning、animation、physics/IK、morph 和 tooling。
 - [ ] [AI-Assisted Vulkan 开发基础设施](../features/ai-assisted-vulkan-tooling.md)：参考 AI + RenderDoc、Vulkan Registry/GPUInfo MCP 和 Agentic Automation；先做只读、可追溯的本地诊断工具。
-- [ ] [Synchronization2 最佳实践](../features/synchronization2-best-practices.md)：系统审计 barrier、layout、queue ownership、frames in flight、upload 和 resource retirement；timeline/multi-queue 只在契约与 profiling 支持时引入。
+- [ ] [Synchronization2 最佳实践](../features/synchronization2-best-practices.md)：系统审计 barrier、layout、queue ownership、frames in flight、upload 和 resource retirement；timeline semaphore 按下文专项目标逐步引入，多队列仍需明确契约与 profiling 依据。
 - [ ] 其余教程条目按固定版本 nav 顺序登记阅读结果；涉及算法、架构或新扩展时补充论文、Specification/Khronos sample 与成熟 engine 证据。
 
 ## 目标 1：HDR 与后处理基础
@@ -128,6 +128,8 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 学习目标：区分 alpha test、传统 alpha blend、精确排序与有界内存的 order-independent approximation。
 
+当前进度：glTF Alpha 语义、按 submesh 的 draw list、opaque/masked 分桶、Sorted Premultiplied Alpha Blend 和 TAA reactive mask 已完成代码实现，构建与运行验收仍待执行，因此以下验收项暂不勾选。WBOIT 按计划保留为后续专项算法实现。
+
 - [ ] 正确导入和分类 glTF `OPAQUE / MASK / BLEND`，让 MASK material 的 discard、depth 与 shadow 行为保持一致。
 - [ ] 实现 back-to-front sorted alpha blend baseline；透明 pass 读取 opaque HDR/depth、关闭 depth write，并在 TAA/tone mapping 前合成。
 - [ ] 实现 Weighted Blended OIT accumulation/revealage attachments 与独立 composite pass，明确 HDR blend equation 和 attachment format。
@@ -165,6 +167,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 学习目标：分离 source asset、可验证导入结果、可编辑/可序列化的层级世界状态和 GPU 渲染输入。
 
 - [ ] 实现 stable asset handle、导入状态/version 和 `ImportedSceneData` 验证；hot reload 失败不破坏旧版本。
+- [ ] Asset Streaming Sync：参考 Khronos Vulkan Tutorial 的 [Synchronization and Streaming](https://docs.vulkan.org/tutorial/latest/Building_a_Simple_Engine/Advanced_Topics/Synchronization_and_Streaming.html)，将当前 upload submit 后由 CPU 等待 transfer fence 的路径演进为后台 I/O/解码与 staging jobs、transfer queue 批量提交，并查询/启用 `timelineSemaphore`、为上传批次递增 signal value；仅在 transfer/graphics queue family 不同时执行 release/acquire ownership transfer；在当前 frame fence 已等待的安全点发布 `GPUReady` asset version 并更新该 frame descriptors，旧版本延迟到所有引用 frame retirement 后销毁；提供 placeholder、失败回退及 queued/uploaded/ready/retired 统计。
 - [ ] 引入 `World`，由 `entt::registry` 管理 entity/component。
 - [ ] 最小组件集：`NameComponent`、TRS `TransformComponent`、`HierarchyComponent`、`MeshRendererComponent`、灯光组件和 `CameraComponent`。
 - [ ] 用 stable UUID parent、cycle validation、dirty subtree 和拓扑有序 flat cache 实现 GameWorld scene graph。
@@ -218,6 +221,14 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 本节只保存尚未进入近期里程碑的候选项，不重复目标 1～13。候选项没有承诺顺序；提升为近期目标前必须完成外部调研、建立 feature 页面，并明确输入输出、资源所有权、同步、生命周期、验证与性能预算。
 
+### Vulkan 同步、Shader 与资源绑定重写
+
+- Timeline Semaphore 与 event 机制：以 timeline value 跟踪 GPU 提交进度，建立可组合的任务完成与等待机制，覆盖 CPU 工作、GPU 上传/使用、资源加载与释放、重建等流程；分别定义 CPU 事件通知、GPU 完成、资源可见与安全回收的判定，避免仅凭一个 signal value 推断全部生命周期。目标 10 的 Asset Streaming Sync 可作为首个落地点。
+- Shader Objects：评估 `VK_EXT_shader_object` 的设备支持、所需动态状态及图形/计算 pass 的适配范围，分阶段用 Shader Objects 替换现有 Pipeline，使状态组织与当前 Dynamic Rendering 路径一致；迁移时逐项核对 shader stage、descriptor/push constant 接口、状态切换、重建和性能。
+- Descriptor Heap：调研并选定具体的 Vulkan 资源绑定机制，统一当前 Global Table 与各 pass 的细分 Descriptor 结构；明确资源索引、slot 分配与复用、generation、in-flight 更新、资源销毁和 Shader 访问契约，再逐步迁移现有绑定；未来 RDG 将逻辑资源解析为统一索引。
+- GlobalMaterial Shader 契约重构：统一目前散落在 `pbr_forward.frag`、`depth_normal_prepass.frag` 和 `shadow_mask.frag` 中的 `MAX_MATERIALS / MAX_TEXTURES / MAX_SAMPLERS`、material table/texture/sampler 声明及访问约定；评估共享 Shader include、构建期生成常量或特化常量契约，使容量定义有单一来源，同时允许 Forward 与 Shadow 使用不同的 descriptor set 编号。迁移时同步核对 C++ 容量与 descriptor count、set/binding、std430 布局、non-uniform 索引和缺省资源，并以现有 Forward、masked depth/normal、masked shadow 画面作回归对照；与 Descriptor Heap 和后续 Slang 迁移协调，避免重复重构。
+- Slang Shader 迁移：学习 Slang 基本语法、模块与入口组织，再逐个重写现有 GLSL Shader；迁移期间保持 C++/Shader 数据布局、descriptor 与 push constant 接口及渲染结果可对照，最终覆盖全部现有 GLSL Shader。
+
 ### 光栅化与屏幕空间算法
 
 - GPU-Driven visibility：复用目标 8 的 depth pyramid，增加 GPU frustum/Hi-Z occlusion culling、draw compaction 与 multi-draw indirect；meshlet/mesh shader 只在 stable draw metadata 后评估。
@@ -235,7 +246,6 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 ### 渲染架构与混合路径
 
 - 轻量 Render Graph：resource usage metadata、dependency validation、barrier generation。
-- 系统级 bindless/global descriptor indexing：统一 GPU 资源索引、带 generation 的 slot 生命周期、in-flight 延迟复用，并让 RDG 将逻辑资源解析为全局 descriptor index。
 - 多线程 command recording/upload 与 async compute：只在 profiling 证明 CPU recording 或 queue utilization 是瓶颈后推进。
 - Vulkan Ray Tracing、ray-traced reflection/shadow、DDGI、ReSTIR 或 path tracing：作为混合/非纯光栅方向独立规划，不与上述 screen-space baseline 合并验收。
 

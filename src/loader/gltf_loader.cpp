@@ -450,6 +450,27 @@ namespace rmRenderer::GltfLoader
         outMaterial.metallicFactor = gltfMaterial.pbrMetallicRoughness.metallicFactor;
         outMaterial.roughnessFactor = gltfMaterial.pbrMetallicRoughness.roughnessFactor;
         outMaterial.occlusionStrength = static_cast<float>(gltfMaterial.occlusionTexture.strength);
+        outMaterial.alphaCutoff = static_cast<float>(gltfMaterial.alphaCutoff);
+        outMaterial.doubleSided = gltfMaterial.doubleSided;
+        if (gltfMaterial.alphaMode == "MASK")
+        {
+            outMaterial.alphaMode = rmRenderer::MaterialAlphaMode::Mask;
+        }
+        else if (gltfMaterial.alphaMode == "BLEND")
+        {
+            outMaterial.alphaMode = rmRenderer::MaterialAlphaMode::Blend;
+        }
+        else
+        {
+            if (gltfMaterial.alphaMode != "OPAQUE")
+            {
+                LOG_WARN(
+                    "GLTF material '{}' has unknown alpha mode '{}'; using OPAQUE.",
+                    gltfMaterial.name,
+                    gltfMaterial.alphaMode);
+            }
+            outMaterial.alphaMode = rmRenderer::MaterialAlphaMode::Opaque;
+        }
 
         if (gltfMaterial.pbrMetallicRoughness.baseColorTexture.index >= 0)
         {
@@ -482,10 +503,13 @@ namespace rmRenderer::GltfLoader
         }
 
         LOG_MATERIAL_TRACE(
-            "Loaded GLTF material '{}': metallic {}, roughness {}, image indices [{}, {}, {}, {}, {}].",
+            "Loaded GLTF material '{}': metallic {}, roughness {}, alpha mode {}, cutoff {}, double-sided {}, image indices [{}, {}, {}, {}, {}].",
             gltfMaterial.name,
             outMaterial.metallicFactor,
             outMaterial.roughnessFactor,
+            static_cast<uint32_t>(outMaterial.alphaMode),
+            outMaterial.alphaCutoff,
+            outMaterial.doubleSided,
             outMaterial.baseColorTexture.imageIndex,
             outMaterial.metallicRoughnessTexture.imageIndex,
             outMaterial.normalTexture.imageIndex,

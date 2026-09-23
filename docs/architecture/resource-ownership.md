@@ -20,18 +20,20 @@
 | AO linear depth/raw/filtered AO | `ForwardRenderer`，SSAO/GTAO 时每个 frame slot 一份 | setup、resize、AA/AO mode 切换 | `AmbientOcclusionPass` 写；Forward 读取 filtered AO | `R16_SFLOAT`；SSAO linear depth 仅 1 mip，GTAO 最多 5 mip并使用远深度锚定权重下采样；独立 mip view 先销毁；filtered AO 在 compute general 与 fragment shader-read 间转换 |
 | white AO fallback | `ForwardRenderer` singleton | renderer setup；首次禁用 AO 帧 clear 为 1 | Forward set 5 | 1x1 `R16_SFLOAT`，renderer cleanup 销毁 |
 | motion `GPUImage` | `ForwardRenderer`，仅 TAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox MRT 写入；`TaaPass` nearest 采样 | `R16G16_SFLOAT`、单 mip/单 layer；按 frame slot 跟踪 attachment/sampled layout；重建时销毁 |
+| reactive mask `GPUImage` | `ForwardRenderer`，仅 TAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Sorted transparent scope clear/write；`TaaPass` nearest 采样 | 优先 `R8_UNORM`、回退 `R16_SFLOAT`；单 mip/单 layer；按 frame slot 跟踪 attachment/sampled layout；重建时销毁 |
 | TAA history `GPUImage[2]` | `ForwardRenderer`，全局 temporal versions，不隶属于 frame slot | setup、swapchain create callback 或 AA mode 切换 | `TaaPass` 交替读取上一 version、写入当前 version；Tone Mapping 读取当前输出 | `R16G16B16A16_SFLOAT`、单 mip/单 layer；按 temporal frame index ping-pong，显式同步 sampled read 与 color write；重建/失效时重置状态 |
 | per-frame camera UBO | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | shadow graphics pipeline/layout | `ShadowPass` | `setup()` | directional/point/spot shadow recording | `cleanup()` |
-| forward graphics pipeline/layout | `ForwardLightingPass` | `setup()`，由 `PipelineRenderingConfig` 指定 format/sample count | forward opaque recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
+| forward graphics pipelines/layouts | `ForwardLightingPass` | `setup()`，由 opaque 与 transparent `PipelineRenderingConfig` 指定 format/sample count | opaque、mask、sorted transparent recording | sample count 或 MRT 配置改变时重建；透明 pipeline 关闭 depth write并启用 premultiplied blend；`cleanup()` |
 | skybox graphics pipeline/layout | `SkyboxPass` | `setup()`，共享 `PipelineRenderingConfig` | skybox recording | sample count 或 MRT 配置改变时重建；`cleanup()` |
 | tone mapping graphics pipeline/layout | `ToneMappingPass` | `setup()`；swapchain format 变化时重建 | fullscreen tone mapping | `cleanup()` |
-| forward set 0～2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
+| shared material descriptor layout/pool/set | `ForwardRenderer` | `setup()`，从 `RenderSceneInput` 写入一次 | Forward set 1；masked depth/normal set 1；masked shadow set 0 | 所有 consumer pass cleanup 后销毁；不随 swapchain 重建；当前静态 scene 不支持运行中直接替换底层资源 |
+| forward set 0、2 descriptor layouts/pool/sets | `ForwardLightingPass` | `setup()` | forward vertex/fragment | `cleanup()` |
 | forward AO set 5 / AO compute descriptors | `ForwardLightingPass` / `AmbientOcclusionPass` | pass setup，按 frame slot 分配 | Forward fragment / SSAO/GTAO compute chain | 对应 frame fence 完成后更新；pass cleanup 销毁 |
 | skybox descriptor layout/pool/set | `SkyboxPass` | `setup()` | skybox fragment | `cleanup()` |
 | tone mapping sampler/layout/pool/sets | `ToneMappingPass` | `setup()`；按 frame slot 分配 set | HDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
 | FXAA sampler/layout/pool/sets | `FXAAPass` | `setup()`；按 frame slot 分配 set | linear LDR fragment sampling | 对应 frame fence 完成后按本帧 input view 更新；`cleanup()` 销毁 |
-| TAA samplers/layout/pool/sets | `TaaPass` | `setup()`；按 frame slot 分配 set | current/history 使用 linear clamp，motion/current depth/previous depth 使用 nearest clamp | 对应 frame fence 完成后绑定本帧 current/motion/current depth、previous depth 和 temporal history version；`cleanup()` 销毁 |
+| TAA samplers/layout/pool/sets | `TaaPass` | `setup()`；按 frame slot 分配 set | current/history 使用 linear clamp，motion/current depth/previous depth/reactive mask 使用 nearest clamp | 对应 frame fence 完成后绑定本帧 current/motion/current depth、previous depth、reactive mask 和 temporal history version；`cleanup()` 销毁 |
 
 ## Scene 与 Lighting 资源
 
@@ -39,7 +41,7 @@
 |---|---|---|---|---|
 | CPU meshes/materials/images/samplers | `RenderScene` | loader、GeometryFactory、App | `RenderScene` upload/rebuild | scene cleanup |
 | shared vertex/index buffer | `RenderScene` | rebuild/upload path | forward + shadow draw | dirty rebuild 时替换；Renderer 持有非拥有句柄 |
-| material table SSBO | `RenderScene` | material table rebuild | forward fragment set 1/binding 0 | 与 `GlobalMaterialTableItem`/GLSL 保持一致 |
+| material table SSBO | `RenderScene` | material table rebuild | forward fragment set 1/binding 0；masked depth/normal set 1/binding 0；masked shadow set 0/binding 0 | 与 `GlobalMaterialTableItem`/GLSL 保持一致；`ForwardRenderer` 持有 descriptor，三个 pass 使用非拥有句柄 |
 | GPU images/samplers | `RenderScene` | UploadManager/scene sampler creation | forward global tables | image 采样 layout 为 shader-read-only |
 | light SSBO | `LightingResources` | `rebuildGPUData` + `uploadGPUData` | forward set 3 | 持久映射，当前为单份 buffer |
 | shadow SSBO | `ShadowResources` | per-frame shadow update | forward set 4/binding 0 | 每个 in-flight frame 一份 |

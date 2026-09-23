@@ -6,19 +6,20 @@
 
 | Pass | Queue | 输入 | 输出 | 主要 layout | 录制所有者 |
 |---|---|---|---|---|---|
-| Directional shadow | graphics | scene vertex/index、model、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowPass` |
-| Point shadow | graphics | scene vertex/index、model、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowPass` |
-| Spot shadow | graphics | scene vertex/index、model、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
-| Depth/normal prepass | graphics | scene vertex/index、model、current view/projection | 单采样 depth、oct-encoded view-facing mesh normal；该 pass 是 normal 朝向契约的唯一执行者 | depth/color attachment -> read-only/sampled | `DepthNormalPrepass` |
+| Directional shadow | graphics | opaque/masked draw buckets、scene vertex/index、material Alpha、CSM matrices | directional depth array layers | depth attachment -> shader read | `ShadowPass` |
+| Point shadow | graphics | opaque/masked draw buckets、scene vertex/index、material Alpha、6 face matrices | point depth cubemap faces | depth attachment -> shader read | `ShadowPass` |
+| Spot shadow | graphics | opaque/masked draw buckets、scene vertex/index、material Alpha、spot matrix | spot depth image | depth attachment -> shader read | `ShadowPass` |
+| Depth/normal prepass | graphics | opaque/masked draw buckets、scene vertex/index、material Alpha、current view/projection | 单采样 depth、oct-encoded view-facing mesh normal；MASK 执行与 Forward/Shadow 相同的 cutoff | depth/color attachment -> read-only/sampled | `DepthNormalPrepass` |
 | AO prepare/integrate/filter | graphics queue compute | sampled depth、已保证 view-facing 的 normal、projection/inverse、SSAO 或 GTAO settings、GTAO noise index | positive linear depth（SSAO 1 mip / GTAO 最多 5 mip）、raw AO、filtered AO | general storage/sample -> shader read | `AmbientOcclusionPass` |
 | Forward opaque | graphics | scene/material/IBL/light/shadow/camera、filtered/white AO；TAA 时含 jittered projection 与 current/previous unjittered VP | 单采样或多采样 HDR color、匹配 sample count 的独立 Forward depth；TAA 时含 motion MRT | color/depth attachment；depth clear + LESS + write，TAA 后转 sampled read | `ForwardLightingPass` |
 | Skybox | graphics | environment cubemap、inverse current jittered rotation-only VP、current-to-previous unjittered rotation-only clip transform | 同一 scene HDR color；MSAA 模式结束时一起 resolve；TAA 时写 rotation-only motion | color attachment | `SkyboxPass` |
-| TAA resolve | graphics | sampled scene-linear HDR、motion、current depth、previous history、previous temporal depth | 当前 temporal frame 的 HDR history | sampled read -> color attachment -> sampled read | `TaaPass` |
+| Sorted transparent | graphics | back-to-front BLEND draw list、scene/material/lighting/IBL/shadow、opaque HDR/depth | premultiplied scene-linear HDR；TAA 时同时写 transparent reactive mask | HDR color load/read/write；depth attachment read-only；TAA reactive color clear/write | `ForwardLightingPass` / `ForwardRenderer` scope |
+| TAA resolve | graphics | sampled scene-linear HDR、motion、current depth、previous history、previous temporal depth、reactive mask | 当前 temporal frame 的 HDR history | sampled read -> color attachment -> sampled read | `TaaPass` |
 | Tone mapping | graphics | sampled scene-linear HDR color、exposure EV | None/MSAA/TAA：swapchain；FXAA：per-frame linear LDR | shader read -> color attachment | `ToneMappingPass` |
 | FXAA | graphics | sampled `R8G8B8A8_UNORM` linear LDR、inverse resolution、thresholds | swapchain color | shader read -> color attachment | `FXAAPass` |
 | Present transition | graphics | rendered swapchain image | presentable image | color attachment -> present | `ForwardRenderer` |
 
-`ForwardRenderer` 持有并按固定顺序调用 shadow、可选 depth/normal prepass 与 SSAO/GTAO compute chain、forward、skybox、可选 TAA、tone mapping 和可选 FXAA pass。`ShadowPass` 持有 shadow pipeline 并直接读取非拥有的 `RenderSceneInput`；`ShadowResources` 只拥有 shadow image/data/descriptor，不再录制绘制命令。Forward opaque 与 skybox 共享 scene dynamic rendering scope；AO 使用 graphics queue compute dispatch，TAA、Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。MSAA resolve 是 scene scope 的结束操作，不是独立 pass；TAA resolve 则是 tone mapping 前独立的 scene-linear HDR pass。
+`ForwardRenderer` 持有共享 material descriptor，并按固定顺序调用 shadow、可选 depth/normal prepass 与 SSAO/GTAO compute chain、forward opaque/mask、skybox、sorted transparent、可选 TAA、tone mapping 和可选 FXAA pass。三个场景绘制 pass 仅接收该 descriptor 的非拥有句柄；depth/normal 的 opaque/masked pipeline 共用 fragment shader 源码并用 specialization constant 区分 Alpha cutoff。`ShadowPass` 消费非拥有的 scene/draw buckets；`ShadowResources` 只拥有 shadow image/data/descriptor。None/FXAA/MSAA 的透明绘制与 opaque/skybox 共享 scene scope；TAA 使用独立透明 scope以更换 motion MRT 为 reactive-mask MRT。AO 使用 graphics queue compute dispatch，TAA、Tone Mapping 与 FXAA 各自使用独立 fullscreen scope。
 
 当前类名中的 `Pass` 表示逻辑录制阶段，不保证与 dynamic rendering scope 或 graphics pipeline 一一对应。Forward opaque 与 Skybox 是两个逻辑阶段、各自持有 pipeline，但共享一个 scope；fullscreen post-process 各自拥有一个 scope。`PassImageBinding` 描述逐帧实际 image/view 与期望 usage，`DynamicRenderingScope` 负责 attachment、render area、load/store/resolve，pipeline 只保存与 scope 兼容的 format/sample count/view mask 等状态。固定 frame orchestration 仍显式记录 Synchronization2 barrier。
 
