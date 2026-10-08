@@ -43,11 +43,11 @@ TAA 与 MSAA 都在 tone mapping 前产出 native-resolution 单采样 HDR；FXA
 | `ToneMappingPass` | `ForwardRenderer` | fullscreen triangle | native single-sample HDR | LDR intermediate 或 swapchain |
 | LDR intermediate | `ForwardRenderer`，仅 FXAA 模式 | 首版 `R8G8B8A8_UNORM`、linear | Tone Mapping | FXAA |
 
-所有会被后处理采样的 HDR target 使用 `COLOR_ATTACHMENT | SAMPLED` usage。producer 完成后由 `eColorAttachmentOptimal` 转到 `eShaderReadOnlyOptimal`，barrier 至少覆盖 color attachment write 到 fragment sampled read。MSAA attachment 与 graphics pipeline 使用相同 sample count，并在 Forward dynamic rendering 内 resolve。swapchain resize 或 AA mode 改变时同步销毁/创建受影响的 color/depth targets、views、descriptor 和 format/sample-count-dependent pipeline。
+所有会被后处理采样的 HDR target 使用 `COLOR_ATTACHMENT | SAMPLED` usage。producer 完成后由 `eColorAttachmentOptimal` 转到 `eShaderReadOnlyOptimal`，barrier 至少覆盖 color attachment write 到 fragment sampled read。MSAA attachment 与 graphics pipeline 使用相同 sample count，并在最终 scene-color scope 内 resolve（Sorted 为 Forward，WBOIT 为 per-sample composite）。swapchain resize 或 AA mode 改变时同步销毁/创建受影响的 color/depth targets、views、descriptor 和 format/sample-count-dependent pipeline。
 
 `ToneMappingPass` 与 `FXAAPass` 持有各自的 per-frame sampled descriptor、linear clamp sampler 和 format-dependent pipeline，不拥有输入 image/view。它们通过逐帧 `PassImageBinding` 接收实际 input/output，并各自使用 `DynamicRenderingScope` 绑定 output attachment；相同 frame slot 的 sampled view 未变化时复用已有 descriptor 内容，target 重建时由 `ForwardRenderer` 显式失效缓存。`ForwardRenderer` 继续负责固定顺序和显式 barrier。
 
-None 分支的原生 HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`；MSAA 分支的多采样 color/depth 使用 `storeOp = DONT_CARE`，原生 HDR 由 resolve 操作写入。Tone Mapping 是 graphics fullscreen pass，完整覆盖输出：对 LDR intermediate 或 swapchain 使用 `loadOp = DONT_CARE`、`storeOp = STORE`；后续 FXAA/UI 需要读取或保留内容时再执行对应 layout transition/load。
+None 分支的原生 HDR attachment 使用 `loadOp = CLEAR`、`storeOp = STORE`；Sorted + MSAA 分支的多采样 color/depth 使用 `storeOp = DONT_CARE`；WBOIT 主 scope STORE color/depth，后续 gather/composite 读取，再于 composite 最终 resolve，原生 HDR 由 resolve 操作写入。Tone Mapping 是 graphics fullscreen pass，完整覆盖输出：对 LDR intermediate 或 swapchain 使用 `loadOp = DONT_CARE`、`storeOp = STORE`；后续 FXAA/UI 需要读取或保留内容时再执行对应 layout transition/load。
 
 ## Post-AA HDR 边界
 

@@ -21,6 +21,7 @@ namespace rmRenderer
         frameCount = setupInfo.frameCount;
         renderingConfig = setupInfo.renderingConfig;
         transparentRenderingConfig = setupInfo.transparentRenderingConfig;
+        weightedRenderingConfig = setupInfo.weightedRenderingConfig;
         iblResource = setupInfo.iblResource;
         materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
@@ -166,7 +167,24 @@ namespace rmRenderer
     void ForwardLightingPass::recordTransparent(
         const TransparentRecordInfo &recordInfo)
     {
-        if (!recordInfo.commandBuffer || !transparentPipeline ||
+        recordTransparentDraws(recordInfo, transparentPipeline, nullptr, false);
+    }
+
+    void ForwardLightingPass::recordWeightedBlend(
+        const TransparentRecordInfo &recordInfo,
+        const WboitSettings &settings,
+        bool visualizeWeight)
+    {
+        recordTransparentDraws(recordInfo, weightedPipeline, &settings, visualizeWeight);
+    }
+
+    void ForwardLightingPass::recordTransparentDraws(
+        const TransparentRecordInfo &recordInfo,
+        const GraphicsPipeline &drawPipeline,
+        const WboitSettings *settings,
+        bool visualizeWeight)
+    {
+        if (!recordInfo.commandBuffer || !drawPipeline ||
             recordInfo.frameIndex >= frames.size() ||
             !recordInfo.materialDescriptorSet ||
             !recordInfo.lightDescriptorSet ||
@@ -185,7 +203,7 @@ namespace rmRenderer
         ScopedDebugLabel passLabel(
             VulkanManager::getInstance().getDebugUtils(),
             recordInfo.commandBuffer,
-            "Forward.TransparentSorted",
+            settings ? "Forward.TransparentWeighted" : "Forward.TransparentSorted",
             DebugLabelColor::Forward);
 
         recordInfo.commandBuffer.bindVertexBuffers(
@@ -202,23 +220,26 @@ namespace rmRenderer
             recordInfo.ambientOcclusion);
         recordInfo.commandBuffer.bindPipeline(
             vk::PipelineBindPoint::eGraphics,
-            transparentPipeline.getPipeline());
+            drawPipeline.getPipeline());
         bindSceneResources(
             recordInfo.commandBuffer,
-            transparentPipeline.getLayout(),
+            drawPipeline.getLayout(),
             recordInfo.frameIndex,
             recordInfo.materialDescriptorSet,
             recordInfo.lightDescriptorSet,
             recordInfo.shadowDescriptorSet);
         recordDrawItems(
             recordInfo.commandBuffer,
-            transparentPipeline.getLayout(),
-            recordInfo.draws);
+            drawPipeline.getLayout(),
+            recordInfo.draws,
+            settings,
+            visualizeWeight);
     }
 
     void ForwardLightingPass::rebuildPipelines(
         const PipelineRenderingConfig &newRenderingConfig,
-        const PipelineRenderingConfig &newTransparentRenderingConfig)
+        const PipelineRenderingConfig &newTransparentRenderingConfig,
+        const PipelineRenderingConfig &newWeightedRenderingConfig)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -242,22 +263,27 @@ namespace rmRenderer
 
         if (renderingConfig == newRenderingConfig &&
             transparentRenderingConfig == newTransparentRenderingConfig &&
-            opaquePipeline && maskPipeline && transparentPipeline)
+            weightedRenderingConfig == newWeightedRenderingConfig &&
+            opaquePipeline && maskPipeline && transparentPipeline &&
+            (newWeightedRenderingConfig.colorAttachmentFormats.empty() || weightedPipeline))
         {
             return;
         }
 
         renderingConfig = newRenderingConfig;
         transparentRenderingConfig = newTransparentRenderingConfig;
+        weightedRenderingConfig = newWeightedRenderingConfig;
         opaquePipeline.cleanup();
         maskPipeline.cleanup();
         transparentPipeline.cleanup();
+        weightedPipeline.cleanup();
         createPipelines();
     }
 
     void ForwardLightingPass::cleanup()
     {
         transparentPipeline.cleanup();
+        weightedPipeline.cleanup();
         maskPipeline.cleanup();
         opaquePipeline.cleanup();
 
@@ -312,6 +338,7 @@ namespace rmRenderer
         shadowDescriptorSetLayout = nullptr;
         renderingConfig = {};
         transparentRenderingConfig = {};
+        weightedRenderingConfig = {};
         frameCount = 0;
         allocator = nullptr;
         device = nullptr;
@@ -605,7 +632,9 @@ namespace rmRenderer
     void ForwardLightingPass::recordDrawItems(
         vk::CommandBuffer commandBuffer,
         vk::PipelineLayout pipelineLayout,
-        std::span<const SceneDrawItem> drawItems)
+        std::span<const SceneDrawItem> drawItems,
+        const WboitSettings *settings,
+        bool visualizeWeight)
     {
         std::optional<bool> currentDoubleSided;
         for (const SceneDrawItem &drawItem : drawItems)
@@ -621,10 +650,21 @@ namespace rmRenderer
                 currentDoubleSided = drawItem.doubleSided;
             }
 
-            const PushConstants pushConstants{
+            PushConstants pushConstants{
                 .model = drawItem.model,
                 .materialIndex = drawItem.materialIndex,
             };
+            if (settings)
+            {
+                pushConstants.weightMode = static_cast<uint32_t>(settings->weightMode);
+                pushConstants.debugFlags = (visualizeWeight ? 1u : 0u) |
+                    (settings->useBaseColorForValidation ? 2u : 0u);
+                pushConstants.depthScale = settings->depthScale;
+                pushConstants.alphaScale = settings->alphaScale;
+                pushConstants.weightScale = settings->weightScale;
+                pushConstants.minWeight = settings->minWeight;
+                pushConstants.maxWeight = settings->maxWeight;
+            }
             commandBuffer.pushConstants(
                 pipelineLayout,
                 vk::ShaderStageFlagBits::eVertex |
@@ -646,6 +686,7 @@ namespace rmRenderer
         static_assert(static_cast<uint32_t>(RenderDomain::Opaque) == 0u);
         static_assert(static_cast<uint32_t>(RenderDomain::Mask) == 1u);
         static_assert(static_cast<uint32_t>(RenderDomain::Blend) == 2u);
+        static_assert(static_cast<uint32_t>(RenderDomain::WeightedBlend) == 3u);
 
         createPipeline(
             RenderDomain::Opaque,
@@ -662,6 +703,14 @@ namespace rmRenderer
             transparentRenderingConfig,
             transparentPipeline,
             "Forward.TransparentSorted.Pipeline");
+        if (!weightedRenderingConfig.colorAttachmentFormats.empty())
+        {
+            createPipeline(
+                RenderDomain::WeightedBlend,
+                weightedRenderingConfig,
+                weightedPipeline,
+                "Forward.TransparentWeighted.Pipeline");
+        }
     }
 
     void ForwardLightingPass::createPipeline(
@@ -779,12 +828,14 @@ namespace rmRenderer
 
         vk::PipelineMultisampleStateCreateInfo multisampling{};
         multisampling.setSampleShadingEnable(false)
+            .setAlphaToCoverageEnable(false)
             .setRasterizationSamples(
                 config.rasterizationSamples);
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(renderDomain != RenderDomain::Blend)
+            .setDepthWriteEnable(renderDomain == RenderDomain::Opaque ||
+                renderDomain == RenderDomain::Mask)
             .setDepthCompareOp(vk::CompareOp::eLess)
             .setDepthBoundsTestEnable(false)
             .setStencilTestEnable(false);
@@ -815,6 +866,27 @@ namespace rmRenderer
             colorBlendAttachments(
                 colorFormats.size(),
                 colorBlendAttachment);
+
+        if (renderDomain == RenderDomain::WeightedBlend)
+        {
+            RM_ASSERT(colorBlendAttachments.size() == 2,
+                "Weighted gather requires two color attachments.");
+            colorBlendAttachments[0].setBlendEnable(true)
+                .setSrcColorBlendFactor(vk::BlendFactor::eOne)
+                .setDstColorBlendFactor(vk::BlendFactor::eOne)
+                .setColorBlendOp(vk::BlendOp::eAdd)
+                .setSrcAlphaBlendFactor(vk::BlendFactor::eOne)
+                .setDstAlphaBlendFactor(vk::BlendFactor::eOne)
+                .setAlphaBlendOp(vk::BlendOp::eAdd);
+            colorBlendAttachments[1].setColorWriteMask(vk::ColorComponentFlagBits::eR)
+                .setBlendEnable(true)
+                .setSrcColorBlendFactor(vk::BlendFactor::eZero)
+                .setDstColorBlendFactor(vk::BlendFactor::eOneMinusSrcColor)
+                .setColorBlendOp(vk::BlendOp::eAdd)
+                .setSrcAlphaBlendFactor(vk::BlendFactor::eZero)
+                .setDstAlphaBlendFactor(vk::BlendFactor::eOneMinusSrcAlpha)
+                .setAlphaBlendOp(vk::BlendOp::eAdd);
+        }
 
         vk::PipelineColorBlendStateCreateInfo colorBlending{};
         colorBlending.setLogicOpEnable(false)

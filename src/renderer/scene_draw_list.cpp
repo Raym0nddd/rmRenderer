@@ -23,7 +23,8 @@ namespace rmRenderer
     void buildSceneDrawLists(
         const RenderSceneInput &scene,
         const glm::mat4 &view,
-        SceneDrawLists &outDrawLists)
+        SceneDrawLists &outDrawLists,
+        bool sortTransparentBackToFront)
     {
         outDrawLists.clear();
         uint32_t stableOrder = 0;
@@ -89,20 +90,28 @@ namespace rmRenderer
                     break;
                 case MaterialAlphaMode::Blend:
                 {
-                    const AABB viewBounds = submesh.localBounds.transformed(
-                        view * renderable.worldTransform);
-                    drawItem.sortDepth = viewBounds.isValid()
-                        ? -viewBounds.min.z
-                        : 0.0f;
-                    if (!std::isfinite(drawItem.sortDepth))
+                    if (sortTransparentBackToFront)
                     {
-                        drawItem.sortDepth = 0.0f;
+                        const AABB viewBounds = submesh.localBounds.transformed(
+                            view * renderable.worldTransform);
+                        drawItem.sortDepth = viewBounds.isValid()
+                            ? -viewBounds.min.z
+                            : 0.0f;
+                        if (!std::isfinite(drawItem.sortDepth))
+                        {
+                            drawItem.sortDepth = 0.0f;
+                        }
                     }
                     outDrawLists.transparent.push_back(drawItem);
                     break;
                 }
                 }
             }
+        }
+
+        if (!sortTransparentBackToFront)
+        {
+            return;
         }
 
         std::sort(

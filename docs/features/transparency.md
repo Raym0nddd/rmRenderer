@@ -2,7 +2,7 @@
 
 ## 状态
 
-- 实现状态：In Progress。阶段 0 与阶段 1 的代码已实现，尚未执行构建、Validation Layer、RenderDoc 和视觉验收；WBOIT 保留为后续专项学习实现。
+- 实现状态：阶段 0～2 为 Implemented（代码接入）；阶段 3 及之后仍为 Proposed。2026-10-07 已接入 WBOIT，覆盖 None/FXAA/TAA/MSAA 2x/4x；构建、Validation Layer、RenderDoc、视觉和性能验收均 Pending。
 - 关联里程碑：近期目标 7。
 - 本页职责：记录透明渲染的算法选择、rmRenderer 集成约束、分阶段实现顺序、验证方法和该 feature 专用外部依据。
 - 路线图仍由 [`docs/learning/roadmap.md`](../learning/roadmap.md) 维护；本页负责给出目标 7 的可执行技术设计，不复制全局里程碑 checklist。
@@ -25,7 +25,7 @@
 - 先建立正确、可对照的 back-to-front premultiplied Alpha Blend 基线。
 - 建立按 submesh 展平的 draw list，并将 opaque/masked 的状态分桶与 transparent 的全局排序分开。
 - 在 TAA 前输出透明覆盖 reactive mask；让 attachment、descriptor、layout 和 resize 生命周期显式可追踪。
-- WBOIT、透明 debug view/统计与专用回归场景不属于本次代码批次，后续单独设计和验收。
+- WBOIT gather/composite、debug views、提交顺序/权重对照和解析测试区域已接入；GPU profiler/精确层次参考仍留在后续阶段。
 
 ### 暂不纳入首版验收
 
@@ -47,23 +47,24 @@ glTF 基础材质中的 Alpha 表示表面覆盖率：
 
 ## 当前代码事实与约束
 
-截至 2026-09-23 当前实现：
+截至 2026-10-07 当前工作区实现（未编译/运行验证）：
 
 - `PBRMaterial` 与 96-byte GPU material table 已包含 `alphaMode`、`alphaCutoff`、`doubleSided`；glTF loader 显式映射 `OPAQUE / MASK / BLEND`。
-- `buildSceneDrawLists` 每帧按 submesh 展平 `SceneDrawItem`。opaque/masked 分为 one-sided 与 double-sided bucket；transparent 使用变换到 view space 的 submesh AABB 最远深度执行全局 back-to-front 排序，并以稳定序号消除相同深度抖动。transparent 不按 double-sided 二次分桶，以免破坏混合顺序；只在已排序序列中按需切换动态 cull。
-- `ForwardLightingPass` 拥有 opaque、mask、sorted transparent 三条 pipeline；render domain 用 specialization constant 区分，cull mode 使用 Vulkan 1.3 extended dynamic state，避免为单双面复制 pipeline。
+- `buildSceneDrawLists` 每帧按 submesh 展平 `SceneDrawItem`。opaque/masked 分为 one-sided 与 double-sided bucket；Sorted transparent 使用变换到 view space 的 submesh AABB 最远深度执行全局 back-to-front 排序，并以稳定序号消除相同深度抖动。transparent 不按 double-sided 二次分桶，以免破坏混合顺序；只在已排序序列中按需切换动态 cull。
+- `ForwardLightingPass` 拥有 opaque、mask、sorted transparent 与按 active mode 创建的 weighted transparent pipeline；render domain 用 specialization constant 区分，cull mode 使用 Vulkan 1.3 extended dynamic state，避免为单双面复制 pipeline。
 - transparent shader 输出 premultiplied scene-linear HDR，blend 使用 `ONE / ONE_MINUS_SRC_ALPHA`，读取 opaque depth 且关闭 depth write。
 - `MASK` 的 base-color Alpha/cutoff 由共享 `material_alpha.glsl` 在 Forward、DepthNormalPrepass 和 Shadow 中一致执行；BLEND 不进入 depth/normal 与 shadow draw lists。
 - Depth/normal 的 opaque/masked pipeline 共用 `depth_normal_prepass.frag`，以 `MASKED_PASS` specialization constant（id 0，0/1）选择 Alpha cutoff；两条 pipeline 都绑定共享 material set，但 opaque 分支不执行材质采样。
-- TAA 模式在 opaque+skybox 后开启独立 transparent scope，load HDR、只读 opaque depth、清零并写 reactive mask；reactive attachment 使用与 HDR 相同的 premultiplied blend，累积为 `1 - Π(1 - alpha)`，因此不要求 `independentBlend`。TAA 采样该 mask 并降低局部 history weight。
-- None/FXAA/MSAA 模式在主 scene scope 末尾执行 sorted transparent；MSAA 因此沿用相同 sample count 并随 scene color inline resolve。
+- Sorted + TAA 模式在 opaque+skybox 后开启独立 transparent scope，load HDR、只读 opaque depth、清零并写 reactive mask；reactive attachment 使用与 HDR 相同的 premultiplied blend，累积为 `1 - Π(1 - alpha)`，因此不要求 `independentBlend`。TAA 采样该 mask 并降低局部 history weight。
+- Sorted + None/FXAA/MSAA 模式在主 scene scope 末尾执行 sorted transparent；MSAA 因此沿用相同 sample count 并随 scene color inline resolve。
 - 当前材质 descriptor layout/pool/set 由 `ForwardRenderer` 持有，并把非拥有 layout/set 传给 lighting、masked depth/shadow；没有引入独立材质系统或 `SceneMaterialBindings`。
 - native HDR 为 `R16G16B16A16_SFLOAT`；depth 为 `D32_SFLOAT`；motion 为 `R16G16_SFLOAT`。
 - reactive mask 优先 `R8_UNORM`，缺失 blend/sample 支持时回退 `R16_SFLOAT`；没有候选格式时 TAA 回退 None。
-- 设备创建目前没有显式启用 `independentBlend`、`fragmentStoresAndAtomics`、fragment shader interlock 或 64-bit shader atomic 等高级透明路径需要的能力。
+- 设备创建按支持情况启用 optional independentBlend/sampleRateShading，并暴露实际 enabled 状态；未增加 fragment atomics、interlock 或新扩展。
+- WBOIT 跳过透明排序，使用逐帧 accum/reveal gather 和独立 OitCompositePass；MSAA 逐 sample 合成后才 resolve；TAA reactive 直接写 coverage。AA/透明请求共同解析，能力不足回退 Sorted 并记录原因。
 - renderer 使用 graphics queue、dynamic rendering 和显式 Synchronization2；当前没有 render graph。
 
-这些事实意味着透明 feature 不能只增加一个 blend state：它首先需要材质语义、draw queue、depth/shadow policy 和 frame orchestration。
+实现同时维护材质语义、draw queue、depth/shadow policy、frame orchestration 和逐帧资源生命周期。
 
 ## 核心数据流
 
@@ -134,7 +135,7 @@ alphaOut    = alpha + (1 - alpha) * alphaDst
 | Fixed K-buffer / MLAB / AOIT | 每像素保存固定 K 个压缩层 | 内存有界，质量可优于 WBOIT | 依赖有序片元访问或复杂原子协议；通常需 `VK_EXT_fragment_shader_interlock` 一类能力 | **能力门控研究项** |
 | Stochastic Transparency | sample mask 统计收敛；固定显存 | 理论上可在时间/样本上逼近正确覆盖 | 低样本噪声明显，强依赖 MSAA/TAA，透明运动历史难处理 | **仅在明确头发/粒子需求后评估** |
 
-当前批次只落实 Sorted Blend。WBOIT 作为后续专项算法学习；Alpha-to-Coverage、有限层 Depth Peeling、MBOIT、PPLL 和 interlock 系列继续保持候选，不与第一版架构修改捆绑实现。
+当前批次已接入 Sorted Blend 与 WBOIT（含 MSAA）；Alpha-to-Coverage、有限层 Depth Peeling、MBOIT、PPLL 和 interlock 系列继续保持候选，不与第一版架构修改捆绑实现。
 
 ## 分阶段实施设计
 
@@ -165,6 +166,8 @@ alphaOut    = alpha + (1 - alpha) * alphaDst
 
 ### 阶段 2：Weighted Blended OIT
 
+文件级设计与当前接口见 [Weighted Blended OIT 首版设计（含 MSAA）](transparency-wboit.md)。2026-10-07 用户确认后已接入首版代码，覆盖 None/FXAA/TAA/MSAA；revealage R16 优先，能力缺失时 R8；MSAA 多采样 gather、逐 sample composite 后最终 HDR resolve。验证结果见该页，尚未编译或运行。
+
 #### 数学与 blend contract
 
 对每个透明片元，使用可配置的正权重 `w(alpha, z)`：
@@ -183,16 +186,16 @@ Cout       = Cavg * coverage + Chdr * revealage
 
 - 明确输入深度为 Vulkan `[0, 1]`，并与当前 regular-Z / `LESS` 约定一致。
 - 作为可调参数和 debug 输出暴露，不把论文或 sample 常数无条件硬编码为通用真值。
-- 对 Alpha、深度和权重做有限范围约束，防止 FP16 overflow、NaN 和极小分母。
+- 校验 CPU 参数、限制正权重并保护极小分母；这不保证任意 HDR/层数下 FP16 不溢出。composite 对 Inf/NaN 输出紫色诊断，后续再按目标负载调整精度。
 
 #### 资源
 
-每个 in-flight frame 建议拥有：
+每个 active WBOIT in-flight frame 拥有：
 
 | 资源 | 首选格式 | Clear | 用途 |
 | --- | --- | --- | --- |
 | `oitAccumulation` | `R16G16B16A16_SFLOAT` | `(0, 0, 0, 0)` | 加和 weighted premultiplied color 与 weighted Alpha |
-| `oitRevealage` | `R8_UNORM`；若 blending/精度不满足则 `R16_SFLOAT` | `1` | 累乘透过率 |
+| `oitRevealage` | `R16_SFLOAT`；能力缺失时 `R8_UNORM` | `1` | 累乘透过率 |
 | `transparentReactiveMask` | `R8_UNORM` 或现有兼容单通道格式 | `0` | 向 TAA 标记透明覆盖变化 |
 
 创建前必须查询候选格式的 `COLOR_ATTACHMENT` 与 `COLOR_ATTACHMENT_BLEND` 支持。不能仅因为格式可创建就假设可用于 blend attachment。
@@ -201,20 +204,17 @@ Cout       = Cavg * coverage + Chdr * revealage
 
 1. WBOIT gather：绑定 accum/reveal 两个 color attachments；读取 opaque depth，depth test 开启、depth write 关闭。
 2. accumulation attachment：additive blending，`ONE / ONE`。
-3. revealage attachment：乘法透过率，采用 `ZERO / ONE_MINUS_SRC_ALPHA` 或经过验证的等价形式。
-4. composite：fullscreen pass 采样 accum/reveal，以 premultiplied 方式 load/blend 到 native HDR。
+3. revealage attachment：乘法透过率，vec4(alpha) 输出、R write、ZERO / ONE_MINUS_SRC_COLOR。
+4. composite：fullscreen pass 采样 accum/reveal，以 premultiplied 方式 LOAD/blend HDR；MSAA 为逐 sample 混入 multisample HDR，再 resolve 到 native HDR。
 5. transparent reactive mask 可由 `1 - revealage` 生成，供后续 TAA 使用。
 
-两个 MRT 使用不同 blend state，因此必须检查并启用 `independentBlend`。不支持时应明确选择：
-
-- 两次 geometry gather，分别写 accum 和 revealage；或
-- 禁用 WBOIT，退回 Sorted Blend。
+两个 MRT 使用不同 blend state，因此必须检查并启用 `independentBlend`。不支持时当前实现回退 Sorted Blend，并报告原因；未实现双 gather fallback。
 
 不允许静默使用错误的统一 blend state。
 
 #### Dynamic rendering 适配
 
-外部 sample 若使用 render pass/subpass input attachment，只能借鉴数据流和 blend contract。rmRenderer 当前采用 dynamic rendering，建议结束 gather 后显式 barrier，再让 composite 通过 sampled image 读取 accum/reveal；不要为了照抄 sample 强行引入旧式 subpass 架构。
+外部 sample 若使用 render pass/subpass input attachment，只能借鉴数据流和 blend contract。rmRenderer 当前采用 dynamic rendering，结束 gather 后显式 barrier，再让 composite 通过 sampled image 读取 accum/reveal；不要为了照抄 sample 强行引入旧式 subpass 架构。
 
 ### 阶段 3：Coverage 与有限层参考实现
 
@@ -271,8 +271,8 @@ T(x) = exp(-sigma_t * x) = attenuationColor ^ (x / attenuationDistance)
 
 - `PBRMaterial` / GPU material table：持有稳定的 Alpha mode、cutoff、double-sided 和 fade/transparency 语义。
 - glTF loader：只负责规范字段到运行时数据的无歧义映射，不在 loader 内决定渲染算法。
-- scene/draw preparation：按 submesh 生成 draw item，进行静态分类和每帧透明排序。
-- `ForwardLightingPass`：处理 `OPAQUE`、`MASK` 与 Sorted Blend，消费 renderer 提供的 material descriptor 及现有 lighting/IBL/shadow descriptor；暂不拆出新的透明 pass 类。
+- scene/draw preparation：按 submesh 生成 draw item，分类；Sorted 排序，WBOIT 保留场景遍历顺序；P 在列表生成后反转两种模式的透明提交顺序，供对照验证。
+- `ForwardLightingPass`：处理 `OPAQUE`、`MASK`、Sorted Blend 与 Weighted gather，消费 renderer 提供的 material descriptor 及现有 lighting/IBL/shadow descriptor；gather 复用现有 PBR；OitCompositePass 独立负责 fullscreen 合成、debug 输出和 TAA reactive。
 - `TaaPass`：采样 reactive mask，并通过 `reactiveStrength` 降低透明覆盖区域的 history weight。
 - `ForwardRenderer`：拥有共享 material descriptor 与每帧透明 attachments，选择算法，编排 pass、barrier、resize 和销毁顺序。
 
@@ -317,14 +317,15 @@ shadow
 
 ### MSAA
 
-当前 opaque depth 为多采样且没有单采样 resolve，不能把它直接绑定给单采样 accum/reveal pass。实现前必须明确选择一种策略：
+当前 opaque depth 为多采样且没有单采样 resolve，不能把它直接绑定给单采样 accum/reveal pass。[首版实现](transparency-wboit.md) 采用以下路径：
 
-1. accum/reveal 也使用相同 sample count，并在 composite 前 resolve；
-2. 使用受支持且语义明确的 depth resolve；
-3. 为透明 pass 重新生成单采样 depth；
-4. 首版明确禁止 WBOIT + MSAA 组合，退回 Sorted/A2C。
+1. accum/reveal、opaque HDR/depth 与 gather pipeline 使用相同 sample count（2x/4x）。
+2. 主 scene scope STORE MSAA HDR/depth，暂不 resolve。
+3. composite 用 sampler2DMS + gl_SampleID，逐 sample 归一化并混合到 MSAA HDR。
+4. composite scope 结束时才将最终 HDR Average resolve 到单采样 native HDR；不提前 resolve accum/reveal，因为除法与覆盖率合成不与平均操作交换。
+5. 查询并启用 independentBlend/sampleRateShading，按完整 image usage 选择共同 sample count；仅能力不足时回退 Sorted，并报告原因。
 
-attachment sample count 不匹配时不能依赖驱动容忍。Alpha-to-Coverage 只在 MSAA 路径出现。
+该设计不需要 depth resolve。attachment sample count 必须匹配。WBOIT gather 关闭 Alpha-to-Coverage，材质 alpha 已由 accumulation/revealage 表达；A2C 仍作为独立 MASK 配套项研究。
 
 ### 阴影与 AO
 
@@ -364,7 +365,7 @@ attachment sample count 不匹配时不能依赖驱动容忍。Alpha-to-Coverage
 - 分别记录 CPU 排序时间、gather/composite GPU 时间、attachment/node 显存、overdraw/depth complexity 和 overflow。
 - 对高 Alpha、强色差、深度相近、层数突增的场景做专门 artifact 对比，不能只用低 Alpha 粒子证明质量。
 
-代码静态检查：`git diff --check` 已通过。Shader/C++ 构建、Validation Layer、RenderDoc、运行画面与性能验证均为 Pending，因此状态仍为 In Progress。
+代码接入阶段 0～2 已完成；静态差异格式检查不等同编译/运行验证。Shader/C++ 构建、Validation Layer、RenderDoc、运行画面与性能验证均为 Pending，具体验收矩阵见 WBOIT 页面。
 
 ## 主要失败模式与回退
 

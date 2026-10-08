@@ -67,6 +67,12 @@ namespace rmRenderer
         // single time operations
         void immediateSubmit(QueueType queueType, std::function<void(vk::CommandBuffer cmd)> func);
 
+        bool isIndependentBlendEnabled() const { return independentBlendEnabled; }
+        bool isSampleRateShadingEnabled() const { return sampleRateShadingEnabled; }
+        uint32_t getMaxColorAttachmentCount() const
+        {
+            return physicalDevice.getProperties().limits.maxColorAttachments;
+        }
         bool validateDepthFormat(vk::Format format) const;
         bool supportsOptimalTilingFeatures(
             vk::Format format,
@@ -115,6 +121,8 @@ namespace rmRenderer
         vk::Instance instance;
         vk::SurfaceKHR surface;
         vk::PhysicalDevice physicalDevice;
+        bool independentBlendEnabled = false;
+        bool sampleRateShadingEnabled = false;
         vk::Device device;
         vk::Queue graphicsQueue;
         vk::Queue presentQueue;

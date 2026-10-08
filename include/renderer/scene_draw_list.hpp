@@ -41,5 +41,6 @@ namespace rmRenderer
     void buildSceneDrawLists(
         const RenderSceneInput &scene,
         const glm::mat4 &view,
-        SceneDrawLists &outDrawLists);
+        SceneDrawLists &outDrawLists,
+        bool sortTransparentBackToFront = true);
 } // namespace rmRenderer

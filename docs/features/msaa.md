@@ -37,16 +37,16 @@ native-resolution geometry
 | resolved HDR | `R16G16B16A16_SFLOAT`、native extent、1 sample | `ForwardRenderer`；Tone Mapping 读取 |
 | sample count | 首版优先 `e4`，fallback `e2` | renderer mode/config；pipeline 创建时读取 |
 
-MSAA color/depth image 按 `MaxFramesInFlight` 分配并由 `currentFrame` 索引，不与 swapchain image 数量绑定。所有 scene image target 复用通用 `GPUImage`/`GPUImageDesc`；descriptor 统一携带 sample count 与 view aspect。resolved HDR 直接复用每帧单采样模式已有的 `nativeHdr`，不增加专用 image target/output 包装结构。MSAA color/depth 的 baseline `storeOp = DONT_CARE`；resolve target 没有独立 storeOp，结束 dynamic rendering 时由 resolve 操作写入原生 HDR。因为后续只读取 resolve 后的颜色，首版不保存或采样 multisample attachment。
+MSAA color/depth image 按 `MaxFramesInFlight` 分配并由 `currentFrame` 索引，不与 swapchain image 数量绑定。所有 scene image target 复用通用 `GPUImage`/`GPUImageDesc`；descriptor 统一携带 sample count 与 view aspect。resolved HDR 直接复用每帧单采样模式已有的 `nativeHdr`，不增加专用 image target/output 包装结构。MSAA color/depth 的 baseline `storeOp = DONT_CARE`；resolve target 没有独立 storeOp，结束 dynamic rendering 时由 resolve 操作写入原生 HDR。Sorted baseline 后续只读取 resolve 后的颜色。WBOIT 已接入：opaque scope STORE MSAA HDR/depth，N-sample accum/reveal gather 后逐 sample composite LOAD HDR，在 composite scope 最终 resolve；MSAA HDR 无需 sampled usage，OIT targets 为 COLOR_ATTACHMENT|SAMPLED。
 
 ## Vulkan 契约
 
-- 从 `framebufferColorSampleCounts & framebufferDepthSampleCounts` 与目标 image format 支持集中选择共同 sample count。
+- 从 `framebufferColorSampleCounts & framebufferDepthSampleCounts` 与目标 image format 支持集中选择共同 sample count；WBOIT 还查询 accum/reveal 完整 COLOR_ATTACHMENT|SAMPLED usage、blend 格式能力和 enabled sampleRateShading。resolveRenderSettings 统一选择 AA/透明 active mode，能力不足可降采样数或回退 Sorted。
 - `ForwardLightingPass`、`SkyboxPass` 的 `vk::PipelineMultisampleStateCreateInfo::rasterizationSamples` 必须等于 color/depth attachment sample count。
-- Forward dynamic rendering 的 color attachment 使用 multisample view，并通过 `vk::RenderingAttachmentInfo` 设置 `resolveMode = eAverage`、单采样 `resolveImageView` 和 `resolveImageLayout = eColorAttachmentOptimal`。
+- 最终 scene-color dynamic rendering scope（Sorted 为 Forward，WBOIT 为 composite）的 color attachment 使用 multisample view，并通过 `vk::RenderingAttachmentInfo` 设置 `resolveMode = eAverage`、单采样 `resolveImageView` 和 `resolveImageLayout = eColorAttachmentOptimal`。
 - dynamic rendering 不提供隐式 layout transition。录制层负责把 MSAA color、MSAA depth 和 resolved HDR 转到 attachment layout，并在结束后把 resolved HDR 转到 `eShaderReadOnlyOptimal`。
 - resolved HDR 的 barrier 覆盖 `ColorAttachmentOutput/ColorAttachmentWrite -> FragmentShader/ShaderSampledRead`。
-- 首版不 resolve depth：AA 模式互斥，Tone Mapping 不读取 depth，保留 multisample depth 没有消费者。以后若引入依赖 depth 的后处理，再单独设计 depth resolve 能力与精度。
+- 首版不 resolve depth：AA 模式互斥，Tone Mapping 不读取 depth，WBOIT gather 直接读取 multisample depth attachment，仍无需单采样 depth。以后若引入依赖 depth 的后处理，再单独设计 depth resolve 能力与精度。
 - sample shading 和 alpha-to-coverage 默认关闭，避免把“每 sample 执行 fragment Shader”或透明覆盖率变化混入 MSAA baseline。
 
 支持 lazily allocated memory 的设备可把不需要保存的 MSAA attachment 作为后续优化，但 baseline 不依赖 transient/lazy memory，资源创建失败时也不能改变算法语义。
@@ -60,7 +60,7 @@ MSAA color/depth image 按 `MaxFramesInFlight` 分配并由 `currentFrame` 索�
 
 ## 配置与 Shader 插值约定
 
-- `include/renderer/anti_aliasing.hpp` 只定义 AA mode 与 MSAA sample count。`ForwardRenderer` 分别保存 requested/active 两份同类型设置，用于表达设备能力 fallback，不再引入额外的 ActiveState 或 FramePlan。`AppInitInfo` 不携带 AA；当前测试入口在 `App::initRenderer()` 创建 renderer 后直接调用 `setAntiAliasingSettings`，运行时由 App 输入映射使用数字键 `1/2/3/4` 选择 None、请求 4x 的 MSAA、FXAA 或 TAA。`PipelineRenderingConfig` 位于 pipeline 目录，只描述 color/depth/stencil format、sample count 与 view mask，可供 Forward、Skybox、Tone Mapping 以及后续 pass 复用。
+- `include/renderer/anti_aliasing.hpp` 只定义 AA mode 与 MSAA sample count。`ForwardRenderer` 分别保存 requested/active 两份同类型设置，用于表达设备能力 fallback，不再引入额外的 ActiveState 或 FramePlan。`AppInitInfo` 不携带 AA；当前测试入口在 `App::initRenderer()` 创建 renderer 后直接调用 `setAntiAliasingSettings`，运行时由 App 输入映射使用数字键 `1/2/3/4` 选择 None、请求 4x 的 MSAA、FXAA 或 TAA；Shift+2 请求 2x。`PipelineRenderingConfig` 位于 pipeline 目录，只描述 color/depth/stencil format、sample count 与 view mask，可供 Forward、Skybox、Tone Mapping 以及后续 pass 复用。
 - `pbr_forward` 的 world position、normal、tangent、bitangent 在 VS/FS 两端统一使用 `centroid`，避免 MSAA coverage 仍存在但默认插值点落在三角形外部时产生外插值。单采样、FXAA 或 TAA 模式下 `centroid` 的有效结果等同普通平滑插值，不需要切换 Shader 变体。
 - UV 保持默认 smooth 插值：纹理采样依赖导数进行 mip LOD，统一改成 centroid 可能让边缘处导数不连续。若以后发现特定 alpha-tested/material 路径确有 UV 外插值问题，应只为该路径增加受控 Shader variant，而不是全局切换所有 varying。
 

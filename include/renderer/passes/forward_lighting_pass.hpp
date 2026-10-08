@@ -7,6 +7,7 @@
 #include "renderer/pipeline/pipeline_config.hpp"
 #include "renderer/passes/pass_resource_binding.hpp"
 #include "renderer/scene_draw_list.hpp"
+#include "renderer/transparency.hpp"
 
 #include <cstddef>
 #include <span>
@@ -24,6 +25,7 @@ namespace rmRenderer
             uint32_t frameCount = 0;
             PipelineRenderingConfig renderingConfig{};
             PipelineRenderingConfig transparentRenderingConfig{};
+            PipelineRenderingConfig weightedRenderingConfig{};
             IBLResource iblResource{};
             vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
@@ -64,9 +66,14 @@ namespace rmRenderer
             const glm::mat4 &previousViewProjection);
         void recordOpaque(const RecordInfo &recordInfo);
         void recordTransparent(const TransparentRecordInfo &recordInfo);
+        void recordWeightedBlend(
+            const TransparentRecordInfo &recordInfo,
+            const WboitSettings &settings,
+            bool visualizeWeight);
         void rebuildPipelines(
             const PipelineRenderingConfig &renderingConfig,
-            const PipelineRenderingConfig &transparentRenderingConfig);
+            const PipelineRenderingConfig &transparentRenderingConfig,
+            const PipelineRenderingConfig &weightedRenderingConfig);
         void cleanup();
         void invalidateAmbientOcclusionDescriptorCache();
 
@@ -97,11 +104,30 @@ namespace rmRenderer
             void *mappedPtr = nullptr;
         };
 
-        struct PushConstants
+        struct alignas(16) PushConstants
         {
             glm::mat4 model{1.0f};
             uint32_t materialIndex = 0;
+            uint32_t weightMode = 0;
+            uint32_t debugFlags = 0;
+            float depthScale = 20.0f;
+            float alphaScale = 10.0f;
+            float weightScale = 1.0f;
+            float minWeight = 0.01f;
+            float maxWeight = 32.0f;
         };
+
+        // Match the GLSL std430 offsets; C++ alignment alone does not guarantee this interface.
+        static_assert(offsetof(PushConstants, model) == 0);
+        static_assert(offsetof(PushConstants, materialIndex) == 64);
+        static_assert(offsetof(PushConstants, weightMode) == 68);
+        static_assert(offsetof(PushConstants, debugFlags) == 72);
+        static_assert(offsetof(PushConstants, depthScale) == 76);
+        static_assert(offsetof(PushConstants, alphaScale) == 80);
+        static_assert(offsetof(PushConstants, weightScale) == 84);
+        static_assert(offsetof(PushConstants, minWeight) == 88);
+        static_assert(offsetof(PushConstants, maxWeight) == 92);
+        static_assert(sizeof(PushConstants) == 96);
 
         void createFrameData();
         void createDescriptorSetLayouts();
@@ -116,8 +142,14 @@ namespace rmRenderer
             Opaque = 0,
             Mask = 1,
             Blend = 2,
+            WeightedBlend = 3,
         };
 
+        void recordTransparentDraws(
+            const TransparentRecordInfo &recordInfo,
+            const GraphicsPipeline &drawPipeline,
+            const WboitSettings *settings,
+            bool visualizeWeight);
         void bindSceneResources(
             vk::CommandBuffer commandBuffer,
             vk::PipelineLayout pipelineLayout,
@@ -132,7 +164,9 @@ namespace rmRenderer
         void recordDrawItems(
             vk::CommandBuffer commandBuffer,
             vk::PipelineLayout pipelineLayout,
-            std::span<const SceneDrawItem> drawItems);
+            std::span<const SceneDrawItem> drawItems,
+            const WboitSettings *settings = nullptr,
+            bool visualizeWeight = false);
         void createPipelines();
         void createPipeline(
             RenderDomain renderDomain,
@@ -145,6 +179,7 @@ namespace rmRenderer
         uint32_t frameCount = 0;
         PipelineRenderingConfig renderingConfig{};
         PipelineRenderingConfig transparentRenderingConfig{};
+        PipelineRenderingConfig weightedRenderingConfig{};
 
         IBLResource iblResource{};
         vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
@@ -164,5 +199,6 @@ namespace rmRenderer
         GraphicsPipeline opaquePipeline;
         GraphicsPipeline maskPipeline;
         GraphicsPipeline transparentPipeline;
+        GraphicsPipeline weightedPipeline;
     };
 } // namespace rmRenderer

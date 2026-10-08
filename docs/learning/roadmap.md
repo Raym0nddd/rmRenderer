@@ -17,7 +17,7 @@
 - Vulkan object naming 与 frame/shadow/forward/IBL/mipmap debug labels。
 - 已完成第一版 Pass/Pipeline 职责拆分：`ForwardRenderer` 固定编排 `ShadowPass`、`ForwardLightingPass` 与 `SkyboxPass`，各 pass 持有自己的 pipeline state 和相关 descriptor。
 
-Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 resource usage metadata、依赖验证和 barrier generation 保留为后续演进，见 `docs/features/render-graph.md`。
+Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Graph）实现保留为未来目标，从 resource usage metadata、依赖验证和 barrier generation 逐步推进，见 `docs/features/render-graph.md` 及下文的参考要求。
 
 ## 近期目标与依赖
 
@@ -104,13 +104,26 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 学习目标：在 scene-linear HDR、display-referred linear color 与最终输出编码之间建立可解释的后处理顺序。
 
-- [ ] 实现带 threshold 与 soft-knee 的 Bloom prefilter、downsample/upsample mip chain，并在 tone mapping 前合成回 scene-linear HDR。
+- [ ] 实现独立 `BloomPass`：带 threshold 与 soft-knee 的 prefilter、downsample/upsample mip chain，以及 tone mapping 前的 scene-linear HDR 合成；分阶段目标见下文。
 - [ ] 通过 luminance histogram 或等价可验证方案计算自动曝光，支持 percentile clipping、明暗适应速度和 camera cut/reset。
 - [ ] 在保留 Reinhard 对照路径的同时实现 ACES fitted tone mapping，明确 working space、白点和输出编码假设。
 - [ ] 实现 3D LUT color grading baseline，固定其位于 tone-mapped linear color 与最终 sRGB/显示编码之间的合成位置。
 - [ ] 为 Bloom、exposure、tone mapper 与 color grading 提供独立开关、中间纹理可视化、GPU timing 和固定 HDR 测试图。
 
 现有 baseline 与质量阶段共同记录在 `docs/features/post-process.md`；实现前补齐 histogram、Bloom mip 资源和 3D LUT 的具体 Vulkan 契约。
+
+### Bloom Pass（Proposed）
+
+目标：让高亮与 emissive 区域产生可控的屏幕空间光晕。输入为现有 AA 分支汇合后的单采样 scene-linear HDR，输出为低分辨率线性 HDR Bloom texture；首版在 TAA resolve/MSAA resolve 后生成 Bloom，并在 exposure 与 tone mapping 前合成，FXAA 与最终输出编码继续位于其后。
+
+- [ ] Prefilter：提取高亮贡献，通过 threshold 与 soft-knee 平滑过渡；首版 threshold 使用 scene-linear HDR 单位，明确其与后续 exposure 的关系。
+- [ ] Downsample：从半分辨率开始构建滤波后的多级 HDR 图像，逐级扩大有效光晕范围，避免只用普通 mipmap blit 代替 Bloom 滤波。
+- [ ] Upsample：从最小级向上逐级滤波、加权累积，提供 intensity 与 radius/scatter 控制，并约束不同级数下的亮度增益；可对照 Filament 的 [downsample](https://github.com/google/filament/blob/main/filament/src/materials/bloom/bloomDownsample.mat) 与 [upsample](https://github.com/google/filament/blob/main/filament/src/materials/bloom/bloomUpsample.mat) 滤波实现。
+- [ ] 接入：由 `ForwardRenderer` 在当前 `toneMappingInput` 选择完成后编排 `BloomPass`，通过 `PassImageBinding` 传入资源；扩展 `ToneMappingPass` 同时采样原始 HDR 与 Bloom，在 Shader 内先计算 `hdr + intensity * bloom`，再执行现有 exposure/Reinhard，避免回写 TAA history 或额外增加全分辨率 HDR 合成输出。
+- [ ] Vulkan 资源契约：frame/resource 层拥有每个 in-flight frame 的浮点 Bloom 图像，首版评估 `R16G16B16A16_SFLOAT` 与 fullscreen graphics 路径；pass 持有采样 descriptor、linear clamp sampler 和录制状态。为各级建立明确 view/subresource 与 Synchronization2 依赖，避免同一 subresource 同时采样和 attachment 写入；覆盖 resize、descriptor 失效、安全更新与销毁。
+- [ ] 验收：提供开关、高亮提取及各级滤波 debug view、GPU timing；检查 intensity 为 0 时与现有输出一致，验证高亮小物体移动、屏幕边缘、不同分辨率、resize 和 None/MSAA/FXAA/TAA 组合。先完成可观察 baseline，再校准滤波稳定性与带宽成本。
+
+该目标可基于现有固定 pass 编排实现；后续 RDG 接入时登记相同的读写、subresource 与生命周期契约。
 
 ## 目标 6：Clustered Forward+ Lighting
 
@@ -245,9 +258,11 @@ Pass/Pipeline 抽象已不再作为近期里程碑。轻量 Render Graph 的 res
 
 ### 渲染架构与混合路径
 
-- 轻量 Render Graph：resource usage metadata、dependency validation、barrier generation。
+- RDG（Render Dependency Graph）实现：从显式 pass/resource 读写声明建立依赖图，逐步实现执行顺序推导、资源生命周期管理和可审计的 Synchronization2 barrier generation；保留 layout、stage/access、queue ownership 与资源所有权的可观察性。先迁移现有固定编排并验证结果一致，再按实际需求评估 transient resource reuse/aliasing、pass culling 与多队列调度。详细设计沿用 [render-graph.md](../features/render-graph.md)。
 - 多线程 command recording/upload 与 async compute：只在 profiling 证明 CPU recording 或 queue utilization 是瓶颈后推进。
 - Vulkan Ray Tracing、ray-traced reflection/shadow、DDGI、ReSTIR 或 path tracing：作为混合/非纯光栅方向独立规划，不与上述 screen-space baseline 合并验收。
+
+RDG 调研与实现继续沿用 [项目常规参考](../references/engine-pattern-map.md) 中的 Vulkan 规范/权威 sample、Granite、Godot 等来源，并额外参考 [panxinmiao/myth 的 RDG 实现](https://github.com/panxinmiao/myth)及其 [Render Graph 架构文档](https://panxinmiao.github.io/myth/architecture/render-graph)。重点对照 pass/resource 声明、SSA 资源版本、图编译/准备/执行分层、资源复用、无用 pass 消除和图可视化；正式设计时固定实际阅读的 commit 与源码位置。适配时明确其 Rust/wgpu 实现与本项目原生 Vulkan 在同步、资源状态和生命周期责任上的差异。
 
 ## 每个里程碑的工程完成标准
 

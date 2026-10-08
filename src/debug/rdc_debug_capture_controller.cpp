@@ -550,6 +550,31 @@ namespace rmRenderer
         json << ", \"msaaSamples\": " << snapshot.msaaSamples
              << ", \"ambientOcclusion\": ";
         writeString(json, snapshot.ambientOcclusionMode);
+        json << ", \"requestedAntiAliasing\": ";
+        writeString(json, snapshot.requestedAntiAliasingMode);
+        json << ", \"requestedMsaaSamples\": " << snapshot.requestedMsaaSamples
+             << ", \"transparency\": {\"requested\": ";
+        writeString(json, snapshot.requestedTransparencyMode);
+        json << ", \"active\": ";
+        writeString(json, snapshot.activeTransparencyMode);
+        json << ", \"fallback\": ";
+        writeString(json, snapshot.transparencyFallbackReason);
+        json << ", \"accumulationFormat\": ";
+        writeString(json, snapshot.oitAccumulationFormat);
+        json << ", \"revealageFormat\": ";
+        writeString(json, snapshot.oitRevealageFormat);
+        const TransparencySettings &t = snapshot.transparency;
+        json << ", \"enabled\": " << (t.enabled ? "true" : "false")
+             << ", \"debugView\": " << static_cast<uint32_t>(t.debugView)
+             << ", \"submissionOrder\": " << static_cast<uint32_t>(t.submissionOrder)
+             << ", \"weightMode\": " << static_cast<uint32_t>(t.wboit.weightMode)
+             << ", \"depthScale\": " << t.wboit.depthScale
+             << ", \"alphaScale\": " << t.wboit.alphaScale
+             << ", \"weightScale\": " << t.wboit.weightScale
+             << ", \"minWeight\": " << t.wboit.minWeight
+             << ", \"maxWeight\": " << t.wboit.maxWeight
+             << ", \"useBaseColorForValidation\": " << (t.wboit.useBaseColorForValidation ? "true" : "false")
+             << '}';
         json << "},\n  \"temporal\": {\"relevant\": "
              << (snapshot.temporalMetadataRelevant ? "true" : "false")
              << ", \"frameIndex\": " << snapshot.temporalFrameIndex

@@ -586,6 +586,33 @@ namespace rmRenderer
                 true);
         }
 
+        // Analytic OIT patch: use U (Uniform) and B (base-color validation).
+        // Full overlap: accum.a=1, revealage=.25; HDR=(.375,0,.375)+.25*opaque.
+        // Sample opaque separately with O; a black PBR material can still reflect light.
+        const int32_t analyticBlack = addMaterial(glm::vec4(0, 0, 0, 1),
+            MaterialAlphaMode::Opaque, 0.5f, true);
+        assetData.materials[analyticBlack].metallicFactor = 1.0f;
+        const int32_t analyticRed = addMaterial(glm::vec4(1, 0, 0, 0.5f),
+            MaterialAlphaMode::Blend, 0.5f, true);
+        const int32_t analyticBlue = addMaterial(glm::vec4(0, 0, 1, 0.5f),
+            MaterialAlphaMode::Blend, 0.5f, true);
+        const int32_t analyticZero = addMaterial(glm::vec4(0, 1, 0, 0),
+            MaterialAlphaMode::Blend, 0.5f, true);
+        const int32_t analyticOne = addMaterial(glm::vec4(0, 1, 0, 1),
+            MaterialAlphaMode::Blend, 0.5f, true);
+        const auto addAnalyticPlane = [&](int32_t material, const glm::vec2 &size,
+            const glm::vec3 &position)
+        {
+            const uint32_t mesh = addMesh(GeometryFactory::createPlane(
+                size, GeometryFactory::PlaneOrientation::XY, material));
+            addRenderable(mesh, position, glm::vec3(1.0f), false);
+        };
+        addAnalyticPlane(analyticBlack, glm::vec2(4.0f, 1.4f), glm::vec3(1.2f, 1.0f, 1.7f));
+        addAnalyticPlane(analyticRed, glm::vec2(1.0f), glm::vec3(0.0f, 1.0f, 2.0f));
+        addAnalyticPlane(analyticBlue, glm::vec2(1.0f), glm::vec3(0.0f, 1.0f, 2.1f));
+        addAnalyticPlane(analyticZero, glm::vec2(0.8f), glm::vec3(1.3f, 1.0f, 2.1f));
+        addAnalyticPlane(analyticOne, glm::vec2(0.8f), glm::vec3(2.6f, 1.0f, 2.1f));
+
         // Consolidated NVIDIA/Khronos-style OIT stress workload. A fixed 4x4x4
         // lattice gives 64 intersecting shells with deterministic color/opacity;
         // occasional opaque spheres verify depth rejection inside the cluster.

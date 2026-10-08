@@ -16,6 +16,7 @@ layout(constant_id = 6) const uint RENDER_DOMAIN = 0;
 const uint RENDER_DOMAIN_OPAQUE = 0u;
 const uint RENDER_DOMAIN_MASK = 1u;
 const uint RENDER_DOMAIN_BLEND = 2u;
+const uint RENDER_DOMAIN_WEIGHTED_BLEND = 3u;
 
 const uint INVALID_SHADOW_INDEX = 0xffffffffu;
 
@@ -23,6 +24,7 @@ const uint INVALID_SHADOW_INDEX = 0xffffffffu;
 #include "common/material.glsl"
 #include "common/light.glsl"
 #include "common/pbr.glsl"
+#include "common/oit_weight.glsl"
 
 // Vert Input
 layout(location = 0) centroid in vec3 inPos;
@@ -42,6 +44,13 @@ layout(push_constant) uniform PushConstants
 {
     mat4 model;
     uint matIndex;
+    layout(offset = 68) uint weightMode;
+    layout(offset = 72) uint debugFlags;
+    layout(offset = 76) float depthScale;
+    layout(offset = 80) float alphaScale;
+    layout(offset = 84) float weightScale;
+    layout(offset = 88) float minWeight;
+    layout(offset = 92) float maxWeight;
 };
 
 // Camera
@@ -54,6 +63,19 @@ layout(std140, set = 0, binding = 0) uniform UniformBufferObject
     mat4 previousViewProjection;
     uint iblPrefilterMipLevels;
 };
+
+void WriteWeightedOutput(vec3 color, float alpha)
+{
+    float linearDepth = max(-(view * vec4(inPos, 1.0)).z, 0.0);
+    float weight = ComputeOitWeight(alpha, linearDepth, weightMode,
+        depthScale, alphaScale, weightScale, minWeight, maxWeight);
+    if ((debugFlags & 1u) != 0u)
+    {
+        color = vec3(weight / maxWeight);
+    }
+    outColor = vec4(color * alpha, alpha) * weight;
+    outAuxiliary = vec4(alpha);
+}
 
 // Global Resource
 layout(set = 1, binding = 0) readonly buffer GlobalMaterialTable
@@ -339,6 +361,11 @@ void main()
     {
         discard;
     }
+    if (RENDER_DOMAIN == RENDER_DOMAIN_WEIGHTED_BLEND && (debugFlags & 2u) != 0u)
+    {
+        WriteWeightedOutput(albedo.rgb, coverage);
+        return;
+    }
     float roughness = max(material.materialFactors.y, 0.04);
     float metallic = material.materialFactors.x;
     float ao = 1.0;
@@ -446,6 +473,11 @@ void main()
     }
 
     vec3 color = ambient + Lo + emissive;
+    if (RENDER_DOMAIN == RENDER_DOMAIN_WEIGHTED_BLEND)
+    {
+        WriteWeightedOutput(color, coverage);
+        return;
+    }
     if (RENDER_DOMAIN == RENDER_DOMAIN_BLEND)
     {
         outColor = vec4(color * coverage, coverage);

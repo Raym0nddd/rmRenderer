@@ -165,6 +165,7 @@ namespace rmRenderer
             .mode = AmbientOcclusionMode::Gtao,
         });
         forwardRenderer->setup();
+        LOG_INFO("Transparency: T Sorted/WBOIT, P reverse order (both modes), O enabled. WBOIT only: V debug view, U uniform/depth weight, B base-color validation. MSAA: 2=4x, Shift+2=2x.");
         renderer = std::move(forwardRenderer);
         return true;
     }
@@ -214,13 +215,74 @@ namespace rmRenderer
             requestedAntiAliasingMode = AntiAliasingMode::Taa;
         }
 
+        const vk::SampleCountFlagBits requestedMsaaSamples =
+            inputState.isKeyDown(GLFW_KEY_LEFT_SHIFT) || inputState.isKeyDown(GLFW_KEY_RIGHT_SHIFT)
+                ? vk::SampleCountFlagBits::e2 : vk::SampleCountFlagBits::e4;
+        const bool msaaSampleChange = inputState.isKeyPressed(GLFW_KEY_2) &&
+            renderer->getActiveAntiAliasingSettings().msaaSamples != requestedMsaaSamples;
         // Ignore repeated selection so it does not rebuild AA resources or log.
-        if (requestedAntiAliasingMode != activeAntiAliasingMode)
+        if (requestedAntiAliasingMode != activeAntiAliasingMode || msaaSampleChange)
         {
             renderer->setAntiAliasingSettings({
                 .mode = requestedAntiAliasingMode,
-                .msaaSamples = vk::SampleCountFlagBits::e4,
+                .msaaSamples = requestedMsaaSamples,
             });
+        }
+
+        TransparencySettings transparency = renderer->getTransparencySettings();
+        if (inputState.isKeyPressed(GLFW_KEY_T))
+        {
+            transparency.mode = transparency.mode == TransparencyMode::SortedBlend
+                ? TransparencyMode::WeightedBlendedOit : TransparencyMode::SortedBlend;
+        }
+        const bool wboitDebugActive =
+            transparency.mode == TransparencyMode::WeightedBlendedOit &&
+            renderer->getActiveTransparencySettings().mode == TransparencyMode::WeightedBlendedOit;
+        if (wboitDebugActive)
+        {
+            if (inputState.isKeyPressed(GLFW_KEY_V))
+            {
+                transparency.debugView = static_cast<WboitDebugView>(
+                    (static_cast<uint32_t>(transparency.debugView) + 1u) %
+                    static_cast<uint32_t>(WboitDebugView::Count));
+            }
+            if (inputState.isKeyPressed(GLFW_KEY_U))
+            {
+                transparency.wboit.weightMode = transparency.wboit.weightMode == WboitWeightMode::Uniform
+                    ? WboitWeightMode::DepthWeighted : WboitWeightMode::Uniform;
+            }
+            if (inputState.isKeyPressed(GLFW_KEY_B))
+            {
+                transparency.wboit.useBaseColorForValidation = !transparency.wboit.useBaseColorForValidation;
+            }
+        }
+        if (inputState.isKeyPressed(GLFW_KEY_P))
+        {
+            transparency.submissionOrder = transparency.submissionOrder == TransparentSubmissionOrder::Scene
+                ? TransparentSubmissionOrder::ReverseScene : TransparentSubmissionOrder::Scene;
+        }
+        if (inputState.isKeyPressed(GLFW_KEY_O))
+        {
+            transparency.enabled = !transparency.enabled;
+        }
+        if (transparency != renderer->getTransparencySettings())
+        {
+            renderer->setTransparencySettings(transparency);
+            if (renderer->getActiveTransparencySettings().mode == TransparencyMode::WeightedBlendedOit)
+            {
+                LOG_INFO("Transparency requested=WBOIT, active=WBOIT, enabled={}, view={}, order={}, weight={}, baseColor={}; fallback={}",
+                    transparency.enabled, static_cast<uint32_t>(transparency.debugView),
+                    static_cast<uint32_t>(transparency.submissionOrder),
+                    static_cast<uint32_t>(transparency.wboit.weightMode),
+                    transparency.wboit.useBaseColorForValidation, renderer->getTransparencyFallbackReason());
+            }
+            else
+            {
+                LOG_INFO("Transparency requested={}, active=SortedBlend, enabled={}, order={}; fallback={}",
+                    transparency.mode == TransparencyMode::WeightedBlendedOit ? "WBOIT" : "SortedBlend",
+                    transparency.enabled, static_cast<uint32_t>(transparency.submissionOrder),
+                    renderer->getTransparencyFallbackReason());
+            }
         }
 
         if (inputState.isKeyPressed(GLFW_KEY_G))

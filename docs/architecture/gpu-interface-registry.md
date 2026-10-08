@@ -67,11 +67,21 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 | 0 | 4 | 上一有效 temporal frame slot 的 Vulkan `[0, 1]` depth；失效帧安全绑定 current depth | combined image sampler，nearest clamp | fragment | `ForwardRenderer` frame target / `TaaPass` per-frame descriptor |
 | 0 | 5 | 当前 frame 的 transparent reactive coverage mask | combined image sampler，nearest clamp | fragment | `ForwardRenderer` frame target / `TaaPass` per-frame descriptor |
 
+## WBOIT Composite Descriptors
+
+| Set | Binding | 数据 | 类型 / 采样 | Stage / 所有者 |
+|---:|---:|---|---|---|
+| 0 | 0 | RGBA16F weighted premultiplied accumulation | combined image sampler；1x sampler2D / Nx sampler2DMS | fragment；Renderer image，OitCompositePass sampler/逐帧 set |
+| 0 | 1 | R16F 优先、R8 fallback multiplicative revealage | 同上 | 同上 |
+
+均为 2D view、单 mip/layer、COLOR_ATTACHMENT|SAMPLED、ShaderReadOnlyOptimal；1x nearest clamp + texelFetch，Nx 按 gl_SampleID 读取，无过滤。HDR 不通过 sampled descriptor 读取，避免反馈。MSAA shader/pipeline 仅在 sampleRateShading 已启用时创建。
+
 ## Push Constants
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
 |---|---|---|---|---|
-| Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | model matrix、material index |
+| Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | 96 bytes：model、material index、weight/debug 与五个 float 参数 |
+| WBOIT composite | uint32_t debugView | `oit_composite.frag` / `oit_composite_msaa.frag` | fragment | offset 0、size 4；与 WboitDebugView 数值一致 |
 | Shadow depth/mask | `ShadowPass::PushConstants` | `shadow_depth.vert` / `shadow_mask.frag` | vertex + fragment | combined light-view-projection-model、material index |
 | Depth/normal opaque/mask | `DepthNormalPrepass::PushConstants` | `depth_normal_prepass.vert/.frag` | vertex + fragment | model、material index；fragment specialization constant `MASKED_PASS`（id 0，0/1） |
 | Skybox | `SkyboxPass::PushConstants` | `sky_box.frag` | fragment | inverse current jittered rotation-only VP、current-to-previous unjittered rotation-only clip transform |
@@ -83,6 +93,8 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 | IBL irradiance/prefilter | `PushConstantsEnvMap` | IBL compute shaders | compute | size、roughness、sample count |
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
 | Cubemap mipmap | `PushConstantsGenerateMipmap` | `generate_mipmap_cubemap.comp` | compute | source/destination dimensions |
+
+Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、debugFlags=72、depthScale=76、alphaScale=80、weightScale=84、minWeight=88、maxWeight=92；C++ alignas(16)、sizeof=96 与逐字段 static_assert。vertex 仍只读 model/material prefix；fragment 显式声明新 offsets。debugFlags bit 0=权重显示、bit 1=基础色验证。所有 Forward pipelines 的 range 为 vertex|fragment、offset 0、size 96。
 
 ## 共享结构体
 
@@ -114,6 +126,10 @@ Shadow pipeline 使用精简映射：location 0 为 position，location 1 直接
 | BLEND + TAA | premultiplied scene-linear HDR | reactive coverage | 两个 attachment 使用相同 `ONE / ONE_MINUS_SRC_ALPHA` blend；depth test、no depth write |
 | BLEND + non-TAA | premultiplied scene-linear HDR | 未绑定 | `ONE / ONE_MINUS_SRC_ALPHA` blend；depth test、no depth write |
 
+WBOIT gather domain 为 specialization id 6 的值 3（原 opaque/mask/blend=0/1/2）。location 0 输出 vec4(C*alpha,alpha)*w，location 1 输出 vec4(alpha)；accum ONE/ONE，reveal ZERO/ONE_MINUS_SRC_COLOR，R write。两张 MRT 与 opaque depth 的 samples 一致；sample shading 和 alpha-to-coverage 均关闭。权重使用 positive linear view depth（世界单位），depth test 仍为 regular-Z LESS。
+
+Composite 输出预乘 RGB + coverage；HDR ONE/ONE_MINUS_SRC_ALPHA。TAA 第二 attachment 写 coverage、R write、blend disabled。MSAA composite 启用 sampleRateShading、minSampleShading=1，gl_SampleID 逐 sample 归一化并混合，最后 resolve；1x Shader 不声明该 built-in。independentBlend 是 WBOIT gather/双输出 composite 的能力门控。
+
 ## Forward 插值约定
 
 - `pbr_forward.vert/.frag` 的 world position、normal、tangent、bitangent 在两端匹配使用 `centroid`，降低 MSAA 覆盖边缘处的三角形外插值风险。
@@ -133,11 +149,11 @@ Shadow pipeline 使用精简映射：location 0 为 position，location 1 直接
 - glTF base color/emissive 等颜色纹理由 loader 决定 sRGB；数据纹理保持 linear。
 - scene sampled images 在 forward descriptor 中声明为 `eShaderReadOnlyOptimal`。
 - IBL cubemap 使用线性 HDR `R16G16B16A16_SFLOAT`，prefiltered map 具有 mip chain。
-- Forward/Skybox 输出 scene-linear HDR 到每个 in-flight frame 的 `R16G16B16A16_SFLOAT` 原生 target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。MSAA 模式先写多采样 target，再在 dynamic rendering 结束时 resolve 到同一原生 target。
+- Forward/Skybox 输出 scene-linear HDR 到每个 in-flight frame 的 `R16G16B16A16_SFLOAT` 原生 target；单 mip、单 layer、linear clamp sampler、`eShaderReadOnlyOptimal` 采样。MSAA 模式先写多采样 target，再在最终 dynamic rendering scope 结束时 resolve 到同一原生 target（WBOIT 为 composite scope）。
 - Tone Mapping set 0/binding 0 是 combined image sampler。sRGB swapchain format 由 attachment 自动编码；UNORM + `eSrgbNonlinear` fallback 由 shader 手动编码一次。
 - FXAA 输入为单 mip、单 layer、`R8G8B8A8_UNORM` linear LDR，使用 linear filtering、clamp-to-edge、无 mipmap，并处于 `eShaderReadOnlyOptimal`；最终输出沿用相同的 sRGB/UNORM fallback 编码规则。
 - TAA motion 为单 mip/单 layer `R16G16_SFLOAT`、nearest clamp；current/previous depth 为按 frame slot 复用的 `D32_SFLOAT`、nearest clamp、`eDepthStencilReadOnlyOptimal`；两张 history 为 scene-linear `R16G16B16A16_SFLOAT`、linear clamp、按 temporal frame index ping-pong。
-- TAA reactive mask 为单 mip/单 layer，优先 `R8_UNORM`、回退 `R16_SFLOAT`，使用 nearest clamp；透明 pipeline 的 location 1 输出 coverage，并以与 HDR 相同的 premultiplied blend 累积重叠层，避免要求 `independentBlend`。
+- TAA reactive mask 为单 mip/单 layer，优先 `R8_UNORM`、回退 `R16_SFLOAT`，使用 nearest clamp；Sorted pipeline 的 location 1 输出 coverage，以与 HDR 相同的 blend 累积重叠层，无 independentBlend 要求；WBOIT composite 直接写 1-revealage，blend disabled。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
 

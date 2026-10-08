@@ -5,6 +5,7 @@
 #if RMRENDERER_ENABLE_RDC_DEBUG
 
 #include "my_glm.hpp"
+#include "renderer/transparency.hpp"
 
 #include <cstdint>
 #include <string>
@@ -39,6 +40,14 @@ namespace rmRenderer
         std::string antiAliasingMode;
         uint32_t msaaSamples = 1;
         std::string ambientOcclusionMode;
+        std::string requestedAntiAliasingMode;
+        uint32_t requestedMsaaSamples = 1;
+        std::string requestedTransparencyMode;
+        std::string activeTransparencyMode;
+        std::string transparencyFallbackReason;
+        std::string oitAccumulationFormat;
+        std::string oitRevealageFormat;
+        TransparencySettings transparency{};
 
         bool temporalMetadataRelevant = false;
         uint64_t temporalFrameIndex = 0;

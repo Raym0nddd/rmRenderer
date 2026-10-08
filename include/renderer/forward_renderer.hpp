@@ -8,6 +8,7 @@
 #include "renderer/ambient_occlusion.hpp"
 #include "renderer/base_renderer.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
+#include "renderer/passes/oit_composite_pass.hpp"
 #include "renderer/passes/ambient_occlusion_pass.hpp"
 #include "renderer/passes/depth_normal_prepass.hpp"
 #include "renderer/passes/taa_pass.hpp"
@@ -25,6 +26,7 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include <string>
 
 namespace rmRenderer
 {
@@ -73,6 +75,14 @@ namespace rmRenderer
         {
             return transparencySettings;
         }
+        const TransparencySettings &getActiveTransparencySettings() const
+        {
+            return activeTransparencySettings;
+        }
+        const std::string &getTransparencyFallbackReason() const
+        {
+            return transparencyFallbackReason;
+        }
         void invalidateTemporalHistory();
 #if RMRENDERER_ENABLE_RDC_DEBUG
         RdcDebugFrameSnapshot getRdcDebugFrameSnapshot(
@@ -87,6 +97,11 @@ namespace rmRenderer
             GPUImage motion;
             GPUImage reactiveMask;
             GPUImage multisampleHdr;
+            GPUImage oitAccumulation;
+            GPUImage oitRevealage;
+            vk::ImageLayout multisampleHdrLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout oitAccumulationLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout oitRevealageLayout = vk::ImageLayout::eUndefined;
             GPUImage linearLdr;
             GPUImage aoDepth;
             GPUImage aoNormal;
@@ -136,6 +151,15 @@ namespace rmRenderer
             vk::Format::eR16Sfloat;
         static_assert(MaxFramesInFlight >= 2);
 
+        void resolveRenderSettings();
+        void applyRenderSettings();
+        void recordWboit(
+            vk::CommandBuffer commandBuffer,
+            uint32_t frameIndex,
+            const PassImageBinding &ambientOcclusion);
+        PipelineRenderingConfig getWeightedPipelineRenderingConfig() const;
+        PipelineRenderingConfig getOitCompositePipelineRenderingConfig() const;
+        bool usesWboit() const;
         AntiAliasingSettings resolveAntiAliasingSettings(
             const AntiAliasingSettings &settings) const;
         void applyAntiAliasingSettings(
@@ -179,6 +203,9 @@ namespace rmRenderer
         };
         AmbientOcclusionSettings activeAmbientOcclusionSettings{};
         TransparencySettings transparencySettings{};
+        TransparencySettings activeTransparencySettings{};
+        std::string transparencyFallbackReason;
+        vk::Format oitRevealageFormat = vk::Format::eUndefined;
         vk::Format aoNormalFormat = vk::Format::eUndefined;
         vk::Format reactiveMaskFormat = vk::Format::eUndefined;
 
@@ -202,6 +229,7 @@ namespace rmRenderer
         ToneMappingPass toneMappingPass;
         FXAAPass fxaaPass;
         TaaPass taaPass;
+        OitCompositePass oitCompositePass;
         DepthNormalPrepass depthNormalPrepass;
         AmbientOcclusionPass ambientOcclusionPass;
         GPUImage whiteAmbientOcclusion;

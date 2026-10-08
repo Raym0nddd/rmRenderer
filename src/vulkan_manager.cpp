@@ -397,9 +397,15 @@ namespace rmRenderer
             .setDynamicRendering(true)
             .setSynchronization2(true);
 
+        const vk::PhysicalDeviceFeatures supportedFeatures = physicalDevice.getFeatures();
+        independentBlendEnabled = supportedFeatures.independentBlend;
+        sampleRateShadingEnabled = supportedFeatures.sampleRateShading;
+        vk::PhysicalDeviceFeatures optionalFeatures{};
+        optionalFeatures.setIndependentBlend(independentBlendEnabled)
+            .setSampleRateShading(sampleRateShadingEnabled);
         vk::PhysicalDeviceFeatures2KHR features2{};
         features2.setPNext(&deviceFeatures)
-            .setFeatures(vk::PhysicalDeviceFeatures{});
+            .setFeatures(optionalFeatures);
 
         vk::DeviceCreateInfo createInfo{};
         createInfo.setQueueCreateInfos(queueCreateInfos)
