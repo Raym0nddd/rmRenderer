@@ -573,8 +573,30 @@ namespace rmRenderer
              << ", \"weightScale\": " << t.wboit.weightScale
              << ", \"minWeight\": " << t.wboit.minWeight
              << ", \"maxWeight\": " << t.wboit.maxWeight
-             << ", \"useBaseColorForValidation\": " << (t.wboit.useBaseColorForValidation ? "true" : "false")
-             << '}';
+             << ", \"useBaseColorForValidation\": " << (t.useBaseColorForValidation ? "true" : "false")
+             << ", \"ppll\": {\"nodeCapacity\": " << snapshot.ppllNodeCapacity
+             << ", \"frameSerial\": " << snapshot.ppllFrameSerial
+             << ", \"averageNodesPerPixel\": " << t.ppll.averageNodesPerPixel
+             << ", \"poolBudgetMiB\": " << t.ppll.poolBudgetMiB
+             << ", \"maxSortedFragments\": " << t.ppll.maxSortedFragments
+             << ", \"maxTraversalNodes\": " << t.ppll.maxTraversalNodes
+             << ", \"debugView\": " << static_cast<uint32_t>(t.ppll.debugView)
+             << ", \"inspectedLayer\": " << t.ppll.inspectedLayer << '}';
+        const PpllStatistics &stats = snapshot.lastCompletedPpllStatistics;
+        json << ", \"lastCompletedPpllStatistics\": {\"available\": " << (stats.available ? "true" : "false")
+             << ", \"referenceOutput\": " << (stats.referenceOutput ? "true" : "false")
+             << ", \"frameSerial\": " << stats.frameSerial
+             << ", \"referenceValidWithinSamplingModel\": " << (stats.isReferenceValid() ? "true" : "false")
+             << ", \"allocatedNodes\": " << stats.counters.allocatedNodes
+             << ", \"nodeCapacity\": " << stats.nodeCapacity
+             << ", \"poolOverflowFragments\": " << stats.counters.poolOverflowFragments
+             << ", \"poolOverflowPixels\": " << stats.counters.poolOverflowPixels
+             << ", \"sortOverflowPixels\": " << stats.counters.sortOverflowPixels
+             << ", \"traversalOverflowPixels\": " << stats.counters.traversalOverflowPixels
+             << ", \"invalidLinkPixels\": " << stats.counters.invalidLinkPixels
+             << ", \"invalidValuePixels\": " << stats.counters.invalidValuePixels
+             << ", \"maxChainLength\": " << stats.counters.maxChainLength << '}';
+        json << '}';
         json << "},\n  \"temporal\": {\"relevant\": "
              << (snapshot.temporalMetadataRelevant ? "true" : "false")
              << ", \"frameIndex\": " << snapshot.temporalFrameIndex

@@ -90,13 +90,15 @@ namespace rmRenderer
             .ambientOcclusionMode = getAmbientOcclusionModeName(activeAmbientOcclusionSettings.mode),
             .requestedAntiAliasingMode = getAntiAliasingModeName(requestedAntiAliasingSettings.mode),
             .requestedMsaaSamples = static_cast<uint32_t>(requestedAntiAliasingSettings.msaaSamples),
-            .requestedTransparencyMode = transparencySettings.mode == TransparencyMode::WeightedBlendedOit
-                ? "WBOIT" : "SortedBlend",
-            .activeTransparencyMode = usesWboit() ? "WBOIT" : "SortedBlend",
+            .requestedTransparencyMode = getTransparencyModeName(transparencySettings.mode),
+            .activeTransparencyMode = getTransparencyModeName(activeTransparencySettings.mode),
             .transparencyFallbackReason = transparencyFallbackReason,
             .oitAccumulationFormat = usesWboit() ? vk::to_string(ForwardColorFormat) : "Undefined",
             .oitRevealageFormat = vk::to_string(oitRevealageFormat),
             .transparency = activeTransparencySettings,
+            .ppllNodeCapacity = ppllNodeCapacity,
+            .ppllFrameSerial = usesPpll() ? ppllFrameSerial + 1 : 0,
+            .lastCompletedPpllStatistics = ppllStatistics,
             .temporalMetadataRelevant = usesTemporalAntiAliasing,
             .temporalFrameIndex = temporalFrameIndex,
             .previousTemporalDepthFrameIndex = previousTemporalDepthFrameIndex,
@@ -250,6 +252,7 @@ namespace rmRenderer
             .transparentRenderingConfig =
                 getTransparentPipelineRenderingConfig(),
             .weightedRenderingConfig = getWeightedPipelineRenderingConfig(),
+            .ppllGatherRenderingConfig = getPpllGatherPipelineRenderingConfig(),
             .iblResource = iblResource,
             .materialDescriptorSetLayout = materialDescriptorSetLayout,
             .lightDescriptorSetLayout =
@@ -261,6 +264,12 @@ namespace rmRenderer
             .device = device,
             .frameCount = MaxFramesInFlight,
             .renderingConfig = getOitCompositePipelineRenderingConfig(),
+        });
+        ppllResolvePass.setup({
+            .device = device,
+            .frameCount = MaxFramesInFlight,
+            .renderingConfig = getPpllResolvePipelineRenderingConfig(),
+            .maxSortedFragments = activeTransparencySettings.ppll.maxSortedFragments,
         });
         shadowPass.setup({
             .device = device,
@@ -306,6 +315,8 @@ namespace rmRenderer
             .renderingConfig = getTaaPipelineRenderingConfig(),
         });
         passesInitialized = true;
+        // Initial targets were created before pass descriptor sets existed.
+        refreshPpllFrameResourceDescriptors();
     }
 
     void ForwardRenderer::createMaterialDescriptor()
@@ -459,6 +470,9 @@ namespace rmRenderer
             return;
         }
 
+        // The base renderer already waited this slot fence: consume its prior GPU snapshot first.
+        consumePpllStatistics(currentFrame);
+
         auto result = commandBuffer.reset();
         VK_CHECK(result);
 
@@ -476,11 +490,12 @@ namespace rmRenderer
             frameLabelName,
             DebugLabelColor::Frame);
 
+        // Build current scene submission; only Sorted requires CPU depth ordering.
         buildSceneDrawLists(
             renderSceneInput,
             camera.getViewMatrix(),
             sceneDrawLists,
-            !usesWboit());
+            activeTransparencySettings.mode == TransparencyMode::SortedBlend);
         if (activeTransparencySettings.submissionOrder == TransparentSubmissionOrder::ReverseScene)
         {
             std::reverse(sceneDrawLists.transparent.begin(), sceneDrawLists.transparent.end());
@@ -973,7 +988,7 @@ namespace rmRenderer
             },
             .loadOp = vk::AttachmentLoadOp::eClear,
             .storeOp =
-                multisampleResolve && !usesWboit()
+                multisampleResolve && !usesOit()
                     ? vk::AttachmentStoreOp::eDontCare
                     : vk::AttachmentStoreOp::eStore,
             .clearValue =
@@ -986,7 +1001,7 @@ namespace rmRenderer
                     }),
         };
 
-        if (multisampleResolve && !usesWboit())
+        if (multisampleResolve && !usesOit())
         {
             colorAttachment.resolveImage = {
                 .image = nativeHdrTarget.image,
@@ -1021,7 +1036,7 @@ namespace rmRenderer
                     vk::AccessFlagBits2::eDepthStencilAttachmentWrite,
             },
             .loadOp = vk::AttachmentLoadOp::eClear,
-            .storeOp = (usesTaa() || usesWboit())
+            .storeOp = (usesTaa() || usesOit())
                 ? vk::AttachmentStoreOp::eStore
                 : vk::AttachmentStoreOp::eDontCare,
             .clearValue =
@@ -1107,7 +1122,7 @@ namespace rmRenderer
                 skyboxClipToWorldDirection,
                 skyboxCurrentToPreviousClip);
 
-            if (!usesTaa() && !usesWboit() && activeTransparencySettings.enabled)
+            if (!usesTaa() && !usesOit() && activeTransparencySettings.enabled)
             {
                 lightingPass.recordTransparent({
                     .commandBuffer = commandBuffer,
@@ -1120,7 +1135,7 @@ namespace rmRenderer
                     .ambientOcclusion = ambientOcclusionBinding,
                     .scene = &renderSceneInput,
                     .draws = sceneDrawLists.transparent,
-                });
+                }, activeTransparencySettings.useBaseColorForValidation);
             }
         }
         debugUtils.endCommandLabel(commandBuffer);
@@ -1129,12 +1144,18 @@ namespace rmRenderer
         {
             frameTargets.multisampleHdrLayout = vk::ImageLayout::eColorAttachmentOptimal;
         }
+        // OIT retains opaque HDR/depth across scopes, then performs its own final scene resolve.
         if (usesWboit())
         {
             recordWboit(commandBuffer, currentFrame, ambientOcclusionBinding);
         }
+        else if (usesPpll())
+        {
+            recordPpll(commandBuffer, currentFrame, ambientOcclusionBinding);
+        }
 
-        if (usesTaa() && !usesWboit())
+        // if not using OIT and TAA is enabled, we need to render sorted transparent objects in a new render scope
+        if (usesTaa() && !usesOit())
         {
             std::array<vk::ImageMemoryBarrier2, 3>
                 transparentBarriers{};
@@ -1293,7 +1314,7 @@ namespace rmRenderer
                         .ambientOcclusion = ambientOcclusionBinding,
                         .scene = &renderSceneInput,
                         .draws = sceneDrawLists.transparent,
-                    });
+                    }, activeTransparencySettings.useBaseColorForValidation);
                 }
             }
             debugUtils.endCommandLabel(commandBuffer);
@@ -1814,6 +1835,7 @@ namespace rmRenderer
         depthNormalPrepass.cleanup();
         taaPass.cleanup();
         oitCompositePass.cleanup();
+        ppllResolvePass.cleanup();
         fxaaPass.cleanup();
         toneMappingPass.cleanup();
         skyboxPass.cleanup();
@@ -1878,6 +1900,16 @@ namespace rmRenderer
             w.minWeight <= 0.0f || w.maxWeight < w.minWeight || w.maxWeight > 32.0f)
         {
             LOG_WARN("Rejected invalid WBOIT weight settings.");
+            return;
+        }
+        const PpllSettings &p = settings.ppll;
+        if (p.averageNodesPerPixel == 0 || p.averageNodesPerPixel > 1024 ||
+            p.poolBudgetMiB == 0 || p.poolBudgetMiB > 1024 ||
+            p.maxSortedFragments < 1 || p.maxSortedFragments > 128 ||
+            p.maxTraversalNodes < p.maxSortedFragments || p.maxTraversalNodes > 4096 ||
+            static_cast<uint32_t>(p.debugView) >= static_cast<uint32_t>(PpllDebugView::Count))
+        {
+            LOG_WARN("Rejected invalid PPLL capacity/debug settings.");
             return;
         }
         transparencySettings = settings;
@@ -2142,6 +2174,7 @@ namespace rmRenderer
         const vk::AccessFlags2 colorReadWrite = vk::AccessFlagBits2::eColorAttachmentRead |
             vk::AccessFlagBits2::eColorAttachmentWrite;
 
+        // Transition reused accumulation/revealage and opaque depth for the Gather scope.
         std::vector<vk::ImageMemoryBarrier2> barriers;
         const auto appendBarrier = [&barriers](vk::Image image,
             vk::ImageSubresourceRange range, vk::ImageLayout oldLayout, vk::ImageLayout newLayout,
@@ -2191,6 +2224,7 @@ namespace rmRenderer
                 .access = access,
             };
         };
+        // Clear accumulation to zero and revealage to one before shading transparent geometry.
         const std::array gatherColors = {
             PassColorAttachmentBinding{
                 .image = imageBinding(targets.oitAccumulation, colorRange,
@@ -2236,10 +2270,12 @@ namespace rmRenderer
                     .scene = &renderSceneInput,
                     .draws = sceneDrawLists.transparent,
                 }, activeTransparencySettings.wboit,
-                    activeTransparencySettings.debugView == WboitDebugView::Weight);
+                    activeTransparencySettings.debugView == WboitDebugView::Weight,
+                    activeTransparencySettings.useBaseColorForValidation);
             }
         }
 
+        // Publish Gather attachments for sampled reads, preserving opaque HDR for composite Blend.
         barriers.clear();
         for (const GPUImage *image : {&targets.oitAccumulation, &targets.oitRevealage})
         {
@@ -2291,6 +2327,7 @@ namespace rmRenderer
                 .clearValue = vk::ClearValue().setColor(std::array<float, 4>{0, 0, 0, 0}),
             };
         }
+        // Composite normalizes per sample, blends HDR/reactive, and ends with the final MSAA resolve.
         oitCompositePass.record({
             .commandBuffer = commandBuffer,
             .frameIndex = frameIndex,
@@ -2319,10 +2356,13 @@ namespace rmRenderer
         const AntiAliasingSettings oldAa = activeAntiAliasingSettings;
         const TransparencyMode oldMode = activeTransparencySettings.mode;
         const vk::Format oldRevealageFormat = oitRevealageFormat;
+        const uint32_t oldNodeCapacity = ppllNodeCapacity;
+        const uint32_t oldSortedCapacity = activeTransparencySettings.ppll.maxSortedFragments;
         resolveRenderSettings();
         if (oldAa == activeAntiAliasingSettings &&
             oldMode == activeTransparencySettings.mode &&
-            oldRevealageFormat == oitRevealageFormat)
+            oldRevealageFormat == oitRevealageFormat && oldNodeCapacity == ppllNodeCapacity &&
+            oldSortedCapacity == activeTransparencySettings.ppll.maxSortedFragments)
         {
             return;
         }
@@ -2336,7 +2376,7 @@ namespace rmRenderer
         LOG_INFO("Active AA: {}, samples: {}; transparency: {}, revealage: {}.",
             getAntiAliasingModeName(activeAntiAliasingSettings.mode),
             static_cast<uint32_t>(activeAntiAliasingSettings.msaaSamples),
-            usesWboit() ? "WBOIT" : "SortedBlend", vk::to_string(oitRevealageFormat));
+            getTransparencyModeName(activeTransparencySettings.mode), vk::to_string(oitRevealageFormat));
     }
 
     void ForwardRenderer::resolveRenderSettings()
@@ -2345,6 +2385,68 @@ namespace rmRenderer
         activeTransparencySettings = transparencySettings;
         transparencyFallbackReason.clear();
         oitRevealageFormat = vk::Format::eUndefined;
+        ppllNodeCapacity = 0;
+        if (transparencySettings.mode == TransparencyMode::PerPixelLinkedList)
+        {
+            const VulkanManager &manager = VulkanManager::getInstance();
+            const vk::PhysicalDeviceLimits limits = manager.getDeviceLimits();
+            const auto indexingLimits = manager.getDescriptorIndexingProperties();
+            // Shadow set 4 uses UPDATE_AFTER_BIND_POOL. Its resources are excluded from
+            // the ordinary per-stage budget but included in the update-after-bind budget.
+            constexpr uint32_t ordinaryFragmentResources = MaxTextureTableSize + MaxSamplerTableSize + 11;
+            constexpr uint32_t allFragmentResources = ordinaryFragmentResources +
+                MaxDirectionalLights + MaxPointLights + MaxSpotLights + 1;
+            const auto fallback = [this](const char *reason)
+            {
+                activeTransparencySettings.mode = TransparencyMode::SortedBlend;
+                transparencyFallbackReason = reason;
+                LOG_WARN("PPLL fallback to SortedBlend: {}", reason);
+            };
+            if (!manager.isFragmentStoresAndAtomicsEnabled())
+            {
+                fallback("fragmentStoresAndAtomics unavailable");
+                return;
+            }
+            if (usesMultisampleResolve() &&
+                (!manager.isPostDepthCoverageEnabled() || !manager.isSampleRateShadingEnabled()))
+            {
+                fallback("MSAA requires post-depth coverage and sample-rate resolve");
+                return;
+            }
+            if (limits.maxBoundDescriptorSets < 7 || limits.maxPerStageDescriptorStorageBuffers < 5 ||
+                limits.maxDescriptorSetStorageBuffers < 5 || limits.maxPerStageDescriptorStorageImages < 2 ||
+                limits.maxDescriptorSetStorageImages < 2 || limits.maxFragmentCombinedOutputResources < 7 ||
+                limits.maxPushConstantsSize < 112 || limits.maxPerStageResources < ordinaryFragmentResources ||
+                indexingLimits.maxPerStageUpdateAfterBindResources < allFragmentResources ||
+                indexingLimits.maxPerStageDescriptorUpdateAfterBindStorageBuffers < 5 ||
+                indexingLimits.maxPerStageDescriptorUpdateAfterBindStorageImages < 2 ||
+                indexingLimits.maxDescriptorSetUpdateAfterBindStorageBuffers < 5 ||
+                indexingLimits.maxDescriptorSetUpdateAfterBindStorageImages < 2)
+            {
+                fallback("PPLL exceeds fragment descriptor or push-constant limits");
+                return;
+            }
+            if (!manager.supportsOptimalTilingFeatures(ForwardColorFormat,
+                    vk::FormatFeatureFlagBits::eColorAttachmentBlend))
+            {
+                fallback("HDR format does not support premultiplied attachment blending");
+                return;
+            }
+            const vk::ImageUsageFlags usage = vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferDst;
+            if (!manager.supportsOptimalTilingFeatures(vk::Format::eR32Uint,
+                    vk::FormatFeatureFlagBits::eStorageImage | vk::FormatFeatureFlagBits::eStorageImageAtomic) ||
+                !bool(manager.getSupportedImageSampleCounts(vk::Format::eR32Uint, usage) & vk::SampleCountFlagBits::e1))
+            {
+                fallback("R32_UINT head/status storage atomics unavailable");
+                return;
+            }
+            ppllNodeCapacity = calculatePpllNodeCapacity();
+            if (ppllNodeCapacity == 0)
+            {
+                fallback("empty PPLL node budget or unsupported buffer range");
+            }
+            return;
+        }
         if (transparencySettings.mode != TransparencyMode::WeightedBlendedOit)
         {
             return;
@@ -2592,6 +2694,8 @@ namespace rmRenderer
     void ForwardRenderer::createSceneFrameTargets()
     {
         destroySceneFrameTargets();
+        // Resize also changes the requested average-depth-complexity budget.
+        resolveRenderSettings();
 
         VulkanManager &vulkanManager =
             VulkanManager::getInstance();
@@ -2698,6 +2802,17 @@ namespace rmRenderer
                     "PostProcess.LinearLDR" + frameSuffix);
             }
 
+            if (usesPpll() && !createPpllFrameResources(frameIndex))
+            {
+                for (SceneFrameTargets &partial : sceneFrameTargets)
+                {
+                    destroyPpllFrameResources(partial);
+                }
+                activeTransparencySettings.mode = TransparencyMode::SortedBlend;
+                transparencyFallbackReason = "PPLL GPU allocation failed";
+                ppllNodeCapacity = 0;
+                LOG_WARN("PPLL fallback to SortedBlend: {}", transparencyFallbackReason);
+            }
             if (usesWboit())
             {
                 createTarget(targets.oitAccumulation, ForwardColorFormat,
@@ -2838,6 +2953,9 @@ namespace rmRenderer
             historyTarget.layout = vk::ImageLayout::eUndefined;
         }
 
+        // On later rebuilds the pass sets persist, but their image/buffer references must change.
+        refreshPpllFrameResourceDescriptors();
+        ppllStatistics = {};
         temporalFrameIndex = 0;
         previousTemporalDepthFrameIndex = 0;
         temporalHistoryValid = false;
@@ -2879,6 +2997,7 @@ namespace rmRenderer
                 mipView = nullptr;
             }
             targets.linearDepthMipCount = 0;
+            destroyPpllFrameResources(targets);
             ImageUtil::destroyImage(device, allocator, targets.oitAccumulation);
             ImageUtil::destroyImage(device, allocator, targets.oitRevealage);
             ImageUtil::destroyImage(device, allocator, targets.filteredAo);
@@ -2941,8 +3060,11 @@ namespace rmRenderer
         lightingPass.rebuildPipelines(
             sceneRenderingConfig,
             getTransparentPipelineRenderingConfig(),
-            getWeightedPipelineRenderingConfig());
+            getWeightedPipelineRenderingConfig(),
+            getPpllGatherPipelineRenderingConfig());
         oitCompositePass.rebuildPipeline(getOitCompositePipelineRenderingConfig());
+        ppllResolvePass.rebuildPipeline(getPpllResolvePipelineRenderingConfig(),
+            activeTransparencySettings.ppll.maxSortedFragments);
         skyboxPass.rebuildPipeline(sceneRenderingConfig);
         toneMappingPass.rebuildPipeline(
             getToneMappingPipelineRenderingConfig(),

@@ -165,7 +165,7 @@ namespace rmRenderer
             .mode = AmbientOcclusionMode::Gtao,
         });
         forwardRenderer->setup();
-        LOG_INFO("Transparency: T Sorted/WBOIT, P reverse order (both modes), O enabled. WBOIT only: V debug view, U uniform/depth weight, B base-color validation. MSAA: 2=4x, Shift+2=2x.");
+        LOG_INFO("Transparency: T Sorted/WBOIT/PPLL, P reverse order, O enabled, B base-color validation, V OIT debug. WBOIT: U weight. PPLL: K sort 64/16, J pool 256/1 MiB, L inspected layer, R completed statistics. MSAA: 2=4x, Shift+2=2x.");
         renderer = std::move(forwardRenderer);
         return true;
     }
@@ -232,8 +232,8 @@ namespace rmRenderer
         TransparencySettings transparency = renderer->getTransparencySettings();
         if (inputState.isKeyPressed(GLFW_KEY_T))
         {
-            transparency.mode = transparency.mode == TransparencyMode::SortedBlend
-                ? TransparencyMode::WeightedBlendedOit : TransparencyMode::SortedBlend;
+            transparency.mode = static_cast<TransparencyMode>(
+                (static_cast<uint32_t>(transparency.mode) + 1u) % 3u);
         }
         const bool wboitDebugActive =
             transparency.mode == TransparencyMode::WeightedBlendedOit &&
@@ -251,9 +251,42 @@ namespace rmRenderer
                 transparency.wboit.weightMode = transparency.wboit.weightMode == WboitWeightMode::Uniform
                     ? WboitWeightMode::DepthWeighted : WboitWeightMode::Uniform;
             }
-            if (inputState.isKeyPressed(GLFW_KEY_B))
+        }
+        if (inputState.isKeyPressed(GLFW_KEY_B))
+        {
+            transparency.useBaseColorForValidation = !transparency.useBaseColorForValidation;
+        }
+        const bool ppllDebugActive = transparency.mode == TransparencyMode::PerPixelLinkedList &&
+            renderer->getActiveTransparencySettings().mode == TransparencyMode::PerPixelLinkedList;
+        // Capacity controls remain usable when requested PPLL fell back after allocation failure.
+        if (transparency.mode == TransparencyMode::PerPixelLinkedList)
+        {
+            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_V))
             {
-                transparency.wboit.useBaseColorForValidation = !transparency.wboit.useBaseColorForValidation;
+                transparency.ppll.debugView = static_cast<PpllDebugView>(
+                    (static_cast<uint32_t>(transparency.ppll.debugView) + 1u) % static_cast<uint32_t>(PpllDebugView::Count));
+            }
+            if (inputState.isKeyPressed(GLFW_KEY_K))
+            {
+                transparency.ppll.maxSortedFragments = transparency.ppll.maxSortedFragments == 64 ? 16 : 64;
+            }
+            if (inputState.isKeyPressed(GLFW_KEY_J))
+            {
+                transparency.ppll.poolBudgetMiB = transparency.ppll.poolBudgetMiB == 256 ? 1 : 256;
+            }
+            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_L))
+            {
+                transparency.ppll.inspectedLayer = (transparency.ppll.inspectedLayer + 1u) % transparency.ppll.maxSortedFragments;
+            }
+            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_R))
+            {
+                const PpllStatistics &stats = renderer->getPpllStatistics();
+                const PpllCounters &c = stats.counters;
+                LOG_INFO("PPLL completed serial {}: {}; nodes={}/{}, maxChain={}, poolFragments={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
+                    stats.frameSerial, !stats.available ? "Pending" : (!stats.referenceOutput ? "DiagnosticOrDisabledOutput" :
+                        (stats.isReferenceValid() ? "ValidWithinSamplingModel" : "Invalid")),
+                    c.allocatedNodes, stats.nodeCapacity, c.maxChainLength, c.poolOverflowFragments,
+                    c.poolOverflowPixels, c.sortOverflowPixels, c.traversalOverflowPixels, c.invalidLinkPixels, c.invalidValuePixels);
             }
         }
         if (inputState.isKeyPressed(GLFW_KEY_P))
@@ -274,14 +307,17 @@ namespace rmRenderer
                     transparency.enabled, static_cast<uint32_t>(transparency.debugView),
                     static_cast<uint32_t>(transparency.submissionOrder),
                     static_cast<uint32_t>(transparency.wboit.weightMode),
-                    transparency.wboit.useBaseColorForValidation, renderer->getTransparencyFallbackReason());
+                    transparency.useBaseColorForValidation, renderer->getTransparencyFallbackReason());
             }
             else
             {
-                LOG_INFO("Transparency requested={}, active=SortedBlend, enabled={}, order={}; fallback={}",
-                    transparency.mode == TransparencyMode::WeightedBlendedOit ? "WBOIT" : "SortedBlend",
+                LOG_INFO("Transparency requested={}, active={}, enabled={}, order={}, baseColor={}, PPLL capacity={}, sort={}, poolBudgetMiB={}, view={}; fallback={}",
+                    getTransparencyModeName(transparency.mode),
+                    getTransparencyModeName(renderer->getActiveTransparencySettings().mode),
                     transparency.enabled, static_cast<uint32_t>(transparency.submissionOrder),
-                    renderer->getTransparencyFallbackReason());
+                    transparency.useBaseColorForValidation, renderer->getPpllNodeCapacity(),
+                    transparency.ppll.maxSortedFragments, transparency.ppll.poolBudgetMiB,
+                    static_cast<uint32_t>(transparency.ppll.debugView), renderer->getTransparencyFallbackReason());
             }
         }
 

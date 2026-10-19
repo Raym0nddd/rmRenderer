@@ -2,7 +2,9 @@
 
 ## 状态
 
-- 实现状态：阶段 0～2 为 Implemented（代码接入）；阶段 3 及之后仍为 Proposed。2026-10-07 已接入 WBOIT，覆盖 None/FXAA/TAA/MSAA 2x/4x；构建、Validation Layer、RenderDoc、视觉和性能验收均 Pending。
+- 实现状态：阶段 0～3 为 Implemented（代码接入）；阶段 4 及之后仍为 Proposed。2026-10-07 已接入 WBOIT，覆盖 None/FXAA/TAA/MSAA 2x/4x；构建、Validation Layer、RenderDoc、视觉和性能验收均 Pending。
+- 2026-10-14：PPLL single-sample 与 Coverage-mask MSAA 2x/4x 已接入，使用逐 sample Resolve + Blend；详见 [PPLL 首版](transparency-ppll.md)，全部 GPU/构建验收 Pending。
+- 2026-10-08 计划调整：下一步实现 PPLL 高质量 reference；取消 Depth Peeling / Dual Depth Peeling 的实现计划，仅保留算法背景对照。
 - 关联里程碑：近期目标 7。
 - 本页职责：记录透明渲染的算法选择、rmRenderer 集成约束、分阶段实现顺序、验证方法和该 feature 专用外部依据。
 - 路线图仍由 [`docs/learning/roadmap.md`](../learning/roadmap.md) 维护；本页负责给出目标 7 的可执行技术设计，不复制全局里程碑 checklist。
@@ -25,7 +27,7 @@
 - 先建立正确、可对照的 back-to-front premultiplied Alpha Blend 基线。
 - 建立按 submesh 展平的 draw list，并将 opaque/masked 的状态分桶与 transparent 的全局排序分开。
 - 在 TAA 前输出透明覆盖 reactive mask；让 attachment、descriptor、layout 和 resize 生命周期显式可追踪。
-- WBOIT gather/composite、debug views、提交顺序/权重对照和解析测试区域已接入；GPU profiler/精确层次参考仍留在后续阶段。
+- WBOIT gather/composite、debug views、提交顺序/权重对照和解析测试区域已接入；PPLL 已接入以提供层次参考（待验证），GPU profiler 留在后续阶段。
 
 ### 暂不纳入首版验收
 
@@ -62,6 +64,7 @@ glTF 基础材质中的 Alpha 表示表面覆盖率：
 - reactive mask 优先 `R8_UNORM`，缺失 blend/sample 支持时回退 `R16_SFLOAT`；没有候选格式时 TAA 回退 None。
 - 设备创建按支持情况启用 optional independentBlend/sampleRateShading，并暴露实际 enabled 状态；未增加 fragment atomics、interlock 或新扩展。
 - WBOIT 跳过透明排序，使用逐帧 accum/reveal gather 和独立 OitCompositePass；MSAA 逐 sample 合成后才 resolve；TAA reactive 直接写 coverage。AA/透明请求共同解析，能力不足回退 Sorted 并记录原因。
+- PPLL Gather 复用 PBR，共享颜色/深度与 post-depth sample mask；Resolve 逐 sample 混入 MSAA HDR 后 hardware resolve，TAA reactive 输出 coverage。启用 optional fragmentStoresAndAtomics/post-depth-coverage；失败回退 Sorted。
 - renderer 使用 graphics queue、dynamic rendering 和显式 Synchronization2；当前没有 render graph。
 
 实现同时维护材质语义、draw queue、depth/shadow policy、frame orchestration 和逐帧资源生命周期。
@@ -128,14 +131,14 @@ alphaOut    = alpha + (1 - alpha) * alphaDst
 | Alpha-to-Coverage | MSAA sample coverage | 适合树叶、栅栏等 `MASK` 边缘；无需透明排序 | 仅在 MSAA 下有效；不是玻璃混合；噪声/样本数相关 | **MSAA 配套项** |
 | Alpha Hash / stochastic coverage | 空间或时域随机覆盖 | 适合头发、植被等高深度复杂度素材 | 会产生噪声/闪烁，依赖 TAA；不等价于物理透射 | **可选 coverage 路径** |
 | Weighted Blended OIT | 近似顺序无关；常量显存 | 单次 geometry gather、成本稳定，适合粒子和大量薄透明层 | 高 Alpha、强烈颜色变化和深度相近/交错时可能失真；需要 MRT 独立 blending 或双 gather fallback | **默认 OIT 路径** |
-| Depth Peeling | 按层精确；每层一个或多个 pass | 可生成有限层 ground truth，容易解释和调试 | pass 数随可见层数增长，带宽与同步昂贵 | **参考/验证模式** |
-| Dual Depth Peeling | 每轮同时剥离最近和最远层 | 相比单向 peeling 约减少一半 geometry 轮次 | MRT/min-max blending 复杂，early-Z 收益有限 | **后续实验项** |
+| Depth Peeling | 按层精确；每层一个或多个 pass | 可生成有限层 ground truth，容易解释和调试 | pass 数随可见层数增长，带宽与同步昂贵 | **仅背景对照，取消实现计划** |
+| Dual Depth Peeling | 每轮同时剥离最近和最远层 | 相比单向 peeling 约减少一半 geometry 轮次 | MRT/min-max blending 复杂，early-Z 收益有限 | **仅背景对照，取消实现计划** |
 | Moment-Based OIT | 固定数量 moments；常量显存 | 高深度复杂度下比 WBOIT 更稳，可扩展到透明阴影 | 重建有数值稳定性和 ringing/leaking 风险；格式/参数选择复杂 | **WBOIT 后的质量升级候选** |
-| PPLL / A-buffer | 保存每像素片元节点；容量有界时近似“精确” | 可按深度排序后精确合成，适合作为高级参考 | 高显存、随机访存、原子竞争和 overflow；需 `fragmentStoresAndAtomics` | **教育/对照，可选** |
+| PPLL / A-buffer | 保存每像素片元节点；完整保留并排序时精确 | 可按深度排序后逐层合成，提供 WBOIT 质量参考 | 高显存、随机访存、原子竞争和 overflow；需 `fragmentStoresAndAtomics` | **已接入的高质量 reference，待验证** |
 | Fixed K-buffer / MLAB / AOIT | 每像素保存固定 K 个压缩层 | 内存有界，质量可优于 WBOIT | 依赖有序片元访问或复杂原子协议；通常需 `VK_EXT_fragment_shader_interlock` 一类能力 | **能力门控研究项** |
 | Stochastic Transparency | sample mask 统计收敛；固定显存 | 理论上可在时间/样本上逼近正确覆盖 | 低样本噪声明显，强依赖 MSAA/TAA，透明运动历史难处理 | **仅在明确头发/粒子需求后评估** |
 
-当前批次已接入 Sorted Blend 与 WBOIT（含 MSAA）；Alpha-to-Coverage、有限层 Depth Peeling、MBOIT、PPLL 和 interlock 系列继续保持候选，不与第一版架构修改捆绑实现。
+当前批次已接入 Sorted Blend、WBOIT 和 PPLL（均覆盖 MSAA，待验证）；PPLL 的详细实现契约见 [PPLL 首版](transparency-ppll.md)，优先正确性与质量对照，不以性能或显存优化为首要目标。Alpha-to-Coverage、MBOIT 和 interlock 系列继续保持候选；Depth Peeling / Dual Depth Peeling 不再安排实现。
 
 ## 分阶段实施设计
 
@@ -216,35 +219,36 @@ Cout       = Cavg * coverage + Chdr * revealage
 
 外部 sample 若使用 render pass/subpass input attachment，只能借鉴数据流和 blend contract。rmRenderer 当前采用 dynamic rendering，结束 gather 后显式 barrier，再让 composite 通过 sampled image 读取 accum/reveal；不要为了照抄 sample 强行引入旧式 subpass 架构。
 
-### 阶段 3：Coverage 与有限层参考实现
+### 阶段 3：PPLL 高质量参考实现
+
+目标是为 Sorted、WBOIT 和后续近似算法提供高质量 reference，用于相交几何、算法回归和 WBOIT 权重比较。保留现有表面 PBR、Alpha coverage 与线性 HDR 语义；精确性仅指该 Alpha Blend 模型内的分层合成，不包含折射或物理 transmission。该阶段替代原有限层 Depth Peeling 计划，单向与双向 Peeling 均不实现。
+
+典型资源为 `R32_UINT` head-pointer storage image、全局 atomic counter、SSBO node pool 和 overflow counter；resolve pass 按每像素链表收集、排序并合成。
+
+- 每帧初始化 head pointers 与 counters；Gather 仅保存通过 opaque depth test 的透明片元，不写 opaque depth。
+- Gather 保留各片元颜色、Alpha、depth 和 next；Resolve 按深度排序，以标准预乘 Alpha Blend 逐层合成至 HDR，不使用 WBOIT 加权平均。
+- 2026-10-14 已接入 FP32 32-byte nodes、逐帧 head/status/pool/counters/readback，None/FXAA/TAA 与 Coverage-mask MSAA 2x/4x；默认 sort=64、traversal=1024，超限明确标记参考无效；全部编译/GPU 验收 Pending。接口和生命周期见 [PPLL 首版](transparency-ppll.md)。
+
+当前每节点 32 bytes；以 1920×1080、平均 8 个节点粗估，未裁剪 node pool 约为 506.25 MiB/frame；实际默认硬预算为 256 MiB/frame，尚未包含 head image、counter 和对齐开销。该估算用于容量可观察性，不作为首版压缩目标；reference 仍必须：
+
+- 检查并启用 `fragmentStoresAndAtomics`。
+- 用深度复杂度预算显式计算容量，而不是固定“足够大”的 buffer。
+- 记录 node pool overflow、每像素链长及排序/遍历容量不足，提供 debug heatmap；发生任何丢层或截断时明确标记 reference 无效，不能把近似 fallback 当作 ground truth。
+- 与 Sorted/WBOIT 保持相同相机、材质、光照、opaque depth 和输出采样条件，在 tone mapping 前比较线性 HDR，并验证提交顺序置换不改变结果。
+- 不将 PPLL 作为默认产品路径；现有 Sorted/WBOIT 路径继续保留。
+
+### 阶段 4：Coverage 与高级 OIT 研究路径
+
+#### Coverage
 
 - 对 `MASK` + MSAA 增加 Alpha-to-Coverage；非 MSAA 模式仍使用确定性 cutoff。
 - 对头发、植被等素材可增加 Alpha Hash，但必须配套稳定 hash、TAA 响应和禁用/回退选项。
-- 增加固定 4/8 层的 Depth Peeling debug/reference 模式：
-  - 两张 depth image ping-pong；
-  - 每层 color attachment；
-  - 每轮剥离前一层之后的最近片元；
-  - 最后按层 composite。
-- Depth Peeling 不作为默认产品算法，而用于小场景 ground truth、算法回归和 WBOIT 参数比较。
-
-### 阶段 4：高级 OIT 研究路径
 
 #### MBOIT
 
 MBOIT 在第一阶段累加光学深度的 moments，在第二阶段根据 moments 重建片元深度处的 transmittance，再进行合成。建议先评估 4-moment 版本，再依据 artifact 和带宽决定是否加入 6/8 moments。
 
-实施前必须单独确认：moment basis、bias、数值边界、attachment 格式、两 pass shader contract，以及 light leaking/ringing 的回退策略。它是 WBOIT 之后最值得优先评估的实时质量升级，但不应在缺少参考比较时直接替换 WBOIT。
-
-#### PPLL
-
-典型资源为 `R32_UINT` head-pointer storage image、全局 atomic counter、SSBO node pool 和 overflow counter；resolve pass 按每像素链表收集、排序并合成。
-
-以 1920×1080、平均 8 个节点、每节点 16 bytes 粗估，node pool 约为 253 MiB，尚未包含 head image、counter 和对齐开销。因此必须：
-
-- 检查并启用 `fragmentStoresAndAtomics`。
-- 用深度复杂度预算显式计算容量，而不是固定“足够大”的 buffer。
-- 记录 overflow，提供 debug heatmap，并定义丢弃最远层、退回 WBOIT 或其他可观察 fallback。
-- 不将 PPLL 作为默认低端/移动路径。
+实施前必须单独确认：moment basis、bias、数值边界、attachment 格式、两 pass shader contract，以及 light leaking/ringing 的回退策略。它保留为 PPLL reference 建立后的实时质量升级候选，不直接替换 WBOIT。
 
 #### Fixed K / MLAB / AOIT
 
@@ -271,7 +275,7 @@ T(x) = exp(-sigma_t * x) = attenuationColor ^ (x / attenuationDistance)
 
 - `PBRMaterial` / GPU material table：持有稳定的 Alpha mode、cutoff、double-sided 和 fade/transparency 语义。
 - glTF loader：只负责规范字段到运行时数据的无歧义映射，不在 loader 内决定渲染算法。
-- scene/draw preparation：按 submesh 生成 draw item，分类；Sorted 排序，WBOIT 保留场景遍历顺序；P 在列表生成后反转两种模式的透明提交顺序，供对照验证。
+- scene/draw preparation：按 submesh 生成 draw item，分类；Sorted 排序，WBOIT/PPLL 保留场景遍历顺序；P 在列表生成后反转三种模式的透明提交顺序，供对照验证。
 - `ForwardLightingPass`：处理 `OPAQUE`、`MASK`、Sorted Blend 与 Weighted gather，消费 renderer 提供的 material descriptor 及现有 lighting/IBL/shadow descriptor；gather 复用现有 PBR；OitCompositePass 独立负责 fullscreen 合成、debug 输出和 TAA reactive。
 - `TaaPass`：采样 reactive mask，并通过 `reactiveStrength` 降低透明覆盖区域的 history weight。
 - `ForwardRenderer`：拥有共享 material descriptor 与每帧透明 attachments，选择算法，编排 pass、barrier、resize 和销毁顺序。
@@ -339,8 +343,8 @@ shadow
 
 - Alpha mode、材质 Alpha、cutoff、double-sided 和 render queue。
 - WBOIT `accum.rgb`、`accum.a`、revealage、weight 与 reactive mask。
-- depth complexity、Depth Peeling layer index。
-- PPLL node usage、每像素链长、全局容量和 overflow heatmap。
+- depth complexity、PPLL 排序后的片元深度与层次。
+- PPLL node usage、每像素链长、全局容量、overflow/截断 heatmap 和 reference 有效性。
 - 当前透明算法、fallback 原因、attachment 格式和 sample count。
 
 ### 最小验证场景
@@ -361,21 +365,21 @@ shadow
 
 ### 质量与性能对照
 
-- 用有限层 Depth Peeling 作为小场景 ground truth，对比 Sorted、WBOIT、MBOIT、PPLL。
+- 用未发生 overflow 或截断的 PPLL 作为小场景 ground truth，对比 Sorted、WBOIT 和后续 MBOIT；Depth Peeling 不再是验证依赖。
 - 分别记录 CPU 排序时间、gather/composite GPU 时间、attachment/node 显存、overdraw/depth complexity 和 overflow。
 - 对高 Alpha、强色差、深度相近、层数突增的场景做专门 artifact 对比，不能只用低 Alpha 粒子证明质量。
 
-代码接入阶段 0～2 已完成；静态差异格式检查不等同编译/运行验证。Shader/C++ 构建、Validation Layer、RenderDoc、运行画面与性能验证均为 Pending，具体验收矩阵见 WBOIT 页面。
+代码接入阶段 0～3 已完成；静态差异格式检查不等同编译/运行验证。Shader/C++ 构建、Validation Layer、RenderDoc、运行画面与性能验证均为 Pending，具体验收矩阵见 WBOIT 页面。
 
 ## 主要失败模式与回退
 
 | 失败模式 | 可观察症状 | 计划回退/处理 |
 | --- | --- | --- |
-| draw-level 排序无法处理自相交 | 局部层次翻转 | 切换 WBOIT 或参考 Depth Peeling；记录这是算法限制 |
-| WBOIT 权重不合适 | 近层/高 Alpha 颜色被稀释或过度偏置 | 暴露权重参数/debug view，保持 Sorted/Peeling 对照 |
+| draw-level 排序无法处理自相交 | 局部层次翻转 | 切换 WBOIT 或参考 PPLL；记录这是算法限制 |
+| WBOIT 权重不合适 | 近层/高 Alpha 颜色被稀释或过度偏置 | 暴露权重参数/debug view，保持 Sorted/PPLL 对照 |
 | revealage 精度或 blend 不支持 | banding、coverage 错误或 pipeline 创建失败 | `R8_UNORM`/`R16_SFLOAT` 能力检查并选择；否则回退 Sorted |
 | 不支持 independent blend | accum/reveal 使用错误公式 | 双 gather fallback 或禁用 WBOIT |
-| PPLL node pool 溢出 | 丢层、闪烁、链表损坏 | 显式 overflow counter/heatmap，丢弃策略或回退 WBOIT |
+| PPLL node pool 溢出或每像素排序/遍历容量不足 | 丢层、闪烁、结果偏差 | 显式 overflow/截断 counter 与 heatmap，标记 reference 无效；增加容量后重新验证，近似 fallback 不作为参考结果 |
 | 透明 TAA 历史错误 | 拖影、残影 | reactive mask 降低 history；必要时透明 pass 后置于 TAA 并记录质量取舍 |
 | MSAA sample count 不一致 | Validation 错误或未定义结果 | 禁止该组合或实现明确的多采样/resolve 路径 |
 | Alpha policy 在 pass 间不一致 | MASK 主体、depth、AO、阴影轮廓不一致 | 共用 Alpha 测试函数与材质字段，加入对照 debug view |
@@ -403,7 +407,7 @@ shadow
 - Linked Lists 专项目录：[`samples/api/oit_linked_lists`](https://github.com/KhronosGroup/Vulkan-Samples/tree/main/samples/api/oit_linked_lists)
   - [`README.adoc`](https://github.com/KhronosGroup/Vulkan-Samples/blob/main/samples/api/oit_linked_lists/README.adoc)：head storage image、node SSBO、gather/combine、链表容量和每像素排序限制。
   - [`oit_linked_lists.cpp`](https://github.com/KhronosGroup/Vulkan-Samples/blob/main/samples/api/oit_linked_lists/oit_linked_lists.cpp)：Vulkan resource、descriptor、pipeline 和 dispatch/draw 调度。
-- Depth Peeling 专项目录：[`samples/api/oit_depth_peeling`](https://github.com/KhronosGroup/Vulkan-Samples/tree/main/samples/api/oit_depth_peeling)
+- Depth Peeling 资料仅用于背景比较，已取消本项目实现计划：[`samples/api/oit_depth_peeling`](https://github.com/KhronosGroup/Vulkan-Samples/tree/main/samples/api/oit_depth_peeling)
   - [`README.adoc`](https://github.com/KhronosGroup/Vulkan-Samples/blob/main/samples/api/oit_depth_peeling/README.adoc)：多 gather pass 与最终 combine 的算法说明。
   - [`oit_depth_peeling.cpp`](https://github.com/KhronosGroup/Vulkan-Samples/blob/main/samples/api/oit_depth_peeling/oit_depth_peeling.cpp)：ping-pong depth、per-layer color、resize 生命周期和 composite。
 - 可借鉴：原生 Vulkan 资源创建、descriptor/barrier、固定层数与 overflow 的可观察实现。
@@ -450,7 +454,7 @@ shadow
 3. Sorted/WBOIT pipeline、descriptor 和 shader interface 的文件级设计。
 4. `independentBlend`、format blend support、MSAA/depth resolve 的 capability/fallback 矩阵。
 5. accum/reveal/reactive attachments 的 per-frame ownership、layout、barrier 和 resize 生命周期。
-6. WBOIT 权重函数、默认参数、debug view 和 Depth Peeling 对照场景。
+6. WBOIT 权重函数、默认参数、debug view 和 PPLL 对照场景；PPLL reference 的节点精度、容量完整性、AA 支持矩阵、per-frame 资源与同步设计。
 7. TAA reactive mask 的写入、读取和 history 权重策略。
 
 代码提交必须同时更新本文中的“当前代码事实”、支持矩阵和验证状态，避免文档只记录目标而不反映实际实现。

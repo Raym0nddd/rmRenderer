@@ -22,7 +22,7 @@
 | Render validation | 如何用确定性输入和参考输出量化颜色误差 | 手工视觉检查 | `docs/validation/reference-rendering.md` |
 | CPU/GPU profiling | 如何区分 CPU scope 与 GPU pass cost | debug labels，无 timestamp | `docs/features/profiling.md` |
 | Ambient occlusion | 如何近似局部可见性并只遮蔽间接环境光 | 全分辨率 SSAO 与 GTAO baseline 均已接入；GTAO Sponza 条状伪影已改善，SSAO 及整体 build/Validation/RenderDoc/视觉/性能验收待完成 | `docs/features/gtao.md`、CACAO-inspired 优化、bent normal/GTSO |
-| Transparency | 如何处理 alpha test、混合顺序和交叠半透明 | Sorted + WBOIT（含 MSAA per-sample composite）代码已接入，待验证 | `docs/features/transparency.md` |
+| Transparency | 如何处理 alpha test、混合顺序和交叠半透明 | Sorted + WBOIT（含 MSAA per-sample composite）代码已接入，待验证；PPLL single-sample/Coverage-mask MSAA reference 已接入，待验证，取消 Depth Peeling 实现计划 | `docs/features/transparency.md` |
 | Screen-space reflection | 如何用当前帧可见几何近似动态反射并回退到 IBL | 未实现 | `docs/features/screen-space-reflections.md` |
 | Clustered lighting | 如何限制每个像素需要遍历的灯光 | 未实现 | `docs/features/clustered-lighting.md` |
 | Render Graph | 如何声明 pass/resource 依赖并生成同步 | Pass/Pipeline baseline 已实现，metadata 未实现 | `docs/features/render-graph.md` |

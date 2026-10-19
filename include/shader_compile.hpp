@@ -35,9 +35,16 @@ namespace rmRenderer
                 loadShaderFile(includePath.string().c_str(), content);
 
                 shaderc_include_result *result = new shaderc_include_result;
-                result->source_name = requested_source;
-                result->source_name_length = std::strlen(requested_source);
+                // Preserve the real parent directory for nested includes:
+                // shaders/pbr_forward.frag -> common/forward_surface.glsl -> forward_scene.glsl.
+                // shaderc borrows this name until ReleaseInclude(), so the result owns its copy.
+                std::string sourceName = std::filesystem::absolute(includePath).lexically_normal().string();
+                char *sourceNameBuffer = new char[sourceName.size() + 1];
+                std::memcpy(sourceNameBuffer, sourceName.c_str(), sourceName.size() + 1);
+                result->source_name = sourceNameBuffer;
+                result->source_name_length = sourceName.size();
 
+                // Source contents have the same callback lifetime as the resolved source name.
                 char *contentBuffer = new char[content.size() + 1];
                 std::memcpy(contentBuffer, content.c_str(), content.size() + 1);
                 result->content = contentBuffer;
@@ -48,6 +55,7 @@ namespace rmRenderer
 
             void ReleaseInclude(shaderc_include_result *data) override
             {
+                delete[] data->source_name;
                 delete[] data->content;
                 delete data;
             }

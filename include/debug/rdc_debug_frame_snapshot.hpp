@@ -6,6 +6,7 @@
 
 #include "my_glm.hpp"
 #include "renderer/transparency.hpp"
+#include "renderer/ppll.hpp"
 
 #include <cstdint>
 #include <string>
@@ -48,6 +49,9 @@ namespace rmRenderer
         std::string oitAccumulationFormat;
         std::string oitRevealageFormat;
         TransparencySettings transparency{};
+        uint32_t ppllNodeCapacity = 0;
+        uint64_t ppllFrameSerial = 0;
+        PpllStatistics lastCompletedPpllStatistics{};
 
         bool temporalMetadataRelevant = false;
         uint64_t temporalFrameIndex = 0;

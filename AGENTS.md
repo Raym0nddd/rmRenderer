@@ -23,6 +23,7 @@ If `.codex/instructions.md` is unavailable or unreadable, continue with the rule
 - Vulkan contract review: `$audit-vulkan-contracts`.
 - Validation, runtime, visual, RenderDoc, or performance diagnosis: `$diagnose-rendering-frame`.
 - Explicit Shader/C++ compilation request: `$validate-rendering-build`.
+- Change overview before manual file review: `$explain-git-changes`; explain implementation and reading order without modifying the reviewed changes.
 - Explicit understanding check: `$review-rendering-change`.
 - Explicit resolved-case knowledge curation: `$curate-rendering-debug-knowledge`.
 - Explicit project trim: `$trim-project-code`; its first pass is read-only and only approved findings may be edited.

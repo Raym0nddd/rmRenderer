@@ -22,6 +22,7 @@ namespace rmRenderer
         renderingConfig = setupInfo.renderingConfig;
         transparentRenderingConfig = setupInfo.transparentRenderingConfig;
         weightedRenderingConfig = setupInfo.weightedRenderingConfig;
+        ppllGatherRenderingConfig = setupInfo.ppllGatherRenderingConfig;
         iblResource = setupInfo.iblResource;
         materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
@@ -120,6 +121,7 @@ namespace rmRenderer
             "Forward.Opaque",
             DebugLabelColor::Forward);
 
+        // Geometry and sampled AO are shared by the opaque and masked draw buckets.
         recordInfo.commandBuffer.bindVertexBuffers(
             0,
             recordInfo.scene->vertexBuffer,
@@ -133,6 +135,7 @@ namespace rmRenderer
             recordInfo.frameIndex,
             recordInfo.ambientOcclusion);
 
+        // Opaque writes depth directly; Mask uses the matching alpha-cutoff shader domain.
         recordInfo.commandBuffer.bindPipeline(
             vk::PipelineBindPoint::eGraphics,
             opaquePipeline.getPipeline());
@@ -165,24 +168,49 @@ namespace rmRenderer
     }
 
     void ForwardLightingPass::recordTransparent(
-        const TransparentRecordInfo &recordInfo)
+        const TransparentRecordInfo &recordInfo, bool useBaseColorForValidation)
     {
-        recordTransparentDraws(recordInfo, transparentPipeline, nullptr, false);
+        recordTransparentDraws(recordInfo, transparentPipeline, RenderDomain::Blend,
+            nullptr, false, useBaseColorForValidation);
     }
 
     void ForwardLightingPass::recordWeightedBlend(
         const TransparentRecordInfo &recordInfo,
         const WboitSettings &settings,
-        bool visualizeWeight)
+        bool visualizeWeight, bool useBaseColorForValidation)
     {
-        recordTransparentDraws(recordInfo, weightedPipeline, &settings, visualizeWeight);
+        recordTransparentDraws(recordInfo, weightedPipeline, RenderDomain::WeightedBlend,
+            &settings, visualizeWeight, useBaseColorForValidation);
+    }
+
+    void ForwardLightingPass::writePpllFrameResourceDescriptors(
+        uint32_t frameIndex, const PpllFrameBinding &binding)
+    {
+        RM_ASSERT(frameIndex < ppllGatherDescriptorSets.size(),
+            "PPLL gather received an invalid descriptor frame slot.");
+        // Called after setup or a resource rebuild, before these sets are recorded again.
+        writePpllFrameDescriptors(device, ppllGatherDescriptorSets[frameIndex], binding);
+    }
+
+    void ForwardLightingPass::recordPpllGather(const TransparentRecordInfo &recordInfo,
+        const PpllFrameBinding &binding, bool useBaseColorForValidation)
+    {
+        RM_ASSERT(recordInfo.commandBuffer && ppllGatherPipeline && binding &&
+                recordInfo.frameIndex < ppllGatherDescriptorSets.size(),
+            "PPLL gather requires an active pipeline and complete frame bindings.");
+        // Storage references were written at resource creation; recording only binds this slot.
+        recordInfo.commandBuffer.bindDescriptorSets(vk::PipelineBindPoint::eGraphics,
+            ppllGatherPipeline.getLayout(), 6, ppllGatherDescriptorSets[recordInfo.frameIndex], {});
+        recordTransparentDraws(recordInfo, ppllGatherPipeline, RenderDomain::PpllGather, nullptr, false,
+            useBaseColorForValidation, binding.nodeCapacity);
     }
 
     void ForwardLightingPass::recordTransparentDraws(
         const TransparentRecordInfo &recordInfo,
         const GraphicsPipeline &drawPipeline,
+        RenderDomain renderDomain,
         const WboitSettings *settings,
-        bool visualizeWeight)
+        bool visualizeWeight, bool useBaseColorForValidation, uint32_t nodeCapacity)
     {
         if (!recordInfo.commandBuffer || !drawPipeline ||
             recordInfo.frameIndex >= frames.size() ||
@@ -203,9 +231,12 @@ namespace rmRenderer
         ScopedDebugLabel passLabel(
             VulkanManager::getInstance().getDebugUtils(),
             recordInfo.commandBuffer,
-            settings ? "Forward.TransparentWeighted" : "Forward.TransparentSorted",
+            renderDomain == RenderDomain::PpllGather ? "Forward.TransparentPpll" :
+                (renderDomain == RenderDomain::WeightedBlend
+                    ? "Forward.TransparentWeighted" : "Forward.TransparentSorted"),
             DebugLabelColor::Forward);
 
+        // Bind the mesh buffers once; each item below supplies its own model/material state.
         recordInfo.commandBuffer.bindVertexBuffers(
             0,
             recordInfo.scene->vertexBuffer,
@@ -215,6 +246,7 @@ namespace rmRenderer
             0,
             recordInfo.scene->indexType);
 
+        // Reuse Forward camera/material/IBL/light/shadow/AO bindings for all transparent domains.
         updateAmbientOcclusionDescriptor(
             recordInfo.frameIndex,
             recordInfo.ambientOcclusion);
@@ -228,18 +260,20 @@ namespace rmRenderer
             recordInfo.materialDescriptorSet,
             recordInfo.lightDescriptorSet,
             recordInfo.shadowDescriptorSet);
+        // Sorted/WBOIT/PPLL select their output pipeline explicitly; draw submission stays shared.
         recordDrawItems(
             recordInfo.commandBuffer,
             drawPipeline.getLayout(),
             recordInfo.draws,
             settings,
-            visualizeWeight);
+            visualizeWeight, useBaseColorForValidation, nodeCapacity);
     }
 
     void ForwardLightingPass::rebuildPipelines(
         const PipelineRenderingConfig &newRenderingConfig,
         const PipelineRenderingConfig &newTransparentRenderingConfig,
-        const PipelineRenderingConfig &newWeightedRenderingConfig)
+        const PipelineRenderingConfig &newWeightedRenderingConfig,
+        const PipelineRenderingConfig &newPpllGatherRenderingConfig)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -264,8 +298,10 @@ namespace rmRenderer
         if (renderingConfig == newRenderingConfig &&
             transparentRenderingConfig == newTransparentRenderingConfig &&
             weightedRenderingConfig == newWeightedRenderingConfig &&
+            ppllGatherRenderingConfig == newPpllGatherRenderingConfig &&
             opaquePipeline && maskPipeline && transparentPipeline &&
-            (newWeightedRenderingConfig.colorAttachmentFormats.empty() || weightedPipeline))
+            (newWeightedRenderingConfig.colorAttachmentFormats.empty() || weightedPipeline) &&
+            (newPpllGatherRenderingConfig.depthAttachmentFormat == vk::Format::eUndefined || ppllGatherPipeline))
         {
             return;
         }
@@ -273,15 +309,20 @@ namespace rmRenderer
         renderingConfig = newRenderingConfig;
         transparentRenderingConfig = newTransparentRenderingConfig;
         weightedRenderingConfig = newWeightedRenderingConfig;
+        ppllGatherRenderingConfig = newPpllGatherRenderingConfig;
         opaquePipeline.cleanup();
         maskPipeline.cleanup();
         transparentPipeline.cleanup();
         weightedPipeline.cleanup();
+        ppllGatherPipeline.cleanup();
         createPipelines();
     }
 
     void ForwardLightingPass::cleanup()
     {
+        ppllGatherPipeline.cleanup();
+        ppllGatherDescriptorSets.clear();
+        ppllGatherRenderingConfig = {};
         transparentPipeline.cleanup();
         weightedPipeline.cleanup();
         maskPipeline.cleanup();
@@ -302,6 +343,11 @@ namespace rmRenderer
         ambientOcclusionDescriptorSets.clear();
         ambientOcclusionDescriptorViews.clear();
 
+        if (device && ppllGatherDescriptorSetLayout)
+        {
+            device.destroyDescriptorSetLayout(ppllGatherDescriptorSetLayout);
+        }
+        ppllGatherDescriptorSetLayout = nullptr;
         if (device && iblDescriptorSetLayout)
         {
             device.destroyDescriptorSetLayout(iblDescriptorSetLayout);
@@ -409,6 +455,8 @@ namespace rmRenderer
             device.createDescriptorSetLayout(aoLayoutInfo);
         VK_CHECK(aoResult);
         ambientOcclusionDescriptorSetLayout = aoLayout;
+        ppllGatherDescriptorSetLayout = createPpllDescriptorSetLayout(
+            device, "Forward.PpllGather.DescriptorSetLayout");
 
         const DebugUtils &debugUtils =
             VulkanManager::getInstance().getDebugUtils();
@@ -434,18 +482,20 @@ namespace rmRenderer
                 vk::DescriptorType::eCombinedImageSampler,
                 3 + frameCount,
             },
+            vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 2 * frameCount},
+            vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 2 * frameCount},
         };
 
         vk::DescriptorPoolCreateInfo poolInfo{};
         poolInfo.setPoolSizes(poolSizes)
-            .setMaxSets(frameCount * 2 + 1);
+            .setMaxSets(frameCount * 3 + 1);
         auto [poolResult, createdPool] = device.createDescriptorPool(poolInfo);
         VK_CHECK(poolResult);
         descriptorPool = createdPool;
 
-        // Allocate per-frame UBO, IBL, and per-frame ambient occlusion sets.
+        // One pass-owned pool allocates UBO, IBL, AO, and PPLL Gather sets.
         std::vector<vk::DescriptorSetLayout> setLayouts;
-        setLayouts.reserve(frameCount * 2 + 1);
+        setLayouts.reserve(frameCount * 3 + 1);
         setLayouts.insert(
             setLayouts.end(),
             frameCount,
@@ -455,6 +505,7 @@ namespace rmRenderer
             setLayouts.end(),
             frameCount,
             ambientOcclusionDescriptorSetLayout);
+        setLayouts.insert(setLayouts.end(), frameCount, ppllGatherDescriptorSetLayout);
 
         vk::DescriptorSetAllocateInfo allocateInfo{};
         allocateInfo.setDescriptorPool(descriptorPool)
@@ -470,6 +521,9 @@ namespace rmRenderer
         iblDescriptorSet = descriptorSets[frameCount];
         ambientOcclusionDescriptorSets.assign(
             descriptorSets.begin() + frameCount + 1,
+            descriptorSets.begin() + frameCount * 2 + 1);
+        ppllGatherDescriptorSets.assign(
+            descriptorSets.begin() + frameCount * 2 + 1,
             descriptorSets.end());
         ambientOcclusionDescriptorViews.assign(frameCount, nullptr);
 
@@ -488,6 +542,9 @@ namespace rmRenderer
             debugUtils.setObjectName(
                 ambientOcclusionDescriptorSets[frameIndex],
                 "Forward.AO.DescriptorSet[" + std::to_string(frameIndex) + "]");
+            debugUtils.setObjectName(
+                ppllGatherDescriptorSets[frameIndex],
+                "Forward.PpllGather.DescriptorSet[" + std::to_string(frameIndex) + "]");
         }
     }
 
@@ -634,7 +691,7 @@ namespace rmRenderer
         vk::PipelineLayout pipelineLayout,
         std::span<const SceneDrawItem> drawItems,
         const WboitSettings *settings,
-        bool visualizeWeight)
+        bool visualizeWeight, bool useBaseColorForValidation, uint32_t nodeCapacity)
     {
         std::optional<bool> currentDoubleSided;
         for (const SceneDrawItem &drawItem : drawItems)
@@ -653,12 +710,13 @@ namespace rmRenderer
             PushConstants pushConstants{
                 .model = drawItem.model,
                 .materialIndex = drawItem.materialIndex,
+                .debugFlags = (visualizeWeight ? 1u : 0u) | (useBaseColorForValidation ? 2u : 0u),
+                .stableDrawKey = drawItem.stableOrder,
+                .nodeCapacity = nodeCapacity,
             };
             if (settings)
             {
                 pushConstants.weightMode = static_cast<uint32_t>(settings->weightMode);
-                pushConstants.debugFlags = (visualizeWeight ? 1u : 0u) |
-                    (settings->useBaseColorForValidation ? 2u : 0u);
                 pushConstants.depthScale = settings->depthScale;
                 pushConstants.alphaScale = settings->alphaScale;
                 pushConstants.weightScale = settings->weightScale;
@@ -687,6 +745,7 @@ namespace rmRenderer
         static_assert(static_cast<uint32_t>(RenderDomain::Mask) == 1u);
         static_assert(static_cast<uint32_t>(RenderDomain::Blend) == 2u);
         static_assert(static_cast<uint32_t>(RenderDomain::WeightedBlend) == 3u);
+        static_assert(static_cast<uint32_t>(RenderDomain::PpllGather) == 4u);
 
         createPipeline(
             RenderDomain::Opaque,
@@ -711,6 +770,11 @@ namespace rmRenderer
                 weightedPipeline,
                 "Forward.TransparentWeighted.Pipeline");
         }
+        if (ppllGatherRenderingConfig.depthAttachmentFormat != vk::Format::eUndefined)
+        {
+            createPipeline(RenderDomain::PpllGather, ppllGatherRenderingConfig,
+                ppllGatherPipeline, "Forward.TransparentPpll.Pipeline");
+        }
     }
 
     void ForwardLightingPass::createPipeline(
@@ -719,7 +783,24 @@ namespace rmRenderer
         GraphicsPipeline &outPipeline,
         const char *debugName)
     {
-        const std::array setLayouts = {
+        if (renderDomain == RenderDomain::PpllGather)
+        {
+            // Gather has storage side effects and a read-only opaque depth attachment, but no color output.
+            RM_ASSERT(config.colorAttachmentFormats.empty() &&
+                    config.depthAttachmentFormat != vk::Format::eUndefined &&
+                    config.depthAttachmentFormat == transparentRenderingConfig.depthAttachmentFormat &&
+                    config.stencilAttachmentFormat == vk::Format::eUndefined &&
+                    config.rasterizationSamples == transparentRenderingConfig.rasterizationSamples,
+                "PPLL Gather requires a matching depth-only rendering configuration.");
+            RM_ASSERT(ppllGatherDescriptorSetLayout &&
+                    VulkanManager::getInstance().isFragmentStoresAndAtomicsEnabled(),
+                "PPLL Gather requires storage descriptors and fragment atomics.");
+            RM_ASSERT(config.rasterizationSamples == vk::SampleCountFlagBits::e1 ||
+                    VulkanManager::getInstance().isPostDepthCoverageEnabled(),
+                "MSAA PPLL Gather requires enabled post-depth coverage.");
+        }
+
+        std::vector<vk::DescriptorSetLayout> setLayouts = {
             uboDescriptorSetLayout,
             materialDescriptorSetLayout,
             iblDescriptorSetLayout,
@@ -727,6 +808,11 @@ namespace rmRenderer
             shadowDescriptorSetLayout,
             ambientOcclusionDescriptorSetLayout,
         };
+
+        if (renderDomain == RenderDomain::PpllGather)
+        {
+            setLayouts.push_back(ppllGatherDescriptorSetLayout);
+        }
 
         vk::PushConstantRange pushConstantRange{};
         pushConstantRange
@@ -746,7 +832,10 @@ namespace rmRenderer
         vk::ShaderModule forwardVert =
             VulkanManager::getInstance().createShaderModule("shaders/pbr_forward.vert");
         vk::ShaderModule forwardFrag =
-            VulkanManager::getInstance().createShaderModule("shaders/pbr_forward.frag");
+            VulkanManager::getInstance().createShaderModule(renderDomain == RenderDomain::PpllGather
+                ? (config.rasterizationSamples == vk::SampleCountFlagBits::e1
+                    ? "shaders/pbr_ppll_gather.frag" : "shaders/pbr_ppll_gather_msaa.frag")
+                : "shaders/pbr_forward.frag");
 
         std::array<vk::PipelineShaderStageCreateInfo, 2> shaderStages{};
         shaderStages[0]

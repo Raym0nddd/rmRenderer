@@ -142,7 +142,7 @@ CPU 校验有限值、depthScale>0、alphaScale/weightScale>0、0<minWeight<=max
 - `recordWeightedBlend(const TransparentRecordInfo&, const WboitSettings&)` 与现有 `recordTransparent` 并列。PBR 计算复用，仅最终输出 domain 和 pipeline blend 不同；不复制整套 lighting shader。
 - SetupInfo/rebuildPipelines 增加 optional weighted rendering config；能力/active mode 不满足时不创建 weighted pipeline。Sorted pipeline 与 material bindings 继续可用。
 
-Forward push constant 已扩为 96 bytes，保留当前 vertex 读取的 prefix；fragment 增加参数，所有 Forward pipeline 使用相同 push range，避免内部 layout 不兼容：
+WBOIT 原始参数占 Forward push constant 前 96 bytes；PPLL 接入后总 range 扩为 112 bytes，保留当前 vertex 读取的 prefix；fragment 增加参数，所有 Forward pipeline 使用相同 push range，避免内部 layout 不兼容：
 
 | 字段 | Offset / bytes |
 |---|---|
@@ -156,7 +156,7 @@ Forward push constant 已扩为 96 bytes，保留当前 vertex 读取的 prefix�
 | minWeight | 88 / 4 |
 | maxWeight | 92 / 4 |
 
-C++ 使用 alignas(16)，逐字段 static_assert offsetof，sizeof=96；GLSL push block 使用相同 offsets。vertex 当前只声明并读取 model/materialIndex，prefix 仍为 0/64；其余字段只在 fragment 使用。push range 为 vertex|fragment、offset=0、size=96，低于 Vulkan 保证的 128-byte 最小容量。
+C++ 使用 alignas(16)，逐字段 static_assert offsetof，sizeof=112（尾部追加 PPLL stableDrawKey/nodeCapacity/reserved，原 WBOIT offsets 保持）；GLSL push block 使用相同 offsets。vertex 当前只声明并读取 model/materialIndex，prefix 仍为 0/64；其余字段只在 fragment 使用。push range 为 vertex|fragment、offset=0、size=112，低于 Vulkan 保证的 128-byte 最小容量。
 
 ### Composite
 
@@ -183,7 +183,7 @@ C++ 使用 alignas(16)，逐字段 static_assert offsetof，sizeof=96；GLSL pus
 
 Renderer 分开保存 requested/active 设置和 fallback reason。已有 getTransparencySettings 保持返回用户请求，新增 getActiveTransparencySettings/getTransparencyFallbackReason。AA 或透明模式切换都调用 resolveRenderSettings；不以 fallback 覆盖用户请求。
 
-App 使用 T 切换 Sorted/WBOIT；P 切换正常/反转透明提交顺序，对两种模式都生效：Sorted 反转已排序列表，WBOIT 反转场景遍历列表。V 循环 WBOIT debug views，U 切换 Uniform/DepthWeighted，B 切换基础色验证；V/U/B 仅在请求和当前 active mode 均为 WBOIT 时响应，Sorted（包括能力 fallback）下不改变设置、不打印日志。Sorted 的设置变更日志不列出 WBOIT 专属参数。O 启用/禁用透明；2 选择 4x MSAA，Shift+2 选择 2x。不新增 ImGui 系统。算法、enabled、提交顺序、权重和 debug view 改变使 TAA history 失效。只改参数时不等待 GPU、不重建 image，参数随本帧 push constants 写入；mode/AA 改变涉及资源时沿用 waitIdle 安全重建，避免每帧 stall。
+App 当前使用 T 循环 Sorted/WBOIT/PPLL；P 对三种提交序列生效，B 为三种透明模式共用的基础色验证。V 在 active WBOIT/PPLL 下切换相应 debug views，U 仅切换 WBOIT 权重。PPLL 的 K/J/L/R 容量/层次/统计控制见 [PPLL 首版](transparency-ppll.md)。O 启用/禁用透明；2 选择 4x、Shift+2 选择 2x MSAA。算法、enabled、order、weight、validation/debug 变化使 TAA history 失效；WBOIT 只改参数不重建 images，mode/AA 或 PPLL capacity/sort specialization 改变沿用 waitIdle 安全点。
 
 debug views：accum.rgb、accum.a、revealage、coverage、平均颜色，以及 isolated geometry 上的权重。HDR 累积使用 x/(1+x) 等显示映射；显示经过现有 tone mapping，不能用屏幕色直接验证原始数值。权重视图由 gather 用 w/maxWeight 灰度替换 C 再合成；重叠处是加权混合的可视化，不是每像素 min/max 权重。原始数据用 RenderDoc 读取。
 
@@ -259,7 +259,7 @@ setup、resize、AA/算法切换按 active mode 创建所需 targets；新资源
 | `docs/architecture/overview.md`、`frame-lifecycle.md`、`render-pass-catalog.md`、`resource-ownership.md`、`gpu-interface-registry.md` | 实施时登记真实新增 pass、资源、scope、PC/descriptor/format |
 | `docs/learning/concept-map.md` | 实施时把过期的 Transparency 未实现条目改为实际状态 |
 
-现有 xmake 使用 src/**.cpp，Shader 由路径加载并编译，新 pass 不要求修改构建清单。现有 material table、loader、ShadowPass、DepthNormalPrepass、TaaPass 的 Shader/descriptor 契约保持原样。Depth Peeling 不在该文件批次。
+现有 xmake 使用 src/**.cpp，Shader 由路径加载并编译，新 pass 不要求修改构建清单。现有 material table、loader、ShadowPass、DepthNormalPrepass、TaaPass 的 Shader/descriptor 契约保持原样。PPLL reference 属于独立实现（见 transparency-ppll.md），不在该文件批次；Depth Peeling 已取消实现计划。
 
 ## 分阶段实施与验收
 
@@ -289,7 +289,7 @@ setup、resize、AA/算法切换按 active mode 创建所需 targets；新资源
 | Shader/C++ build | 仅在用户明确要求编译后执行，分别记录结果 | Pending |
 | GPU 时间/显存 | 同工作负载记录 Sorted 与 gather+composite，硬件与 revision 固定 | Pending |
 
-数值误差阈值在实现后按解析场景、FP16/UNORM 格式和深度复杂度建立，不能要求浮点逐位一致。Sorted 只作为行为/成本对照，不是相交球体的 ground truth；复杂场景的精确质量对照等待后续 Depth Peeling 阶段。
+数值误差阈值在实现后按解析场景、FP16/UNORM 格式和深度复杂度建立，不能要求浮点逐位一致。Sorted 只作为行为/成本对照，不是相交球体的 ground truth；复杂场景的质量对照使用已接入、待验证的 PPLL reference，并要求参考帧未发生节点溢出或排序/遍历截断。
 
 ## 已确认的主要取舍
 
@@ -299,7 +299,7 @@ setup、resize、AA/算法切换按 active mode 创建所需 targets；新资源
 4. gather 保留在 ForwardLightingPass、新增独立 OitCompositePass；使用现有 PBR Shader 的 specialization domain 扩展。
 5. 采用可调线性视深度权重 + Uniform 对照，以及默认保留 Sorted 便于验收；参数视觉校准不能由静态设计代替。
 
-上述取舍已由用户确认并接入代码。FP32 accumulation、Depth Peeling 等扩大范围的工作需另行设计；Implemented 表示代码接入，不能代替下表 Pending 的 GPU/视觉验收。
+上述取舍已由用户确认并接入代码。FP32 accumulation、PPLL reference 等扩大范围的工作需另行设计；2026-10-08 已将后续 reference 选定为 PPLL，并取消 Depth Peeling 实现计划。Implemented 表示代码接入，不能代替下表 Pending 的 GPU/视觉验收。
 
 
 ## 本轮静态核对与运行入口

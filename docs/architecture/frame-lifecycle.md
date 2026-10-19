@@ -30,7 +30,7 @@ App::run()
             -> optional AmbientOcclusionPass
             -> ForwardLightingPass opaque/mask
             -> SkyboxPass
-            -> Sorted Blend OR WBOIT gather + composite (MSAA: final resolve here)
+            -> Sorted Blend OR WBOIT/PPLL gather + composite (MSAA: final resolve here)
             -> optional TaaPass
             -> ToneMappingPass
             -> optional FXAAPass
@@ -51,13 +51,13 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 `ForwardRenderer::recordCmd` 当前按以下顺序录制到当前 frame 的 primary command buffer：
 
 1. 重置并开始 command buffer，开启 frame debug label。
-2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，Sorted transparent 按 view-space AABB 最远深度全局 back-to-front 排序；WBOIT 跳过 depth key/排序，保留场景遍历顺序。P 对两种模式都在列表生成完成后反转透明提交顺序，Sorted 的反转发生在排序之后。
+2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，Sorted transparent 按 view-space AABB 最远深度全局 back-to-front 排序；WBOIT/PPLL 跳过 depth key/排序，保留场景遍历顺序。P 对三种模式都在列表生成完成后反转透明提交顺序，Sorted 的反转发生在排序之后。
 3. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`；`ShadowPass` 只绘制 opaque/masked caster，其中 MASK 采样 base-color Alpha 并执行 cutoff。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
 5. SSAO/GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
 6. SSAO/GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 先生成 positive linear-depth mip 0。SSAO 直接进行 hemisphere integration；GTAO 继续生成 weighted depth mips 后执行 horizon integration。两者共享 bilateral filter，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
 7. 将当前 `currentFrame` 的原生 HDR 和独立 Forward depth 转到 attachment layout；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion。Forward depth 不复用 AO prepass depth。
-8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA + Sorted 把原生 HDR 声明为 `eAverage` resolve 目标；WBOIT 保存 scene color/depth 并延迟 resolve；TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
+8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA + Sorted 把原生 HDR 声明为 `eAverage` resolve 目标；WBOIT/PPLL 保存 scene color/depth 并延迟 resolve；TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
 9. `ForwardLightingPass` 分别绑定 opaque/mask pipeline、scene vertex/index buffer 与 set 0～5，其中 material set 1 由 `ForwardRenderer` 传入；直接消费对应 draw buckets，Vulkan 1.3 dynamic cull 在 one-sided/double-sided 边界切换。
 10. 每个 `SceneDrawItem` 推送 model/material index 并 `drawIndexed`；MASK 在 Forward、AO prepass 和 Shadow 使用同一 Alpha/cutoff 语义。
 11. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景；颜色使用 jittered rotation-only VP，motion 使用 current/previous unjittered rotation-only VP。
@@ -68,6 +68,14 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 16. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
 17. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
 18. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
+
+## PPLL frame 分支（代码接入，运行验收 Pending）
+
+`recordCmd` 进入时消费当前 slot 上次完成的 PPLL statistics；base drawFrame 已等待该 slot fence。只有 Sorted 生成深度排序键；WBOIT/PPLL 保持 scene order，P 随后反转。
+
+PPLL 在 opaque+skybox scope 后调用 `recordPpll`：transfer clear head/status/counters → depth read-only + storage GENERAL → depth-only Gather → storage barriers → fullscreen Resolve。MSAA 使用 post-depth mask，共享单采样节点池；Resolve 逐 gl_SampleID 排序并固定功能 Blend，scope 结束才 resolve native HDR。None/FXAA/TAA 为单采样；TAA reactive 在 Resolve clear/write 后转 sampled input。
+
+Resolve 后 copy counters 到本 slot readback；next slot reuse fence 完成后 invalidate/read，携带原 frameSerial。Debug/透明关闭输出不标记 referenceOutput；所有 overflow/index/value error 排除参考。模式/容量/sort specialization/resize 在 waitIdle 后重建。详细见 `docs/features/transparency-ppll.md`。
 
 ## 帧同步对象
 
@@ -99,6 +107,8 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 
 最终 device cleanup 先完成上述 swapchain 清理，再执行 device-destroy callbacks；callback 返回后才销毁 command pools、VMA allocator、debug utils 和 logical device，因此 callback 可以释放依赖这些对象的 device-level 资源。
 
+PPLL 每个 frame slot 拥有 head/status images、nodes/counters/readback buffers；head/status layout 与内容独立于 MSAA samples。Gather 和 Resolve 的 descriptor layouts/sets 由各 consumer 持有；Gather 使用 Forward 现有 pool，Resolve 自有 pool。初始 pass setup 完成后或 idle 资源重建后，Renderer 刷新所有 slots 的 PPLL descriptors；每次 frame 只绑定，cleanup consumer 在 image/buffer 销毁前。
+
 ## 当前同步假设
 
 - 图形渲染使用 graphics queue；present 由 present queue 完成。
@@ -125,9 +135,10 @@ begin frame / acquire
     -> optional depth/normal prepass -> SSAO/GTAO compute chain
     -> selected scene-rendering branch
         None / FXAA: native single-sample Forward HDR
-        TAA: jittered opaque HDR + motion/depth -> Sorted OR WBOIT HDR/reactive -> TAA resolve
+        TAA: jittered opaque HDR + motion/depth -> Sorted OR WBOIT/PPLL HDR/reactive -> TAA resolve
         MSAA + Sorted: opaque + sorted transparent -> inline resolve
         MSAA + WBOIT: opaque HDR/depth -> N-sample gather -> per-sample composite -> inline final HDR resolve
+        MSAA + PPLL: opaque HDR/depth -> coverage-mask Gather -> per-sample Resolve/Blend -> inline final resolve
     -> native single-sample HDR
     -> tone mapping（已接入）
     -> FXAA only when selected

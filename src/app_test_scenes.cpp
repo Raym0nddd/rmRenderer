@@ -613,6 +613,47 @@ namespace rmRenderer
         addAnalyticPlane(analyticZero, glm::vec2(0.8f), glm::vec3(1.3f, 1.0f, 2.1f));
         addAnalyticPlane(analyticOne, glm::vec2(0.8f), glm::vec3(2.6f, 1.0f, 2.1f));
 
+        const auto addPpllLayerLimitPatch = [&addMaterial, &addAnalyticPlane]()
+        {
+            constexpr uint32_t LayerCount = 32;
+            constexpr float LayerAlpha = 0.08f;
+            constexpr float LayerSpacing = 0.01f;
+            const glm::vec3 patchOrigin(4.4f, 1.0f, 2.0f);
+            const glm::vec2 planeSize(0.8f);
+
+            // Reuse three materials so layer count changes do not consume material-table slots.
+            const std::array<int32_t, 3> layerMaterials = {
+                addMaterial(glm::vec4(1, 0, 0, LayerAlpha), MaterialAlphaMode::Blend, 0.5f, true),
+                addMaterial(glm::vec4(0, 1, 0, LayerAlpha), MaterialAlphaMode::Blend, 0.5f, true),
+                addMaterial(glm::vec4(0, 0, 1, LayerAlpha), MaterialAlphaMode::Blend, 0.5f, true),
+            };
+            // The overlap has 32 layers: default 64 preserves it; K=16 must flag sort overflow.
+            for (uint32_t layer = 0; layer < LayerCount; ++layer)
+            {
+                addAnalyticPlane(layerMaterials[layer % layerMaterials.size()], planeSize,
+                    patchOrigin + glm::vec3(0.0f, 0.0f, float(layer) * LayerSpacing));
+            }
+        };
+        const auto addPpllCoverageMaskPatch = [&addMaterial, &addAnalyticPlane, analyticOne]()
+        {
+            const glm::vec3 backgroundPosition(6.0f, 1.0f, 2.0f);
+            const glm::vec3 transparentPosition(6.0f, 1.0f, 2.1f);
+            const glm::vec3 occluderPosition(5.7f, 1.0f, 2.2f);
+            const glm::vec2 backgroundSize(1.4f, 1.2f);
+            const glm::vec2 transparentSize(1.2f, 1.0f);
+            const glm::vec2 occluderSize(0.6f, 1.0f);
+            const int32_t opaqueRed = addMaterial(glm::vec4(1, 0, 0, 1), MaterialAlphaMode::Opaque, 0.5f, true);
+            const int32_t opaqueBlue = addMaterial(glm::vec4(0, 0, 1, 1), MaterialAlphaMode::Opaque, 0.5f, true);
+
+            // From the default camera: red opaque foreground, alpha=1 green BLEND, blue opaque background.
+            // At the half-width silhouette, green must affect only samples surviving opaque depth.
+            addAnalyticPlane(opaqueBlue, backgroundSize, backgroundPosition);
+            addAnalyticPlane(analyticOne, transparentSize, transparentPosition);
+            addAnalyticPlane(opaqueRed, occluderSize, occluderPosition);
+        };
+        addPpllLayerLimitPatch();
+        addPpllCoverageMaskPatch();
+
         // Consolidated NVIDIA/Khronos-style OIT stress workload. A fixed 4x4x4
         // lattice gives 64 intersecting shells with deterministic color/opacity;
         // occasional opaque spheres verify depth rejection inside the cluster.

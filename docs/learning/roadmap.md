@@ -29,7 +29,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 | 4 | SSAO 与 GTAO | 单采样 AO depth、view-space 重建、AO/Forward 合成边界 | 可切换 SSAO/GTAO，并只遮蔽间接环境光 |
 | 5 | HDR 后处理质量栈 | HDR intermediate、Tone Mapping baseline、稳定 AA 汇合点 | Bloom、自动曝光、ACES 与 color grading 可独立开关和对照 |
 | 6 | Clustered Forward+ Lighting | depth 输入、稳定 light buffer、compute 与 overflow 统计 | 大量动态光源时只遍历当前 cluster 的 light list |
-| 7 | 透明渲染与 Weighted Blended OIT | glTF alpha mode、HDR/depth load、透明 render queue | OPAQUE/MASK/BLEND 正确，交叠透明无需全局精确排序 |
+| 7 | 透明渲染、WBOIT 与 PPLL reference | glTF alpha mode、HDR/depth load、透明 render queue；PPLL storage/atomic 能力 | OPAQUE/MASK/BLEND 正确，WBOIT 稳定混合；PPLL 提供逐片元排序的质量参考 |
 | 8 | Hi-Z 与 SSR/SSSR | 可采样 depth、depth pyramid、normal/roughness、motion/history | 屏幕空间动态反射可回退到现有 IBL，并可观察命中置信度 |
 | 9 | 阴影质量升级 | 现有 Stable CSM、point/spot shadow、统一 shadow sampling | cascade 过渡稳定，PCSS 产生可控 contact-hardening soft shadow |
 | 10 | 资源管线与 EnTT GameWorld 场景图 | stable asset/version、JSON schema、层级 transform 与 Renderer 同步边界 | JSON 场景可存取；层级与资源 reload 可增量同步模型、灯光和摄像机 |
@@ -137,19 +137,20 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 
 详细设计：`docs/features/clustered-lighting.md`。
 
-## 目标 7：透明渲染与 Weighted Blended OIT
+## 目标 7：透明渲染、WBOIT 与 PPLL reference
 
 学习目标：区分 alpha test、传统 alpha blend、精确排序与有界内存的 order-independent approximation。
 
-当前进度：glTF Alpha 语义、按 submesh 的 draw list、opaque/masked 分桶、Sorted Premultiplied Alpha Blend 和 TAA reactive mask 已完成代码实现，构建与运行验收仍待执行，因此以下验收项暂不勾选。WBOIT 按计划保留为后续专项算法实现。
+当前进度：glTF Alpha 语义、按 submesh 的 draw list、opaque/masked 分桶、Sorted Premultiplied Alpha Blend、TAA reactive mask 和 WBOIT（含 MSAA）已接入代码，构建与运行验收仍待执行，因此以下验收项暂不勾选。2026-10-14 PPLL single-sample 与 Coverage-mask MSAA + per-sample Resolve/Blend 已接入，全部编译/GPU/视觉验收 Pending；2026-10-08 将下一步算法选定为 PPLL 高质量 reference，优先正确性与质量对照，性能和显存优化不是首要目标；取消 Depth Peeling / Dual Depth Peeling 实现计划。
 
 - [ ] 正确导入和分类 glTF `OPAQUE / MASK / BLEND`，让 MASK material 的 discard、depth 与 shadow 行为保持一致。
 - [ ] 实现 back-to-front sorted alpha blend baseline；透明 pass 读取 opaque HDR/depth、关闭 depth write，并在 TAA/tone mapping 前合成。
 - [ ] 实现 Weighted Blended OIT accumulation/revealage attachments 与独立 composite pass，明确 HDR blend equation 和 attachment format。
+- [ ] 验收已接入的 PPLL reference：Gather 保存 FP32 片元与 post-depth sample mask，Resolve 按深度排序并逐 sample Blend；显式检查节点溢出和每像素排序/遍历截断，仅完整结果作为 ground truth。
 - [ ] 定义透明 motion、TAA history rejection/reactive 标记、折射与阴影的首版边界；未支持项必须显式记录。
-- [ ] 使用多层交叠玻璃、粒子、薄片和不同 opacity 的场景，对比排序透明与 WBOIT 的顺序误差、显存和 GPU 时间。
+- [ ] 使用多层交叠玻璃、粒子、薄片和不同 opacity 的场景，以有效 PPLL reference 对比排序透明与 WBOIT 的顺序误差，并记录显存和 GPU 时间。
 
-开始实现前建立 `docs/features/transparency.md`，固定 pass 顺序、blend state、attachment 生命周期和 TAA 交互。
+详细阶段安排见 `docs/features/transparency.md`，WBOIT 设计见 `docs/features/transparency-wboit.md`；PPLL 的节点布局、容量、AA 支持矩阵、pass 顺序、资源生命周期、同步和 TAA 交互见 `docs/features/transparency-ppll.md`。
 
 ## 目标 8：Hi-Z 与 SSR/SSSR
 

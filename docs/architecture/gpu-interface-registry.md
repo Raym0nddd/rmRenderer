@@ -80,7 +80,7 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 
 | Pipeline | C++ 类型 | Shader | Stage | 内容 |
 |---|---|---|---|---|
-| Forward | `ForwardLightingPass::PushConstants` | `pbr_forward.vert/.frag` | vertex + fragment | 96 bytes：model、material index、weight/debug 与五个 float 参数 |
+| Forward | `ForwardLightingPass::PushConstants` | forward/PPLL Gather entries 与 `forward_scene.glsl` | vertex + fragment | 112 bytes：原 96-byte prefix，追加 stableDrawKey/nodeCapacity/reserved |
 | WBOIT composite | uint32_t debugView | `oit_composite.frag` / `oit_composite_msaa.frag` | fragment | offset 0、size 4；与 WboitDebugView 数值一致 |
 | Shadow depth/mask | `ShadowPass::PushConstants` | `shadow_depth.vert` / `shadow_mask.frag` | vertex + fragment | combined light-view-projection-model、material index |
 | Depth/normal opaque/mask | `DepthNormalPrepass::PushConstants` | `depth_normal_prepass.vert/.frag` | vertex + fragment | model、material index；fragment specialization constant `MASKED_PASS`（id 0，0/1） |
@@ -94,7 +94,7 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 | BRDF LUT | `PushConstantsBRDFLUT` | `brdf_lut.comp` | compute | width、height、sample count |
 | Cubemap mipmap | `PushConstantsGenerateMipmap` | `generate_mipmap_cubemap.comp` | compute | source/destination dimensions |
 
-Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、debugFlags=72、depthScale=76、alphaScale=80、weightScale=84、minWeight=88、maxWeight=92；C++ alignas(16)、sizeof=96 与逐字段 static_assert。vertex 仍只读 model/material prefix；fragment 显式声明新 offsets。debugFlags bit 0=权重显示、bit 1=基础色验证。所有 Forward pipelines 的 range 为 vertex|fragment、offset 0、size 96。
+Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、debugFlags=72、depthScale=76、alphaScale=80、weightScale=84、minWeight=88、maxWeight=92；追加 stableDrawKey=96、nodeCapacity=100、reserved=104/108；C++ alignas(16)、sizeof=112 与逐字段 static_assert。vertex 仍只读 model/material prefix；fragment 显式声明新 offsets。debugFlags bit 0=权重显示、bit 1=基础色验证。所有 Forward pipelines 的 range 为 vertex|fragment、offset 0、size 112。
 
 ## 共享结构体
 
@@ -105,6 +105,18 @@ Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、
 | `AmbientOcclusionPass::UBOData` | `AmbientOcclusionData`（`ao_common.glsl`） | std140 | projection 0、inverse projection 64、viewport 128、params 144、sample params 160；SSAO 使用 bias/sampleCount/blue-noise index，GTAO 使用 thickness/slice/step/Hilbert-R2 noise index；非 TAA index 固定 0，TAA 使用 temporal index；总大小 176 bytes |
 | `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
 | `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |
+
+## PPLL GPU interface（2026-10-14 代码接入，GPU 验收 Pending）
+
+Gather set 6 / Resolve set 0，fragment stage：binding 0=R32_UINT head storage image；1=std430 node SSBO；2=counter SSBO；3=R32_UINT pixel-status storage image。每个 consumer 持有 layout/每帧 set，共用 `createPpllDescriptorSetLayout`/`writePpllFrameDescriptors`；Gather sets 合入 Forward pool，Resolve 自有 pool。Renderer 在 setup/idle 资源重建后刷新所有 slots，record 只绑定；两张 storage image 均单采样 2D view、单 mip/layer、GENERAL，无 sampler。
+
+Node stride 32、align 16：vec4 premultiplied scene-linear color=0，float depth=16，uint next=20、stableDrawKey=24、coverageMask=28。Counter 为八个连续 uint32、stride 32，字段见 `renderer/ppll.hpp` 与 `common/ppll_resources.glsl`。
+
+Gather 原有 specialization id 6 的 domain 新增值 4；独立 single/MSAA Gather entry 共用 `forward_scene.glsl` 的接口及 `forward_surface.glsl` 的材质/光照函数，entry 各自持有 main 和 storage 输出。MSAA wrapper 声明 early_fragment_tests + post_depth_coverage，并读取 gl_SampleMaskIn[0]；Gather 关闭 sample shading/A2C，使用匹配 opaque depth 的 2x/4x rasterization samples。
+
+Resolve specialization id 0=maxSortedFragments，默认64、1～128；16-byte fragment PC：nodeCapacity=0、debugView=4、maxTraversalNodes=8、inspectedLayer=12。单采样 Resolve 不声明 gl_SampleID；MSAA Resolve 读取该 built-in、sampleRateShading/minSampleShading=1。输出预乘 RGB+coverage，HDR 与 optional cleared reactive 使用相同 ONE/ONE_MINUS_SRC_ALPHA blend/write state。无 HDR sampled descriptor，MSAA Blend 后 hardware Average resolve。
+
+设备 optional fragmentStoresAndAtomics/post-depth-coverage 与 sampleRateShading enabled 状态分开暴露；PPLL 按 shader、descriptor、R32 storage atomic、maxStorageBufferRange 和 PC limits 回退 Sorted。B 基础色验证设置现属于 `TransparencySettings`，用于三种透明模式。更多见 `docs/features/transparency-ppll.md`。
 
 ## Vertex Interface
 

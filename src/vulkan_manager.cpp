@@ -3,6 +3,7 @@
 #include "shader_compile.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 #include <set>
 #include <string>
@@ -400,17 +401,32 @@ namespace rmRenderer
         const vk::PhysicalDeviceFeatures supportedFeatures = physicalDevice.getFeatures();
         independentBlendEnabled = supportedFeatures.independentBlend;
         sampleRateShadingEnabled = supportedFeatures.sampleRateShading;
+        fragmentStoresAndAtomicsEnabled = supportedFeatures.fragmentStoresAndAtomics;
         vk::PhysicalDeviceFeatures optionalFeatures{};
         optionalFeatures.setIndependentBlend(independentBlendEnabled)
-            .setSampleRateShading(sampleRateShadingEnabled);
+            .setSampleRateShading(sampleRateShadingEnabled)
+            .setFragmentStoresAndAtomics(fragmentStoresAndAtomicsEnabled);
         vk::PhysicalDeviceFeatures2KHR features2{};
         features2.setPNext(&deviceFeatures)
             .setFeatures(optionalFeatures);
 
+        std::vector<const char *> enabledExtensions(DesiredDeviceExtensions.begin(), DesiredDeviceExtensions.end());
+        auto [extensionResult, availableExtensions] = physicalDevice.enumerateDeviceExtensionProperties();
+        VK_CHECK(extensionResult);
+        postDepthCoverageEnabled = std::any_of(availableExtensions.begin(), availableExtensions.end(),
+            [](const vk::ExtensionProperties &extension)
+            {
+                return std::strcmp(extension.extensionName.data(), VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME) == 0;
+            });
+        if (postDepthCoverageEnabled)
+        {
+            enabledExtensions.push_back(VK_EXT_POST_DEPTH_COVERAGE_EXTENSION_NAME);
+        }
+
         vk::DeviceCreateInfo createInfo{};
         createInfo.setQueueCreateInfos(queueCreateInfos)
             .setPNext(&features2)
-            .setPEnabledExtensionNames(DesiredDeviceExtensions);
+            .setPEnabledExtensionNames(enabledExtensions);
 
         auto [res, device] = physicalDevice.createDevice(createInfo);
         VK_CHECK(res);

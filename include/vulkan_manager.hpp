@@ -69,6 +69,17 @@ namespace rmRenderer
 
         bool isIndependentBlendEnabled() const { return independentBlendEnabled; }
         bool isSampleRateShadingEnabled() const { return sampleRateShadingEnabled; }
+        bool isFragmentStoresAndAtomicsEnabled() const { return fragmentStoresAndAtomicsEnabled; }
+        bool isPostDepthCoverageEnabled() const { return postDepthCoverageEnabled; }
+        vk::PhysicalDeviceLimits getDeviceLimits() const { return physicalDevice.getProperties().limits; }
+        vk::PhysicalDeviceDescriptorIndexingProperties getDescriptorIndexingProperties() const
+        {
+            vk::PhysicalDeviceDescriptorIndexingProperties indexingProperties{};
+            vk::PhysicalDeviceProperties2 properties{};
+            properties.pNext = &indexingProperties;
+            physicalDevice.getProperties2(&properties);
+            return indexingProperties;
+        }
         uint32_t getMaxColorAttachmentCount() const
         {
             return physicalDevice.getProperties().limits.maxColorAttachments;
@@ -123,6 +134,8 @@ namespace rmRenderer
         vk::PhysicalDevice physicalDevice;
         bool independentBlendEnabled = false;
         bool sampleRateShadingEnabled = false;
+        bool fragmentStoresAndAtomicsEnabled = false;
+        bool postDepthCoverageEnabled = false;
         vk::Device device;
         vk::Queue graphicsQueue;
         vk::Queue presentQueue;

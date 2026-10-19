@@ -9,6 +9,7 @@
 #include "renderer/base_renderer.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
 #include "renderer/passes/oit_composite_pass.hpp"
+#include "renderer/passes/ppll_resolve_pass.hpp"
 #include "renderer/passes/ambient_occlusion_pass.hpp"
 #include "renderer/passes/depth_normal_prepass.hpp"
 #include "renderer/passes/taa_pass.hpp"
@@ -83,6 +84,8 @@ namespace rmRenderer
         {
             return transparencyFallbackReason;
         }
+        const PpllStatistics &getPpllStatistics() const { return ppllStatistics; }
+        uint32_t getPpllNodeCapacity() const { return ppllNodeCapacity; }
         void invalidateTemporalHistory();
 #if RMRENDERER_ENABLE_RDC_DEBUG
         RdcDebugFrameSnapshot getRdcDebugFrameSnapshot(
@@ -99,6 +102,18 @@ namespace rmRenderer
             GPUImage multisampleHdr;
             GPUImage oitAccumulation;
             GPUImage oitRevealage;
+            // PPLL resources and their readback metadata belong to this in-flight slot.
+            GPUImage ppllHead;
+            GPUImage ppllPixelStatus;
+            GPUBuffer ppllNodes;
+            GPUBuffer ppllCounters;
+            GPUBuffer ppllReadback;
+            void *ppllMappedReadback = nullptr;
+            vk::ImageLayout ppllStorageLayout = vk::ImageLayout::eUndefined;
+            uint32_t ppllNodeCapacity = 0;
+            uint64_t ppllFrameSerial = 0;
+            bool ppllStatisticsPending = false;
+            bool ppllReferenceOutput = false;
             vk::ImageLayout multisampleHdrLayout = vk::ImageLayout::eUndefined;
             vk::ImageLayout oitAccumulationLayout = vk::ImageLayout::eUndefined;
             vk::ImageLayout oitRevealageLayout = vk::ImageLayout::eUndefined;
@@ -160,6 +175,18 @@ namespace rmRenderer
         PipelineRenderingConfig getWeightedPipelineRenderingConfig() const;
         PipelineRenderingConfig getOitCompositePipelineRenderingConfig() const;
         bool usesWboit() const;
+        bool usesPpll() const;
+        bool usesOit() const;
+        PipelineRenderingConfig getPpllGatherPipelineRenderingConfig() const;
+        PipelineRenderingConfig getPpllResolvePipelineRenderingConfig() const;
+        uint32_t calculatePpllNodeCapacity() const;
+        bool createPpllFrameResources(uint32_t frameIndex);
+        void destroyPpllFrameResources(SceneFrameTargets &targets);
+        PpllFrameBinding getPpllFrameBinding(uint32_t frameIndex) const;
+        void refreshPpllFrameResourceDescriptors();
+        void consumePpllStatistics(uint32_t frameIndex);
+        void recordPpll(vk::CommandBuffer commandBuffer, uint32_t frameIndex,
+            const PassImageBinding &ambientOcclusion);
         AntiAliasingSettings resolveAntiAliasingSettings(
             const AntiAliasingSettings &settings) const;
         void applyAntiAliasingSettings(
@@ -205,6 +232,9 @@ namespace rmRenderer
         TransparencySettings transparencySettings{};
         TransparencySettings activeTransparencySettings{};
         std::string transparencyFallbackReason;
+        uint32_t ppllNodeCapacity = 0;
+        uint64_t ppllFrameSerial = 0;
+        PpllStatistics ppllStatistics{};
         vk::Format oitRevealageFormat = vk::Format::eUndefined;
         vk::Format aoNormalFormat = vk::Format::eUndefined;
         vk::Format reactiveMaskFormat = vk::Format::eUndefined;
@@ -230,6 +260,7 @@ namespace rmRenderer
         FXAAPass fxaaPass;
         TaaPass taaPass;
         OitCompositePass oitCompositePass;
+        PpllResolvePass ppllResolvePass;
         DepthNormalPrepass depthNormalPrepass;
         AmbientOcclusionPass ambientOcclusionPass;
         GPUImage whiteAmbientOcclusion;

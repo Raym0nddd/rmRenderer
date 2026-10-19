@@ -1,0 +1,4 @@
+interface:
+  display_name: "Explain Git Changes"
+  short_description: "Map changes before a manual code review"
+  default_prompt: "Use $explain-git-changes to explain the current Git changes and suggest a manual review order."
