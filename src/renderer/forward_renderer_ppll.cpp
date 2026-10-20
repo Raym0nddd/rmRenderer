@@ -260,10 +260,11 @@ namespace rmRenderer
         if (!wasAvailable || wasValid != ppllStatistics.isReferenceValid())
         {
             const PpllCounters &c = ppllStatistics.counters;
-            LOG_INFO("PPLL reference serial {}: {}, nodes={}/{}, maxChain={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
+            LOG_INFO("PPLL reference serial {}: {}, nodes={}/{}, attempts={}, maxChain={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
                 ppllStatistics.frameSerial, !ppllStatistics.referenceOutput ? "DiagnosticOrDisabledOutput" :
                     (ppllStatistics.isReferenceValid() ? "ValidWithinSamplingModel" : "Invalid"),
-                c.allocatedNodes, targets.ppllNodeCapacity, c.maxChainLength, c.poolOverflowPixels,
+                std::min(c.allocatedNodes, targets.ppllNodeCapacity), targets.ppllNodeCapacity,
+                c.allocatedNodes, c.maxChainLength, c.poolOverflowPixels,
                 c.sortOverflowPixels, c.traversalOverflowPixels, c.invalidLinkPixels, c.invalidValuePixels);
         }
     }

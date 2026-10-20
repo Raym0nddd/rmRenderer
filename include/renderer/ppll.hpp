@@ -26,6 +26,7 @@ namespace rmRenderer
 
     struct PpllCounters
     {
+        // Fetch-add allocation attempts, including overflow; stored nodes = min(attempts, capacity).
         uint32_t allocatedNodes = 0;
         uint32_t poolOverflowFragments = 0;
         uint32_t poolOverflowPixels = 0;

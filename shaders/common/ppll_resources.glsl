@@ -26,7 +26,7 @@ layout(std430, set = PPLL_DESCRIPTOR_SET, binding = 1) buffer PpllNodeBuffer
 } ppllPool;
 layout(std430, set = PPLL_DESCRIPTOR_SET, binding = 2) buffer PpllCounterBuffer
 {
-    uint allocatedNodes;
+    uint allocatedNodes; // Allocation attempts, including rejected tickets; no longer saturates.
     uint poolOverflowFragments;
     uint poolOverflowPixels;
     uint sortOverflowPixels;

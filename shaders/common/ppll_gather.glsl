@@ -27,24 +27,23 @@ void StorePpllFragment(vec3 color, float alpha)
         return;
     }
 
-    // Saturating reservation prevents a full pool's 32-bit allocator from wrapping.
-    uint index = atomicAdd(ppllCounters.allocatedNodes, 0u);
-    while (index < nodeCapacity)
+    // One fetch-add per fragment isolates the globally contended CAS retry loop.
+    // This diagnostic allocator requires fewer than 2^32 allocation attempts per frame.
+    uint index = atomicAdd(ppllCounters.allocatedNodes, 1u);
+    if (index >= nodeCapacity)
     {
-        uint previous = atomicCompSwap(ppllCounters.allocatedNodes, index, index + 1u);
-        // Compare-and-swap returns the old counter; equality means this invocation reserved index.
-        if (previous == index)
+        // A rejected ticket must never be published as a head or used to address the pool.
+        atomicAdd(ppllCounters.poolOverflowFragments, 1u);
+        FlagPpllPixel(pixel, PPLL_POOL_OVERFLOW);
+        if (index == PPLL_END)
         {
-            // Push onto the pixel list. Gather never reads node payloads; the later pass barrier
-            // publishes all writes before Resolve follows any next pointer.
-            uint oldHead = imageAtomicExchange(ppllHead, pixel, index);
-            ppllPool.nodes[index] = PpllNode(premultiplied, gl_FragCoord.z,
-                oldHead, stableDrawKey, coverageMask);
-            return;
+            // Counter wrap can reuse live indices; explicitly invalidate this reference frame.
+            FlagPpllPixel(pixel, PPLL_INVALID_LINK);
         }
-        index = previous;
+        return;
     }
-    // Count dropped fragments separately from the per-pixel error flag used to reject reference output.
-    atomicAdd(ppllCounters.poolOverflowFragments, 1u);
-    FlagPpllPixel(pixel, PPLL_POOL_OVERFLOW);
+    // Gather never reads node payloads; the later pass barrier publishes all writes to Resolve.
+    uint oldHead = imageAtomicExchange(ppllHead, pixel, index);
+    ppllPool.nodes[index] = PpllNode(premultiplied, gl_FragCoord.z,
+        oldHead, stableDrawKey, coverageMask);
 }

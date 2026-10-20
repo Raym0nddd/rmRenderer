@@ -3,7 +3,8 @@
 ## 状态与范围
 
 - 实现状态：Implemented（代码接入，2026-10-14 工作区，未提交）。
-- 当前整理版本（2026-10-16）的 Shader/C++ build、Validation Layer、RenderDoc、视觉、性能、resize/模式切换验证：全部 Pending；本轮未运行构建或应用。
+- 2026-10-16 基线的 Shader/C++ build、Validation Layer、RenderDoc、视觉、性能、resize/模式切换验收记录为 Pending；不代表后续诊断修改已经通过 GPU 验收。
+- 2026-10-20 基于 `510bec5` 加本地 allocator A/B 修改：CAS 重试改为单次 fetch-add。SDK 1.4.341.1 的 `glslc -O` 编译四个 PPLL entry、`spirv-val --target-env vulkan1.3` 校验均通过；现有 Windows x64 Debug/MSVC 2022 配置下 `xmake build rmRenderer` 编译与链接通过（13.485s）。修改后的运行与崩溃回归仍 Pending。
 - 静态检查：C++ delimiter、Shader include 路径、共享 PBR 数学/着色主体与原实现的机械对照通过；这不证明编译或 GPU 正确性。
 - 定位：Sorted/WBOIT 的分层 Alpha coverage 参考。None/FXAA/TAA 为单采样 PPLL；MSAA 2x/4x 为 Coverage-mask Gather + per-sample Resolve + premultiplied Blend + hardware Average resolve。
 - 不包含物理 transmission/refraction、透明阴影、多层 motion、node compression、tail blending、per-sample Gather 或 GPU profiler。
@@ -53,7 +54,9 @@ Gather set 6 / Resolve set 0：binding 0=head storage image、1=node storage buf
 
 ## Gather、排序与 Blend
 
-Gather 只写通过 opaque early depth test 的片元；helper invocation 不访问 storage，Alpha 0 不分配节点。饱和 CAS allocator 防止节点分配计数在 pool 满后发生 32-bit wrap；成功分配后 atomic exchange head，保存旧 head 为 next。Gather 不读取其他节点，Resolve 在完整 storage barrier 后开始读取。
+Gather 只写通过 opaque early depth test 的片元；helper invocation 不访问 storage，Alpha 0 不分配节点。2026-10-20 A/B 诊断版将全局饱和 CAS 重试改为单次 `atomicAdd(allocatedNodes, 1)`，用于隔离 CAS 竞争造成 GPU hang 的假设。返回编号达到 capacity 时只计溢出，不更新 head、不访问 node pool；成功分配后 atomic exchange head，保存旧 head 为 next。Gather 不读取其他节点，Resolve 在完整 storage barrier 后开始读取；descriptor、节点布局、pass 顺序及 barrier 均未因该实验改变。
+
+诊断版的 `allocatedNodes` 表示含溢出的申请数，不再饱和；实际存储数为 `min(allocatedNodes, nodeCapacity)`，CPU 日志分别显示 nodes 与 attempts，capture JSON 的原 `allocatedNodes` 字段也采用申请数语义。单帧申请数必须小于 2^32；若领取到 `0xffffffff`，额外标记 INVALID_LINK 以拒绝该参考帧。这是回绕检测，不是任意过绘制下的安全分配方案；不能据此允许计数回绕后继续作为正确参考输出。
 
 Resolve 对当前 sample 的节点按 depth 近到远、stable draw key、premultiplied RGBA、mask 的确定性 tie-break 排序。完全共面层的顺序是人为约定，没有天然唯一物理顺序。
 
@@ -131,14 +134,14 @@ Coverage-mask 节点只有一个共享深度与颜色，无法恢复同一像素
 
 | 检查 | 状态 |
 |---|---|
-| Shader/C++ 编译与链接 | Pending，未执行 |
+| 本次 allocator A/B 修改的 Shader/C++ 编译与链接 | 2026-10-20，`510bec5` 加本地修改：四个 PPLL entry 的 glslc/SPIR-V 校验通过；Windows x64 Debug `xmake build rmRenderer` 通过；临时 SPIR-V 已清理 |
 | Validation + Synchronization Validation | Pending |
 | RDC head/node/status/counters/sample mask | Pending |
 | 两层解析颜色、Alpha 0/1、32 层/K 边界 | Pending |
 | 正反提交，交叉三角形、MSAA partial occlusion | Pending |
 | None/FXAA/TAA/MSAA 2x/4x，空透明，fallback | Pending |
 | resize/minimize/restore/toggle，全部 frame slots | Pending |
-| Gather/Resolve timing，private-array spill，CAS contention | Pending |
+| Gather/Resolve timing，private-array spill，allocator A/B 对照 | Pending |
 
 ## 固定外部依据与适配
 

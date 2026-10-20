@@ -282,10 +282,11 @@ namespace rmRenderer
             {
                 const PpllStatistics &stats = renderer->getPpllStatistics();
                 const PpllCounters &c = stats.counters;
-                LOG_INFO("PPLL completed serial {}: {}; nodes={}/{}, maxChain={}, poolFragments={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
+                LOG_INFO("PPLL completed serial {}: {}; nodes={}/{}, attempts={}, maxChain={}, poolFragments={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
                     stats.frameSerial, !stats.available ? "Pending" : (!stats.referenceOutput ? "DiagnosticOrDisabledOutput" :
                         (stats.isReferenceValid() ? "ValidWithinSamplingModel" : "Invalid")),
-                    c.allocatedNodes, stats.nodeCapacity, c.maxChainLength, c.poolOverflowFragments,
+                    std::min(c.allocatedNodes, stats.nodeCapacity), stats.nodeCapacity,
+                    c.allocatedNodes, c.maxChainLength, c.poolOverflowFragments,
                     c.poolOverflowPixels, c.sortOverflowPixels, c.traversalOverflowPixels, c.invalidLinkPixels, c.invalidValuePixels);
             }
         }

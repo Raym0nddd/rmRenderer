@@ -110,7 +110,7 @@ Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、
 
 Gather set 6 / Resolve set 0，fragment stage：binding 0=R32_UINT head storage image；1=std430 node SSBO；2=counter SSBO；3=R32_UINT pixel-status storage image。每个 consumer 持有 layout/每帧 set，共用 `createPpllDescriptorSetLayout`/`writePpllFrameDescriptors`；Gather sets 合入 Forward pool，Resolve 自有 pool。Renderer 在 setup/idle 资源重建后刷新所有 slots，record 只绑定；两张 storage image 均单采样 2D view、单 mip/layer、GENERAL，无 sampler。
 
-Node stride 32、align 16：vec4 premultiplied scene-linear color=0，float depth=16，uint next=20、stableDrawKey=24、coverageMask=28。Counter 为八个连续 uint32、stride 32，字段见 `renderer/ppll.hpp` 与 `common/ppll_resources.glsl`。
+Node stride 32、align 16：vec4 premultiplied scene-linear color=0，float depth=16，uint next=20、stableDrawKey=24、coverageMask=28。Counter 为八个连续 uint32、stride 32，字段见 `renderer/ppll.hpp` 与 `common/ppll_resources.glsl`。2026-10-20 allocator A/B 诊断版中，offset 0 的 `allocatedNodes` 保留名称/layout，但改为含溢出的申请总数；实际存储数为 `min(allocatedNodes, nodeCapacity)`，Resolve 已按此限制读取。单帧申请数须小于 2^32；触及回绕边界时额外标记 INVALID_LINK，使该帧失去参考有效性。
 
 Gather 原有 specialization id 6 的 domain 新增值 4；独立 single/MSAA Gather entry 共用 `forward_scene.glsl` 的接口及 `forward_surface.glsl` 的材质/光照函数，entry 各自持有 main 和 storage 输出。MSAA wrapper 声明 early_fragment_tests + post_depth_coverage，并读取 gl_SampleMaskIn[0]；Gather 关闭 sample shading/A2C，使用匹配 opaque depth 的 2x/4x rasterization samples。
 
