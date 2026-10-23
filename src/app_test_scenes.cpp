@@ -770,6 +770,82 @@ namespace rmRenderer
         return true;
     }
 
+    bool App::setupTestSceneSponzaHighDetail()
+    {
+        VulkanManager &vulkanManager = VulkanManager::getInstance();
+        renderScene.init(
+            vulkanManager.getDevice(),
+            vulkanManager.getAllocator(),
+            UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+
+        LOG_INFO("Loading Intel Sponza 2022 revision 003 with its original 4K textures.");
+        RenderAssetData assetData{};
+        if (!GltfLoader::loadGltfModel(
+                "assets/main_sponza/NewSponza_Main_glTF_003.gltf",
+                assetData))
+        {
+            return false;
+        }
+
+        // Keep the authored transforms, PBR textures, and BLEND dirt decals.
+        LOG_INFO(
+            "High-detail Sponza: {} meshes, {} renderables, {} materials, {} images.",
+            assetData.meshes.size(),
+            assetData.renderables.size(),
+            assetData.materials.size(),
+            assetData.images.size());
+        if (!renderScene.addRenderAsset(std::move(assetData)) ||
+            !renderScene.uploadPendingResources())
+        {
+            return false;
+        }
+
+        // PhysCamera001 and its target are inside the ground-floor courtyard.
+        initialCameraPosition = glm::vec3(-8.80743f, 1.59221947f, -0.85825783f);
+        initialCameraTarget = glm::vec3(-3.00422025f, 2.762083f, 0.237373278f);
+
+        // The loader does not import KHR_lights_punctual; supply scene lighting here.
+        lightResources.clearAllLights();
+
+        DirectionalLight sunLight{};
+        sunLight.direction = glm::normalize(glm::vec3(0.55f, -1.0f, 0.15f));
+        sunLight.intensity = 4.0f;
+        sunLight.color = glm::vec3(1.0f, 0.96f, 0.88f);
+        sunLight.shadow.enabled = true;
+        sunLight.shadow.type = ShadowType::CSM;
+        sunLight.shadow.resolution = 2048;
+        sunLight.shadow.cascadeCount = MaxShadowCascades;
+        sunLight.shadow.depthBias = 0.0015f;
+        sunLight.shadow.normalBias = 0.01f;
+        lightResources.addDirectionalLight(sunLight);
+
+        // Keep local fills unshadowed so this dense scene only renders the CSM casters.
+        PointLight nearFillLight{};
+        nearFillLight.position = glm::vec3(-8.0f, 3.5f, 0.0f);
+        nearFillLight.intensity = 100.0f;
+        nearFillLight.color = glm::vec3(1.0f, 0.88f, 0.72f);
+        nearFillLight.range = 14.0f;
+        nearFillLight.shadow.enabled = false;
+        lightResources.addPointLight(nearFillLight);
+
+        PointLight farFillLight{};
+        farFillLight.position = glm::vec3(8.0f, 3.5f, 0.0f);
+        farFillLight.intensity = 100.0f;
+        farFillLight.color = glm::vec3(0.78f, 0.88f, 1.0f);
+        farFillLight.range = 14.0f;
+        farFillLight.shadow.enabled = false;
+        lightResources.addPointLight(farFillLight);
+
+        shadowResources.rebuildShadowData(
+            lightResources.getMutableDirectionalLights(),
+            lightResources.getMutablePointLights(),
+            lightResources.getMutableSpotLights());
+        lightResources.rebuildGPUData();
+        lightResources.uploadGPUData();
+        return true;
+    }
+
     bool App::setupTestSceneSimpleHelmet()
     {
         VulkanManager &vulkanManager = VulkanManager::getInstance();

@@ -1861,6 +1861,15 @@ namespace rmRenderer
         camera.update(input, deltaTime);
     }
 
+    void ForwardRenderer::setCameraView(
+        const glm::vec3 &position,
+        const glm::vec3 &target)
+    {
+        camera.setPosition(position).setTarget(target);
+        previousViewProjection = camera.getViewProjectionMatrix();
+        invalidateTemporalHistory();
+    }
+
     void ForwardRenderer::setCameraMode(Camera::Mode mode)
     {
         if (camera.getMode() == mode)

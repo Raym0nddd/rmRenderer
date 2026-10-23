@@ -4,8 +4,9 @@ build/
 /.ruff_cache/
 /.tmp/
 
-# Asset
-assets/
+# Only the top-level asset download guide is versioned.
+/assets/*
+!/assets/README.md
 
 # vscode
 .vscode/

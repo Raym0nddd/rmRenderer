@@ -52,7 +52,7 @@ namespace rmRenderer
 
             // Initialize application-owned render resources before creating the renderer.
             if (!initLighting() ||
-                !setupTestSceneTransparencyShowcase() ||
+                !setupTestSceneSponzaHighDetail() ||
                 !initRenderer())
             {
                 throw std::runtime_error("Failed to initialize test scene or renderer resources.");
@@ -165,6 +165,7 @@ namespace rmRenderer
             .mode = AmbientOcclusionMode::Gtao,
         });
         forwardRenderer->setup();
+        forwardRenderer->setCameraView(initialCameraPosition, initialCameraTarget);
         LOG_INFO("Transparency: T Sorted/WBOIT/PPLL, P reverse order, O enabled, B base-color validation, V OIT debug. WBOIT: U weight. PPLL: K sort 64/16, J pool 256/1 MiB, L inspected layer, R completed statistics. MSAA: 2=4x, Shift+2=2x.");
         renderer = std::move(forwardRenderer);
         return true;

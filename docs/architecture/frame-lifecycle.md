@@ -2,6 +2,8 @@
 
 本文描述当前 `Renderer` 与 `ForwardRenderer` 的单帧数据流和同步职责。
 
+应用初始化先由所选测试场景加载并上传 `RenderScene`，设置灯光与初始相机位置/目标，再创建 `ForwardRenderer`。`App::initRenderer()` 在 renderer setup 后调用 `setCameraView()` 应用场景视角；该接口同时同步 previous view-projection 并使 temporal history 失效。当前默认场景为 Intel Sponza 2022 高精版，具体资产与验证范围见 [高精度 Sponza 场景](../validation/sponza-high-detail-scene.md)。
+
 ## CPU 主循环
 
 ```text

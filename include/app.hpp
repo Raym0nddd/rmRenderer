@@ -83,6 +83,7 @@ namespace rmRenderer
         bool setupTestSceneAntiAliasing();
         bool setupTestSceneAlphaBlendMode();
         bool setupTestSceneSponzaAtrium();
+        bool setupTestSceneSponzaHighDetail();
         bool setupTestSceneSimpleHelmet();
         bool setupTestSceneTransparencyShowcase();
 
@@ -102,6 +103,8 @@ namespace rmRenderer
         RenderScene renderScene;
         LightingResources lightResources;
         ShadowResources shadowResources;
+        glm::vec3 initialCameraPosition{0.0f, 5.0f, 18.0f};
+        glm::vec3 initialCameraTarget{0.0f, 4.0f, 0.0f};
         std::unique_ptr<ForwardRenderer> renderer;
 #if RMRENDERER_ENABLE_RDC_DEBUG
         std::unique_ptr<RdcDebugCaptureController> rdcDebugCaptureController;

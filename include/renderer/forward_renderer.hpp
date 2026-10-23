@@ -55,6 +55,9 @@ namespace rmRenderer
         void updateCamera(
             const CameraControlInput &input,
             float deltaTime);
+        void setCameraView(
+            const glm::vec3 &position,
+            const glm::vec3 &target);
         void setCameraMode(Camera::Mode mode);
         Camera::Mode getCameraMode() const { return camera.getMode(); }
 
