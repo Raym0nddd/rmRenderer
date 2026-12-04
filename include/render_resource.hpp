@@ -40,6 +40,9 @@ namespace rmRenderer
     {
         int imageIndex = -1;
         int samplerIndex = -1;
+        glm::vec2 offset{0.0f};
+        glm::vec2 scale{1.0f};
+        float rotation = 0.0f; // KHR_texture_transform, radians; only TEXCOORD_0 is available.
     };
 
     // TODO: Add another material representation only when a non-PBR path is implemented.

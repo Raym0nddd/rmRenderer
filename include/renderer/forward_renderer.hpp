@@ -6,6 +6,9 @@
 #include "render_resource.hpp"
 #include "renderer/anti_aliasing.hpp"
 #include "renderer/ambient_occlusion.hpp"
+#include "renderer/reflections.hpp"
+#include "renderer/passes/sssr_pass.hpp"
+#include "renderer/passes/reflection_composite_pass.hpp"
 #include "renderer/base_renderer.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
 #include "renderer/passes/oit_composite_pass.hpp"
@@ -28,6 +31,9 @@
 #include <cstdint>
 #include <vector>
 #include <string>
+#include <utility>
+
+struct ImDrawData;
 
 namespace rmRenderer
 {
@@ -51,13 +57,15 @@ namespace rmRenderer
         void setup() override;
         void recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex) override;
         void cleanup() override;
+        void setDebugDrawData(ImDrawData *drawData);
 
         void updateCamera(
             const CameraControlInput &input,
             float deltaTime);
         void setCameraView(
             const glm::vec3 &position,
-            const glm::vec3 &target);
+            const glm::vec3 &target,
+            float verticalFov = glm::radians(60.0f));
         void setCameraMode(Camera::Mode mode);
         Camera::Mode getCameraMode() const { return camera.getMode(); }
 
@@ -67,6 +75,12 @@ namespace rmRenderer
             const AmbientOcclusionSettings &settings);
         void setTransparencySettings(
             const TransparencySettings &settings);
+        void setReflectionSettings(const ReflectionSettings &settings);
+        const AntiAliasingSettings &getAntiAliasingSettings() const { return requestedAntiAliasingSettings; }
+        const AmbientOcclusionSettings &getAmbientOcclusionSettings() const { return requestedAmbientOcclusionSettings; }
+        const ReflectionSettings &getActiveReflectionSettings() const { return activeReflectionSettings; }
+        const ReflectionSettings &getReflectionSettings() const { return requestedReflectionSettings; }
+        const std::string &getReflectionFallbackReason() const { return reflectionFallbackReason; }
         const AmbientOcclusionSettings &getActiveAmbientOcclusionSettings() const
         {
             return activeAmbientOcclusionSettings;
@@ -122,7 +136,7 @@ namespace rmRenderer
             vk::ImageLayout oitRevealageLayout = vk::ImageLayout::eUndefined;
             GPUImage linearLdr;
             GPUImage aoDepth;
-            GPUImage aoNormal;
+            GPUImage normalRoughness;
             GPUImage linearDepth;
             GPUImage rawAo;
             GPUImage filteredAo;
@@ -140,16 +154,40 @@ namespace rmRenderer
             vk::ImageLayout linearLdrLayout =
                 vk::ImageLayout::eUndefined;
             vk::ImageLayout aoDepthLayout = vk::ImageLayout::eUndefined;
-            vk::ImageLayout aoNormalLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout normalRoughnessLayout = vk::ImageLayout::eUndefined;
             vk::ImageLayout linearDepthLayout = vk::ImageLayout::eUndefined;
             vk::ImageLayout rawAoLayout = vk::ImageLayout::eUndefined;
             vk::ImageLayout filteredAoLayout = vk::ImageLayout::eUndefined;
+            GPUImage opaqueBase;
+            GPUImage specularResponse;
+            GPUImage depthPyramid;
+            GPUImage rawReflection;
+            GPUImage rayLength;
+            GPUImage reprojectedReflection;
+            GPUImage filteredReflection;
+            std::array<vk::ImageView, DepthNormalPrepass::MaxDepthMipCount> depthPyramidMipViews{};
+            uint32_t depthPyramidMipCount = 0;
+            vk::ImageLayout opaqueBaseLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout specularResponseLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout depthPyramidLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout rawReflectionLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout rayLengthLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout reprojectedReflectionLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout filteredReflectionLayout = vk::ImageLayout::eUndefined;
         };
 
         struct TemporalHistoryTarget
         {
             GPUImage image;
             vk::ImageLayout layout = vk::ImageLayout::eUndefined;
+        };
+
+        struct ReflectionHistoryTarget
+        {
+            GPUImage radiance;
+            GPUImage moments;
+            vk::ImageLayout radianceLayout = vk::ImageLayout::eUndefined;
+            vk::ImageLayout momentsLayout = vk::ImageLayout::eUndefined;
         };
 
         static constexpr vk::Format ForwardColorFormat =
@@ -216,6 +254,17 @@ namespace rmRenderer
         bool usesFxaa() const;
         bool usesTaa() const;
         bool usesAmbientOcclusion() const;
+        bool usesReflections() const;
+        bool usesPrepass() const;
+        bool usesMotion() const;
+        std::pair<ReflectionSettings, std::string> resolveReflectionSettings(
+            const ReflectionSettings &requestedSettings, AntiAliasingMode activeAaMode) const;
+        PassImageBinding recordPrepassAndAmbientOcclusion(vk::CommandBuffer commandBuffer,
+            uint32_t frameIndex, const glm::mat4 &projection);
+        void createReflectionTargets(vk::Extent2D extent);
+        void destroyReflectionTargets();
+        void recordReflections(vk::CommandBuffer commandBuffer, uint32_t frameIndex,
+            const glm::mat4 &projection);
         vk::PipelineStageFlags getImageAvailableWaitStage() const override;
 
         Camera camera;
@@ -239,7 +288,7 @@ namespace rmRenderer
         uint64_t ppllFrameSerial = 0;
         PpllStatistics ppllStatistics{};
         vk::Format oitRevealageFormat = vk::Format::eUndefined;
-        vk::Format aoNormalFormat = vk::Format::eUndefined;
+        vk::Format normalRoughnessFormat = ForwardColorFormat;
         vk::Format reactiveMaskFormat = vk::Format::eUndefined;
 
         IBL ibl;
@@ -266,9 +315,22 @@ namespace rmRenderer
         PpllResolvePass ppllResolvePass;
         DepthNormalPrepass depthNormalPrepass;
         AmbientOcclusionPass ambientOcclusionPass;
+        SssrPass sssrPass;
+        ReflectionCompositePass reflectionCompositePass;
+        ReflectionSettings requestedReflectionSettings{};
+        ReflectionSettings activeReflectionSettings{};
+        std::string reflectionFallbackReason;
+        std::array<ReflectionHistoryTarget, 2> reflectionHistoryTargets{};
+        uint64_t reflectionFrameIndex = 0;
+        uint32_t previousReflectionDepthFrameIndex = 0;
+        bool reflectionHistoryValid = false;
+        glm::mat4 previousReflectionRasterViewProjection{1.0f};
+        glm::mat4 previousReflectionView{1.0f};
         GPUImage whiteAmbientOcclusion;
         vk::ImageLayout whiteAmbientOcclusionLayout = vk::ImageLayout::eUndefined;
         bool passesInitialized = false;
+        ImDrawData *debugDrawData = nullptr;
+        uint64_t debugDrawDataSwapchainGeneration = 0;
 
         IdAllocator::Id createForwardResourceCallbackId =
             IdAllocator::InvalidId;

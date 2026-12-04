@@ -5,7 +5,9 @@
 - 实现状态：Proposed
 - 关联里程碑：近期目标 11
 - 前置条件：App 输入模块、可运行的 `World`、stable entity UUID、World 到 Renderer 的 dirty sync。
-- 当前代码事实：xmake 已声明 `imgui` 和 `imguizmo`，当前 `src/`/`include/` 尚无运行时集成。
+- 当前代码事实：已先行接入独立 [Render Debug 面板](render-debug-panel.md)，由 App 拥有官方 GLFW/Vulkan backend 与最终 swapchain overlay；2026-10-30 本轮编译/运行验收 Pending。它不依赖 World，不代表本文的 Hierarchy/Inspector/Viewport/ImGuizmo 已实现。
+
+本文以下部分仍为完整 Editor 的 Proposed 设计；当前 RenderDebugPanel 生命周期/输入/资源以独立文档为准，未来 Editor 接入需复用或明确接管现有 ImGui context/backend，不能把两个生命周期所有者并行初始化。
 
 ## 目标与非目标
 
@@ -67,7 +69,7 @@ UI pass 应位于 tone mapping 和最终 AA resolve/filter 之后，使文字和
 
 ## 分阶段实现与验证
 
-1. ImGui context/backend + demo window，验证 resize 与 cleanup。
+1. 复用或接管当前 RenderDebugPanel 的 ImGui context/backend，验证完整 Editor 的 resize 与 cleanup。
 2. Hierarchy/Inspector 只读显示 World。
 3. position/rotation 编辑与 dirty sync，固定 entity 的 GPU transform 正确更新。
 4. ImGuizmo、selection outline/状态提示和输入互斥。

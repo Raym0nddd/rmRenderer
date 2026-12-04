@@ -13,8 +13,8 @@ int main(int argc, char **argv)
     App app;
 
     App::AppInitInfo initInfo{
-        .width = 800,
-        .height = 600,
+        .width = 1920,
+        .height = 1080,
         .title = "rmRenderer Vulkan Demo",
     };
 
@@ -75,6 +75,7 @@ int main(int argc, char **argv)
             initInfo.rdcDebugSessionDirectory.filename().string();
     }
 #else
+    // avoid unused parameter warnings
     (void)argc;
     (void)argv;
 #endif

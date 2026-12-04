@@ -11,6 +11,9 @@ build/
 # vscode
 .vscode/
 
+# idea
+.idea/
+
 # RenderDoc local workspace. Docs, tools, and the rdc-cli gitlink are tracked.
 /renderdoc/.venv/
 /renderdoc/build-*/

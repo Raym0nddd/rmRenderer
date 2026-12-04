@@ -5,6 +5,8 @@
 #include "vulkan_manager.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <iterator>
 #include <limits>
 #include <utility>
@@ -25,9 +27,10 @@ namespace
         glm::uvec4 textureIndices1;
         glm::uvec4 textureIndices2;
         glm::uvec4 textureFlags;
+        std::array<glm::vec4, 10> textureTransform;
     };
 
-    static_assert(sizeof(GlobalMaterialTableItem) == 96, "Material table item must match GLSL std430 stride.");
+    static_assert(sizeof(GlobalMaterialTableItem) == 256, "Material table item must match GLSL std430 stride.");
     static_assert(alignof(GlobalMaterialTableItem) == 16, "Material table item must be 16-byte aligned.");
     static_assert(offsetof(GlobalMaterialTableItem, materialFactors) == 16);
     static_assert(offsetof(GlobalMaterialTableItem, textureFlags) == 80);
@@ -584,6 +587,19 @@ namespace rmRenderer
                 static_cast<uint32_t>(material.alphaMode),
                 renderFlags,
                 0u);
+            const std::array textures{material.baseColorTexture, material.metallicRoughnessTexture,
+                material.normalTexture, material.emissiveTexture, material.occlusionTexture};
+            for (uint32_t slot = 0; slot < textures.size(); ++slot)
+            {
+                const Texture &texture = textures[slot];
+                const float cosine = std::cos(texture.rotation);
+                const float sine = std::sin(texture.rotation);
+                // Two affine rows: offset + rotation * scale * uv, matching the Khronos extension.
+                item.textureTransform[slot * 2] = glm::vec4(
+                    cosine * texture.scale.x, -sine * texture.scale.y, texture.offset.x, 0.0f);
+                item.textureTransform[slot * 2 + 1] = glm::vec4(
+                    sine * texture.scale.x, cosine * texture.scale.y, texture.offset.y, 0.0f);
+            }
             materialTable[index] = item;
 
             LOG_MATERIAL_TRACE(

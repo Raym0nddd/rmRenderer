@@ -5,31 +5,8 @@
 #include "math.glsl"
 #include "pbr.glsl"
 
-vec3 GetNormalFromMap(globalMaterialTableEntry material)
-{
-    vec3 N = normalize(inNormal);
-
-    // check if the material does not have a normal map
-    if (!HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_NORMAL))
-    {
-        return N;
-    }
-
-    uint normalMap = nonuniformEXT(material.textureIndices1.x);
-    uint normalMapSampler = nonuniformEXT(material.textureIndices1.y);
-    vec3 tangentNormal = texture(sampler2D(Textures[normalMap], Samplers[normalMapSampler]), inUV).rgb;
-    tangentNormal = tangentNormal * 2.0 - 1.0;
-
-    vec3 T = normalize(inTangent);
-    vec3 B = normalize(inBitangent);
-    if (dot(T, T) < 0.0001 || dot(B, B) < 0.0001)
-    {
-        return N;
-    }
-
-    mat3 TBN = mat3(T, B, N);
-    return normalize(TBN * tangentNormal);
-}
+#include "material_surface.glsl"
+#include "octahedral.glsl"
 
 vec3 EvaluateDirectBRDF(
     vec3 N,
@@ -233,27 +210,18 @@ vec4 SampleForwardBaseColor(globalMaterialTableEntry material)
     {
         uint albedoTextureIndex = nonuniformEXT(material.textureIndices0.x);
         uint albedoSamplerIndex = nonuniformEXT(material.textureIndices0.y);
-        baseColorTexel = texture(sampler2D(Textures[albedoTextureIndex], Samplers[albedoSamplerIndex]), inUV);
+        baseColorTexel = texture(sampler2D(Textures[albedoTextureIndex], Samplers[albedoSamplerIndex]), MaterialTextureUv(material, 0u, inUV));
     }
     return baseColorTexel;
 }
 
 // Return unpremultiplied scene-linear radiance. Each entry point owns its output operation.
-vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
+vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo, out vec3 specularResponse)
 {
-    float roughness = max(material.materialFactors.y, 0.04);
-    float metallic = material.materialFactors.x;
+    vec2 metallicRoughness = SampleMaterialMetallicRoughness(material, inUV);
+    float metallic = metallicRoughness.x;
+    float roughness = metallicRoughness.y;
     float ao = 1.0;
-
-    // metallic-roughness
-    if (HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_METALLIC_ROUGHNESS))
-    {
-        uint metallicRoughnessTextureIndex = nonuniformEXT(material.textureIndices0.z);
-        uint metallicRoughnessSamplerIndex = nonuniformEXT(material.textureIndices0.w);
-        vec4 metallicRoughness = texture(sampler2D(Textures[metallicRoughnessTextureIndex], Samplers[metallicRoughnessSamplerIndex]), inUV);
-        roughness = max(metallicRoughness.g * material.materialFactors.y, 0.04);
-        metallic = metallicRoughness.b * material.materialFactors.x;
-    }
 
     if (HasMaterialTexture(material, MATERIAL_TEXTURE_FLAG_OCCLUSION))
     {
@@ -261,14 +229,21 @@ vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
         uint occlusionSamplerIndex = nonuniformEXT(material.textureIndices2.y);
         float materialOcclusion = texture(
             sampler2D(Textures[occlusionTextureIndex], Samplers[occlusionSamplerIndex]),
-            inUV).r;
+            MaterialTextureUv(material, 4u, inUV)).r;
         ao = mix(1.0, materialOcclusion, clamp(material.materialFactors.z, 0.0, 1.0));
     }
 
-    vec3 N = GetNormalFromMap(material);
-    if (IsMaterialDoubleSided(material) && !gl_FrontFacing)
+    vec3 N;
+    if (USE_SURFACE_CACHE)
     {
-        N = -N;
+        vec4 surface = texelFetch(screenNormalRoughness, ivec2(gl_FragCoord.xy), 0);
+        N = OctDecode(surface.rg);
+        roughness = surface.b;
+    }
+    else
+    {
+        N = SampleMaterialNormal(material, inUV, inPos, inNormal,
+            inTangent, inBitangent, gl_FrontFacing);
     }
     vec3 V = normalize(cameraPos - inPos);
 
@@ -278,7 +253,7 @@ vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
     {
         uint emissiveTextureIndex = nonuniformEXT(material.textureIndices1.z);
         uint emissiveSamplerIndex = nonuniformEXT(material.textureIndices1.w);
-        emissive = texture(sampler2D(Textures[emissiveTextureIndex], Samplers[emissiveSamplerIndex]), inUV).rgb;
+        emissive = texture(sampler2D(Textures[emissiveTextureIndex], Samplers[emissiveSamplerIndex]), MaterialTextureUv(material, 3u, inUV)).rgb;
     }
 
     vec3 F0 = mix(vec3(0.04), albedo.rgb, metallic);
@@ -297,11 +272,16 @@ vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
     float maxPrefilterMip = float(max(iblPrefilterMipLevels, 1u) - 1u);
     vec3 prefilteredColor = textureLod(prefilterMap, R, roughness * maxPrefilterMip).rgb;
     vec2 brdfLUTValue = texture(BRDFLUT, vec2(NdotV, roughness)).rg;
-    vec3 specularIBL = prefilteredColor * (F_IBL * brdfLUTValue.x + brdfLUTValue.y);
+    specularResponse = F_IBL * brdfLUTValue.x + brdfLUTValue.y;
+    vec3 specularIBL = prefilteredColor * specularResponse;
 
     vec2 screenUv = gl_FragCoord.xy / vec2(textureSize(screenAmbientOcclusion, 0));
     float screenAo = texture(screenAmbientOcclusion, screenUv).r;
-    vec3 ambient = kD * diffuseIBL * ao * screenAo + specularIBL;
+    vec3 ambient = kD * diffuseIBL * ao * screenAo;
+    if (!REFLECTIONS_ENABLED)
+    {
+        ambient += specularIBL;
+    }
 
     // Direct lighting
     vec3 Lo = vec3(0.0);
@@ -348,6 +328,12 @@ vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
     }
 
     return ambient + Lo + emissive;
+}
+
+vec3 EvaluateForwardLighting(globalMaterialTableEntry material, vec4 albedo)
+{
+    vec3 unusedResponse;
+    return EvaluateForwardLighting(material, albedo, unusedResponse);
 }
 
 #endif

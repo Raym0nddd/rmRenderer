@@ -6,9 +6,9 @@
 
 ## 先下载哪些
 
-当前默认入口调用 `App::setupTestSceneSponzaHighDetail()`，需要 **Intel Sponza 2022 / Main 的 glTF、BIN、引用贴图，以及 Studio Small 09 的 4K EXR**。具体场景设置见 [高精度 Sponza 场景](../docs/validation/sponza-high-detail-scene.md)。
+当前默认入口调用 `App::setupTestSceneReflections()`，需要 **Damaged Helmet 的 glTF、BIN、引用贴图，以及 Studio Small 09 的 4K EXR**；其余测试几何程序化生成。具体场景设置见 [Reflection 测试场景](../docs/validation/reflection-test-scene.md)。Intel Sponza 2022 / Main 仍供 `setupTestSceneSponzaHighDetail()` 使用。
 
-其他模型按所选测试场景下载即可。Chess 已选作 SSSR showcase；窗帘、Bistro 和 Breakfast Room 是本地储备资源，当前尚未接入场景入口。下载完成不等于加载器已支持其格式。
+其他模型按所选测试场景下载即可。Chess 保留为 SSSR 真实场景对照；窗帘、Bistro 和 Breakfast Room 是本地储备资源，当前尚未接入场景入口。下载完成不等于加载器已支持其格式。
 
 运行时以仓库根目录为工作目录，代码中的 `assets/...` 才能正确解析。解压时检查层级，避免出现 `assets/main_sponza/main_sponza/...` 等重复目录。
 
@@ -19,9 +19,9 @@
 | Studio Small 09 | 默认 IBL 必需 | [Poly Haven](https://polyhaven.com/a/studio_small_09) | `assets/studio_small_09_4k.exr` | 17.68 MiB |
 | AlphaBlendModeTest | `setupTestSceneAlphaBlendMode()` | [Khronos 固定版本](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/90d7ede14c7e280af263824604b427a1ca02cb66/Models/AlphaBlendModeTest) | `assets/AlphaBlendModeTest/` | GLB 2.84 MiB |
 | Sponza Atrium 3 | `setupTestSceneSponzaAtrium()` | [候选原始下载页：Sketchfab](https://sketchfab.com/3d-models/sponza-atrium-3-4a6a731e6b444395b169bda7ce3e24d3)；见来源说明 | `assets/sponza-atrium-3/` | 完整目录约 137.18 MiB；运行所需约 50.28 MiB |
-| Damaged Helmet Source glb | `setupTestSceneSimpleHelmet()` | [Sketchfab / cjsliuj](https://sketchfab.com/3d-models/damaged-helmet-source-glb-fc8449ca5f3f490d83ba6a7ae087ff55) | `assets/damaged_helmet_source_glb/` | 9.38 MiB |
-| Chess | 已选 SSSR showcase，尚未接入 | [AMD FidelityFX SSSR v1.3](https://github.com/GPUOpen-Effects/FidelityFX-SSSR/tree/34dcacd1feefcfab2855b82e76c7d711f2020a75/sample/media/Chess) | `assets/Chess/` | 原始资源 92.19 MiB |
-| Intel Sponza 2022 / Main | 默认场景 `setupTestSceneSponzaHighDetail()` | [Intel 场景页](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html) / [Base Scene 下载](https://cdrdv2.intel.com/v1/dl/getContent/830833) | `assets/main_sponza/` | 完整目录约 6.25 GiB；glTF 子集约 2.02 GiB |
+| Damaged Helmet Source glb | 默认 Reflection 场景及 `setupTestSceneSimpleHelmet()` | [Sketchfab / cjsliuj](https://sketchfab.com/3d-models/damaged-helmet-source-glb-fc8449ca5f3f490d83ba6a7ae087ff55) | `assets/damaged_helmet_source_glb/` | 9.38 MiB |
+| Chess | `setupTestSceneChess()`，SSSR 真实场景对照 | [AMD FidelityFX SSSR v1.3](https://github.com/GPUOpen-Effects/FidelityFX-SSSR/tree/34dcacd1feefcfab2855b82e76c7d711f2020a75/sample/media/Chess) | `assets/Chess/` | 原始资源 92.19 MiB |
+| Intel Sponza 2022 / Main | `setupTestSceneSponzaHighDetail()` | [Intel 场景页](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html) / [Base Scene 下载](https://cdrdv2.intel.com/v1/dl/getContent/830833) | `assets/main_sponza/` | 完整目录约 6.25 GiB；glTF 子集约 2.02 GiB |
 | Intel Sponza / Curtains | Main 的可选窗帘扩展，尚未解压或接入 | [Intel 场景页](https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html) / [Colorful Curtains 下载](https://cdrdv2.intel.com/v1/dl/getContent/726650) | `assets/pkg_a_curtains.zip` | ZIP 750.45 MiB；全部解压约 1.47 GiB |
 | Amazon Lumberyard Bistro v5.2 | 大场景储备，尚未接入 | [NVIDIA ORCA 场景页](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) / [下载入口](https://developer.nvidia.com/bistro) | `assets/Bistro_v5_2/` | 完整目录约 1.60 GiB |
 | Breakfast Room | OBJ 场景储备，尚未接入 | [McGuire Computer Graphics Archive](https://casual-effects.com/data/) 中的 Breakfast Room | `assets/breakfast_room/` | 22.39 MiB |
@@ -147,7 +147,7 @@ assets/main_sponza/
 
 ## 新设备恢复检查
 
-1. 默认启动需恢复 `assets/studio_small_09_4k.exr` 和 Intel Sponza Main 的 glTF、BIN、引用贴图；其他模型按需要下载。
+1. 默认启动需恢复 `assets/studio_small_09_4k.exr` 和 Damaged Helmet 的 glTF、BIN、引用贴图；其他模型按需要下载。
 2. glTF 场景同时保留其外置 BIN 和全部被引用贴图，不要只复制 `.gltf`。
 3. 检查解压层级、文件名大小写和上述入口；资源 URI 在其他平台上可能区分大小写。
 4. Chess 使用 Git LFS 获取真实文件；不要使用指针代替资源。

@@ -22,7 +22,7 @@ float SampleMaterialCoverage(
         uint samplerIndex = nonuniformEXT(material.textureIndices0.y);
         textureAlpha = texture(
             sampler2D(Textures[textureIndex], Samplers[samplerIndex]),
-            uv).a;
+            MaterialTextureUv(material, 0u, uv)).a;
     }
 
     return ComputeMaterialCoverage(material, textureAlpha);

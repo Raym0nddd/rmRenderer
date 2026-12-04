@@ -56,8 +56,8 @@ void main()
         biasedCenterDepth,
         ao.inverseProjection);
     vec3 viewDirection = normalize(-centerPosition);
-    // DepthNormalPrepass guarantees that encoded normals face the camera.
-    vec3 normal = OctDecode(textureLod(encodedNormalTexture, uv, 0.0).rg);
+    // The shared cache stores world-space shading normals, including normal maps and double-sided orientation.
+    vec3 normal = normalize(mat3(ao.view) * OctDecode(textureLod(encodedNormalTexture, uv, 0.0).rg));
     float radius = ao.params.x;
     float projectedRadius = radius * abs(ao.projection[1][1]) * ao.viewport.y /
         max(2.0 * biasedCenterDepth, 1e-4);

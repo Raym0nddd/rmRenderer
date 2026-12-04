@@ -3,7 +3,9 @@
 #include "render_scene.hpp"
 #include "renderer/pipeline/graphics_pipeline.hpp"
 #include "renderer/scene_draw_list.hpp"
+#include "renderer/passes/pass_resource_binding.hpp"
 
+#include <array>
 #include <span>
 #include <vector>
 
@@ -12,6 +14,18 @@ namespace rmRenderer
     class DepthNormalPrepass
     {
     public:
+        static constexpr uint32_t MaxDepthMipCount = 16;
+
+        struct DepthPyramidRecordInfo
+        {
+            vk::CommandBuffer commandBuffer = nullptr;
+            uint32_t frameIndex = 0;
+            PassImageBinding sourceDepth;
+            PassImageBinding pyramid;
+            std::array<vk::ImageView, MaxDepthMipCount> mipViews{};
+            uint32_t mipCount = 0;
+        };
+
         struct SetupInfo
         {
             vk::Device device = nullptr;
@@ -38,6 +52,7 @@ namespace rmRenderer
             const glm::mat4 &view,
             const glm::mat4 &projection);
         void record(const RecordInfo &recordInfo);
+        void recordDepthPyramid(const DepthPyramidRecordInfo &recordInfo);
         void cleanup();
 
     private:
@@ -73,6 +88,7 @@ namespace rmRenderer
             vk::PipelineLayout pipelineLayout,
             const SceneDrawBucket &drawBucket);
         void createPipelines();
+        void createDepthPyramidResources();
         void createPipeline(
             bool masked,
             GraphicsPipeline &outPipeline,
@@ -89,5 +105,11 @@ namespace rmRenderer
         vk::DescriptorPool descriptorPool = nullptr;
         GraphicsPipeline opaquePipeline;
         GraphicsPipeline maskPipeline;
+        vk::Sampler depthSampler = nullptr;
+        vk::DescriptorPool depthPyramidPool = nullptr;
+        vk::DescriptorSetLayout depthPyramidSetLayout = nullptr;
+        vk::PipelineLayout depthPyramidLayout = nullptr;
+        vk::Pipeline depthPyramidPipeline = nullptr;
+        std::vector<std::array<vk::DescriptorSet, MaxDepthMipCount>> depthPyramidSets;
     };
 } // namespace rmRenderer

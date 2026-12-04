@@ -8,6 +8,7 @@
 
 #include "renderer/anti_aliasing.hpp"
 #include "renderer/forward_renderer.hpp"
+#include "debug/render_debug_panel.hpp"
 #if RMRENDERER_ENABLE_RDC_DEBUG
 #include "debug/rdc_debug_capture_controller.hpp"
 #endif
@@ -52,11 +53,13 @@ namespace rmRenderer
 
             // Initialize application-owned render resources before creating the renderer.
             if (!initLighting() ||
-                !setupTestSceneSponzaHighDetail() ||
+                !setupTestSceneReflections() ||
                 !initRenderer())
             {
                 throw std::runtime_error("Failed to initialize test scene or renderer resources.");
             }
+            renderDebugPanel = std::make_unique<RenderDebugPanel>();
+            renderDebugPanel->setup();
         }
         catch (const std::exception &e)
         {
@@ -82,7 +85,12 @@ namespace rmRenderer
                 inputSystem.beginFrame();
                 glfwPollEvents();
                 const InputState &inputState = inputSystem.publishFrame();
+                // Draw data belongs to this CPU frame; clear the prior frame before NewFrame invalidates it.
+                renderer->setDebugDrawData(nullptr);
+                renderDebugPanel->beginFrame();
+                renderDebugPanel->drawSettings(*renderer);
                 processInput(inputState, deltaTime);
+                renderer->setDebugDrawData(renderDebugPanel->endFrame());
 #if RMRENDERER_ENABLE_RDC_DEBUG
                 if (rdcDebugCaptureController)
                 {
@@ -143,6 +151,7 @@ namespace rmRenderer
 #else
                 renderer->drawFrame();
 #endif
+                renderer->setDebugDrawData(nullptr);
             }
         }
         catch (const std::exception &e)
@@ -163,10 +172,14 @@ namespace rmRenderer
         });
         forwardRenderer->setAmbientOcclusionSettings({
             .mode = AmbientOcclusionMode::Gtao,
+            .gtao = {.radius = 0.1f},
         });
+        // Each scene supplies ray distances and tolerances in its own world units.
+        forwardRenderer->setReflectionSettings(initialReflectionSettings);
         forwardRenderer->setup();
-        forwardRenderer->setCameraView(initialCameraPosition, initialCameraTarget);
-        LOG_INFO("Transparency: T Sorted/WBOIT/PPLL, P reverse order, O enabled, B base-color validation, V OIT debug. WBOIT: U weight. PPLL: K sort 64/16, J pool 256/1 MiB, L inspected layer, R completed statistics. MSAA: 2=4x, Shift+2=2x.");
+        forwardRenderer->setCameraView(initialCameraPosition, initialCameraTarget, initialCameraVerticalFov);
+
+        LOG_INFO("Render settings are available in the Render Debug panel. C changes camera mode; F11 captures RenderDoc in RDC builds.");
         renderer = std::move(forwardRenderer);
         return true;
     }
@@ -186,160 +199,15 @@ namespace rmRenderer
             return;
         }
 
-        if (inputState.isKeyPressed(GLFW_KEY_C))
+        const bool captureKeyboard = renderDebugPanel && renderDebugPanel->wantsKeyboard();
+        const bool captureMouse = renderDebugPanel && renderDebugPanel->wantsMouse();
+        if (!captureKeyboard && inputState.isKeyPressed(GLFW_KEY_C))
         {
             const Camera::Mode nextMode =
                 renderer->getCameraMode() == Camera::Mode::Free
                     ? Camera::Mode::Orbit
                     : Camera::Mode::Free;
             renderer->setCameraMode(nextMode);
-        }
-
-        const AntiAliasingMode activeAntiAliasingMode =
-            renderer->getActiveAntiAliasingSettings().mode;
-        AntiAliasingMode requestedAntiAliasingMode =
-            activeAntiAliasingMode;
-        if (inputState.isKeyPressed(GLFW_KEY_1))
-        {
-            requestedAntiAliasingMode = AntiAliasingMode::None;
-        }
-        else if (inputState.isKeyPressed(GLFW_KEY_2))
-        {
-            requestedAntiAliasingMode = AntiAliasingMode::Msaa;
-        }
-        else if (inputState.isKeyPressed(GLFW_KEY_3))
-        {
-            requestedAntiAliasingMode = AntiAliasingMode::Fxaa;
-        }
-        else if (inputState.isKeyPressed(GLFW_KEY_4))
-        {
-            requestedAntiAliasingMode = AntiAliasingMode::Taa;
-        }
-
-        const vk::SampleCountFlagBits requestedMsaaSamples =
-            inputState.isKeyDown(GLFW_KEY_LEFT_SHIFT) || inputState.isKeyDown(GLFW_KEY_RIGHT_SHIFT)
-                ? vk::SampleCountFlagBits::e2 : vk::SampleCountFlagBits::e4;
-        const bool msaaSampleChange = inputState.isKeyPressed(GLFW_KEY_2) &&
-            renderer->getActiveAntiAliasingSettings().msaaSamples != requestedMsaaSamples;
-        // Ignore repeated selection so it does not rebuild AA resources or log.
-        if (requestedAntiAliasingMode != activeAntiAliasingMode || msaaSampleChange)
-        {
-            renderer->setAntiAliasingSettings({
-                .mode = requestedAntiAliasingMode,
-                .msaaSamples = requestedMsaaSamples,
-            });
-        }
-
-        TransparencySettings transparency = renderer->getTransparencySettings();
-        if (inputState.isKeyPressed(GLFW_KEY_T))
-        {
-            transparency.mode = static_cast<TransparencyMode>(
-                (static_cast<uint32_t>(transparency.mode) + 1u) % 3u);
-        }
-        const bool wboitDebugActive =
-            transparency.mode == TransparencyMode::WeightedBlendedOit &&
-            renderer->getActiveTransparencySettings().mode == TransparencyMode::WeightedBlendedOit;
-        if (wboitDebugActive)
-        {
-            if (inputState.isKeyPressed(GLFW_KEY_V))
-            {
-                transparency.debugView = static_cast<WboitDebugView>(
-                    (static_cast<uint32_t>(transparency.debugView) + 1u) %
-                    static_cast<uint32_t>(WboitDebugView::Count));
-            }
-            if (inputState.isKeyPressed(GLFW_KEY_U))
-            {
-                transparency.wboit.weightMode = transparency.wboit.weightMode == WboitWeightMode::Uniform
-                    ? WboitWeightMode::DepthWeighted : WboitWeightMode::Uniform;
-            }
-        }
-        if (inputState.isKeyPressed(GLFW_KEY_B))
-        {
-            transparency.useBaseColorForValidation = !transparency.useBaseColorForValidation;
-        }
-        const bool ppllDebugActive = transparency.mode == TransparencyMode::PerPixelLinkedList &&
-            renderer->getActiveTransparencySettings().mode == TransparencyMode::PerPixelLinkedList;
-        // Capacity controls remain usable when requested PPLL fell back after allocation failure.
-        if (transparency.mode == TransparencyMode::PerPixelLinkedList)
-        {
-            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_V))
-            {
-                transparency.ppll.debugView = static_cast<PpllDebugView>(
-                    (static_cast<uint32_t>(transparency.ppll.debugView) + 1u) % static_cast<uint32_t>(PpllDebugView::Count));
-            }
-            if (inputState.isKeyPressed(GLFW_KEY_K))
-            {
-                transparency.ppll.maxSortedFragments = transparency.ppll.maxSortedFragments == 64 ? 16 : 64;
-            }
-            if (inputState.isKeyPressed(GLFW_KEY_J))
-            {
-                transparency.ppll.poolBudgetMiB = transparency.ppll.poolBudgetMiB == 256 ? 1 : 256;
-            }
-            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_L))
-            {
-                transparency.ppll.inspectedLayer = (transparency.ppll.inspectedLayer + 1u) % transparency.ppll.maxSortedFragments;
-            }
-            if (ppllDebugActive && inputState.isKeyPressed(GLFW_KEY_R))
-            {
-                const PpllStatistics &stats = renderer->getPpllStatistics();
-                const PpllCounters &c = stats.counters;
-                LOG_INFO("PPLL completed serial {}: {}; nodes={}/{}, attempts={}, maxChain={}, poolFragments={}, poolPixels={}, sortPixels={}, traversalPixels={}, badLinks={}, badValues={}.",
-                    stats.frameSerial, !stats.available ? "Pending" : (!stats.referenceOutput ? "DiagnosticOrDisabledOutput" :
-                        (stats.isReferenceValid() ? "ValidWithinSamplingModel" : "Invalid")),
-                    std::min(c.allocatedNodes, stats.nodeCapacity), stats.nodeCapacity,
-                    c.allocatedNodes, c.maxChainLength, c.poolOverflowFragments,
-                    c.poolOverflowPixels, c.sortOverflowPixels, c.traversalOverflowPixels, c.invalidLinkPixels, c.invalidValuePixels);
-            }
-        }
-        if (inputState.isKeyPressed(GLFW_KEY_P))
-        {
-            transparency.submissionOrder = transparency.submissionOrder == TransparentSubmissionOrder::Scene
-                ? TransparentSubmissionOrder::ReverseScene : TransparentSubmissionOrder::Scene;
-        }
-        if (inputState.isKeyPressed(GLFW_KEY_O))
-        {
-            transparency.enabled = !transparency.enabled;
-        }
-        if (transparency != renderer->getTransparencySettings())
-        {
-            renderer->setTransparencySettings(transparency);
-            if (renderer->getActiveTransparencySettings().mode == TransparencyMode::WeightedBlendedOit)
-            {
-                LOG_INFO("Transparency requested=WBOIT, active=WBOIT, enabled={}, view={}, order={}, weight={}, baseColor={}; fallback={}",
-                    transparency.enabled, static_cast<uint32_t>(transparency.debugView),
-                    static_cast<uint32_t>(transparency.submissionOrder),
-                    static_cast<uint32_t>(transparency.wboit.weightMode),
-                    transparency.useBaseColorForValidation, renderer->getTransparencyFallbackReason());
-            }
-            else
-            {
-                LOG_INFO("Transparency requested={}, active={}, enabled={}, order={}, baseColor={}, PPLL capacity={}, sort={}, poolBudgetMiB={}, view={}; fallback={}",
-                    getTransparencyModeName(transparency.mode),
-                    getTransparencyModeName(renderer->getActiveTransparencySettings().mode),
-                    transparency.enabled, static_cast<uint32_t>(transparency.submissionOrder),
-                    transparency.useBaseColorForValidation, renderer->getPpllNodeCapacity(),
-                    transparency.ppll.maxSortedFragments, transparency.ppll.poolBudgetMiB,
-                    static_cast<uint32_t>(transparency.ppll.debugView), renderer->getTransparencyFallbackReason());
-            }
-        }
-
-        if (inputState.isKeyPressed(GLFW_KEY_G))
-        {
-            AmbientOcclusionSettings settings =
-                renderer->getActiveAmbientOcclusionSettings();
-            switch (settings.mode)
-            {
-            case AmbientOcclusionMode::None:
-                settings.mode = AmbientOcclusionMode::Ssao;
-                break;
-            case AmbientOcclusionMode::Ssao:
-                settings.mode = AmbientOcclusionMode::Gtao;
-                break;
-            case AmbientOcclusionMode::Gtao:
-                settings.mode = AmbientOcclusionMode::None;
-                break;
-            }
-            renderer->setAmbientOcclusionSettings(settings);
         }
 
 #if RMRENDERER_ENABLE_RDC_DEBUG
@@ -354,39 +222,38 @@ namespace rmRenderer
             inputState.isMouseButtonDown(GLFW_MOUSE_BUTTON_LEFT);
         const bool secondaryMouseDown =
             inputState.isMouseButtonDown(GLFW_MOUSE_BUTTON_RIGHT);
-        const bool shouldCaptureCursor =
-            cameraMode == Camera::Mode::Free
-                ? secondaryMouseDown
-                : primaryMouseDown || secondaryMouseDown;
+        const bool shouldCaptureCursor = !captureMouse &&
+            (cameraMode == Camera::Mode::Free ? secondaryMouseDown : primaryMouseDown || secondaryMouseDown);
         const bool captureChanged =
             inputSystem.setCursorCaptured(shouldCaptureCursor);
 
         CameraControlInput cameraInput{};
-        cameraInput.movement.x =
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_D)) -
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_A));
-        cameraInput.movement.y =
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_Q)) -
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_E));
-        cameraInput.movement.z =
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_W)) -
-            static_cast<float>(inputState.isKeyDown(GLFW_KEY_S));
-        cameraInput.fastMove =
-            inputState.isKeyDown(GLFW_KEY_LEFT_SHIFT) ||
-            inputState.isKeyDown(GLFW_KEY_RIGHT_SHIFT);
-        cameraInput.pointerDelta = captureChanged
-            ? glm::vec2(0.0f)
-            : glm::vec2(
-                  static_cast<float>(inputState.cursorDelta.x),
-                  -static_cast<float>(inputState.cursorDelta.y));
+        if (!captureKeyboard)
+        {
+            cameraInput.movement.x =
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_D)) -
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_A));
+            cameraInput.movement.y =
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_Q)) -
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_E));
+            cameraInput.movement.z =
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_W)) -
+                static_cast<float>(inputState.isKeyDown(GLFW_KEY_S));
+            cameraInput.fastMove =
+                inputState.isKeyDown(GLFW_KEY_LEFT_SHIFT) ||
+                inputState.isKeyDown(GLFW_KEY_RIGHT_SHIFT);
+        }
+        cameraInput.pointerDelta = captureChanged || captureMouse
+                                       ? glm::vec2(0.0f)
+                                       : glm::vec2(
+                                             static_cast<float>(inputState.cursorDelta.x),
+                                             -static_cast<float>(inputState.cursorDelta.y));
         cameraInput.zoomDelta =
-            static_cast<float>(inputState.scrollDelta.y);
-        cameraInput.rotateView =
-            cameraMode == Camera::Mode::Free
-                ? secondaryMouseDown
-                : primaryMouseDown;
+            captureMouse ? 0.0f : static_cast<float>(inputState.scrollDelta.y);
+        cameraInput.rotateView = !captureMouse &&
+            (cameraMode == Camera::Mode::Free ? secondaryMouseDown : primaryMouseDown);
         cameraInput.panView =
-            cameraMode == Camera::Mode::Orbit && secondaryMouseDown;
+            !captureMouse && cameraMode == Camera::Mode::Orbit && secondaryMouseDown;
 
         renderer->updateCamera(cameraInput, deltaTime);
     }
@@ -473,6 +340,15 @@ namespace rmRenderer
 
     bool App::cleanup()
     {
+        if (renderDebugPanel)
+        {
+            if (renderer)
+            {
+                renderer->setDebugDrawData(nullptr);
+            }
+            renderDebugPanel->cleanup();
+            renderDebugPanel.reset();
+        }
         if (renderer)
         {
             renderer->cleanup();

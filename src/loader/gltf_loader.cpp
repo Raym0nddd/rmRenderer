@@ -11,6 +11,7 @@
 #include "macro.hpp"
 
 #include <tiny_gltf.h>
+#include <cmath>
 #include <utility>
 
 namespace rmRenderer::GltfLoader
@@ -427,6 +428,91 @@ namespace rmRenderer::GltfLoader
         }
     }
 
+    template <typename TextureInfo>
+    static bool loadGltfTextureBinding(const tinygltf::Model &model,
+        const TextureInfo &info, Texture &texture)
+    {
+        texture = {};
+        if (info.index < 0)
+        {
+            return true;
+        }
+        if (static_cast<size_t>(info.index) >= model.textures.size())
+        {
+            LOG_ERROR("glTF texture index {} is out of range.", info.index);
+            return false;
+        }
+        int texCoord = info.texCoord;
+        const auto extension = info.extensions.find("KHR_texture_transform");
+        if (extension != info.extensions.end())
+        {
+            const tinygltf::Value &transform = extension->second;
+            if (!transform.IsObject())
+            {
+                LOG_ERROR("KHR_texture_transform must be an object.");
+                return false;
+            }
+            const auto readVec2 = [&](const char *name, glm::vec2 &value)
+            {
+                if (!transform.Has(name))
+                {
+                    return true;
+                }
+
+                const auto &field = transform.Get(name);
+                if (!field.IsArray() || field.ArrayLen() != 2 ||
+                    !field.Get(0).IsNumber() || !field.Get(1).IsNumber())
+                {
+                    return false;
+                }
+
+                value = glm::vec2(field.Get(0).GetNumberAsDouble(), field.Get(1).GetNumberAsDouble());
+                return std::isfinite(value.x) && std::isfinite(value.y);
+            };
+
+            if (!readVec2("offset", texture.offset) || !readVec2("scale", texture.scale))
+            {
+                LOG_ERROR("KHR_texture_transform offset/scale must contain two finite numbers.");
+                return false;
+            }
+            if (transform.Has("rotation"))
+            {
+                const auto &field = transform.Get("rotation");
+                if (!field.IsNumber())
+                {
+                    LOG_ERROR("KHR_texture_transform rotation must be numeric.");
+                    return false;
+                }
+                texture.rotation = static_cast<float>(field.GetNumberAsDouble());
+                if (!std::isfinite(texture.rotation))
+                {
+                    LOG_ERROR("KHR_texture_transform rotation must be finite.");
+                    return false;
+                }
+            }
+            if (transform.Has("texCoord"))
+            {
+                const auto &field = transform.Get("texCoord");
+                if (!field.IsInt())
+                {
+                    LOG_ERROR("KHR_texture_transform texCoord must be an integer.");
+                    return false;
+                }
+                texCoord = field.GetNumberAsInt();
+            }
+        }
+        if (texCoord != 0)  // TODO support TEXCOORD_1, TEXCOORD_2, etc. if needed
+        {
+            LOG_ERROR("glTF texture {} requests TEXCOORD_{}; this renderer currently supports TEXCOORD_0.",
+                info.index, texCoord);
+            return false;
+        }
+        
+        texture.imageIndex = model.textures[info.index].source;
+        texture.samplerIndex = model.textures[info.index].sampler;
+        return true;
+    }
+
     static bool loadGltfPbrMaterial(
         const tinygltf::Model &model,
         const tinygltf::Material &gltfMaterial,
@@ -472,34 +558,14 @@ namespace rmRenderer::GltfLoader
             outMaterial.alphaMode = rmRenderer::MaterialAlphaMode::Opaque;
         }
 
-        if (gltfMaterial.pbrMetallicRoughness.baseColorTexture.index >= 0)
+        if (!loadGltfTextureBinding(model, gltfMaterial.pbrMetallicRoughness.baseColorTexture, outMaterial.baseColorTexture) ||
+            !loadGltfTextureBinding(model, gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture, outMaterial.metallicRoughnessTexture) ||
+            !loadGltfTextureBinding(model, gltfMaterial.normalTexture, outMaterial.normalTexture) ||
+            !loadGltfTextureBinding(model, gltfMaterial.emissiveTexture, outMaterial.emissiveTexture) ||
+            !loadGltfTextureBinding(model, gltfMaterial.occlusionTexture, outMaterial.occlusionTexture))
         {
-            outMaterial.baseColorTexture.imageIndex = model.textures[gltfMaterial.pbrMetallicRoughness.baseColorTexture.index].source;
-            outMaterial.baseColorTexture.samplerIndex = model.textures[gltfMaterial.pbrMetallicRoughness.baseColorTexture.index].sampler;
-        }
-
-        if (gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index >= 0)
-        {
-            outMaterial.metallicRoughnessTexture.imageIndex = model.textures[gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index].source;
-            outMaterial.metallicRoughnessTexture.samplerIndex = model.textures[gltfMaterial.pbrMetallicRoughness.metallicRoughnessTexture.index].sampler;
-        }
-
-        if (gltfMaterial.normalTexture.index >= 0)
-        {
-            outMaterial.normalTexture.imageIndex = model.textures[gltfMaterial.normalTexture.index].source;
-            outMaterial.normalTexture.samplerIndex = model.textures[gltfMaterial.normalTexture.index].sampler;
-        }
-
-        if (gltfMaterial.emissiveTexture.index >= 0)
-        {
-            outMaterial.emissiveTexture.imageIndex = model.textures[gltfMaterial.emissiveTexture.index].source;
-            outMaterial.emissiveTexture.samplerIndex = model.textures[gltfMaterial.emissiveTexture.index].sampler;
-        }
-
-        if (gltfMaterial.occlusionTexture.index >= 0)
-        {
-            outMaterial.occlusionTexture.imageIndex = model.textures[gltfMaterial.occlusionTexture.index].source;
-            outMaterial.occlusionTexture.samplerIndex = model.textures[gltfMaterial.occlusionTexture.index].sampler;
+            LOG_ERROR("Failed to load texture bindings for glTF material '{}'.", gltfMaterial.name);
+            return false;
         }
 
         LOG_MATERIAL_TRACE(
@@ -584,10 +650,11 @@ namespace rmRenderer::GltfLoader
         for (const auto &gltfMaterial : model.materials)
         {
             rmRenderer::PBRMaterial material;
-            if (loadGltfPbrMaterial(model, gltfMaterial, material))
+            if (!loadGltfPbrMaterial(model, gltfMaterial, material))
             {
-                outAssetData.materials.push_back(material);
+                return false;
             }
+            outAssetData.materials.push_back(material);
         }
 
         // 2. Process Meshes

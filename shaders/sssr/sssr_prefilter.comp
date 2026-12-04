@@ -1,0 +1,48 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+#include "sssr_resources.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (!ReflectionPixelValid(pixel))
+    {
+        return;
+    }
+    vec4 centerSurface = texelFetch(surfaceTexture, pixel, 0);
+    vec4 center = texelFetch(rawReflection, pixel, 0);
+    if (centerSurface.a < 0.5 || centerSurface.b < 0.06 || reflectionData.frameParams.y != 3u)
+    {
+        imageStore(radianceOutput, pixel, center);
+        return;
+    }
+    vec2 uv = (vec2(pixel) + 0.5) * reflectionData.viewport.zw;
+    float centerDepth = -ReflectionViewPosition(uv, texelFetch(depthTexture, pixel, 0).r).z;
+    vec3 normal = OctDecode(centerSurface.rg);
+    vec4 sum = vec4(0.0);
+    float total = 0.0;
+    for (int y = -2; y <= 2; ++y)
+    {
+        for (int x = -2; x <= 2; ++x)
+        {
+            ivec2 p = clamp(pixel + ivec2(x, y), ivec2(0), ivec2(reflectionData.viewport.xy) - 1);
+            vec4 surface = texelFetch(surfaceTexture, p, 0);
+            if (surface.a < 0.5)
+            {
+                continue;
+            }
+            vec2 sampleUv = (vec2(p) + 0.5) * reflectionData.viewport.zw;
+            float depth = -ReflectionViewPosition(sampleUv, texelFetch(depthTexture, p, 0).r).z;
+            float weight = exp(-0.5 * float(x * x + y * y)) *
+                exp(-abs(depth - centerDepth) / max(0.01, centerDepth * 0.01)) *
+                pow(max(dot(normal, OctDecode(surface.rg)), 0.0), 32.0) *
+                exp(-abs(surface.b - centerSurface.b) * 32.0);
+            sum += texelFetch(rawReflection, p, 0) * weight;
+            total += weight;
+        }
+    }
+    // Confidence and premultiplied radiance share weights; zero-confidence misses stay valid inputs.
+    imageStore(radianceOutput, pixel, total > 0.0 ? sum / total : center);
+}

@@ -1,0 +1,31 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+#include "sssr_resources.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (!ReflectionPixelValid(pixel))
+    {
+        return;
+    }
+    vec4 history;
+    vec4 moments;
+    ReprojectReflection(pixel, history, moments);
+    vec4 low = vec4(1e20);
+    vec4 high = vec4(-1e20);
+    ivec2 size = ivec2(reflectionData.viewport.xy);
+    // Clamp the history to the min/max of the 3x3 neighborhood in the current frame. 
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            vec4 value = texelFetch(rawReflection, clamp(pixel + ivec2(x, y), ivec2(0), size - 1), 0);
+            low = min(low, value);
+            high = max(high, value);
+        }
+    }
+    imageStore(radianceOutput, pixel, clamp(history, low, high));
+}

@@ -10,6 +10,7 @@
 #include "render_scene.hpp"
 #include "light/lighting_resources.hpp"
 #include "light/shadow_resources.hpp"
+#include "renderer/reflections.hpp"
 
 #include <memory>
 #if RMRENDERER_ENABLE_RDC_DEBUG
@@ -21,6 +22,7 @@
 namespace rmRenderer
 {
     class ForwardRenderer;
+    class RenderDebugPanel;
 #if RMRENDERER_ENABLE_RDC_DEBUG
     class RdcDebugCaptureController;
 #endif
@@ -86,6 +88,8 @@ namespace rmRenderer
         bool setupTestSceneSponzaHighDetail();
         bool setupTestSceneSimpleHelmet();
         bool setupTestSceneTransparencyShowcase();
+        bool setupTestSceneChess();
+        bool setupTestSceneReflections();
 
         bool isWindowInitialized = false;
         bool isInputInitialized = false;
@@ -105,7 +109,14 @@ namespace rmRenderer
         ShadowResources shadowResources;
         glm::vec3 initialCameraPosition{0.0f, 5.0f, 18.0f};
         glm::vec3 initialCameraTarget{0.0f, 4.0f, 0.0f};
+        float initialCameraVerticalFov = glm::radians(60.0f);
+        ReflectionSettings initialReflectionSettings{
+            .maxDistance = 4.0f,
+            .thickness = 0.015f,
+            .normalBias = 0.0015f,
+        };
         std::unique_ptr<ForwardRenderer> renderer;
+        std::unique_ptr<RenderDebugPanel> renderDebugPanel;
 #if RMRENDERER_ENABLE_RDC_DEBUG
         std::unique_ptr<RdcDebugCaptureController> rdcDebugCaptureController;
         uint64_t rdcDebugApplicationFrameIndex = 0;

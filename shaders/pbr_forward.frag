@@ -8,6 +8,7 @@
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAuxiliary;
+layout(location = 2) out vec4 outSpecularResponse;
 
 void WriteWeightedOutput(vec3 color, float alpha)
 {
@@ -37,13 +38,14 @@ void main()
     // Base-color validation bypasses lighting only for transparent rendering domains.
     bool useBaseColor = RENDER_DOMAIN >= RENDER_DOMAIN_BLEND && (debugFlags & 2u) != 0u;
     vec3 color;
+    vec3 specularResponse = vec3(0.0);
     if (useBaseColor)
     {
         color = albedo.rgb;
     }
     else
     {
-        color = EvaluateForwardLighting(material, albedo);
+        color = EvaluateForwardLighting(material, albedo, specularResponse);
     }
 
     // Transparent paths write premultiplied radiance or weighted accumulation plus coverage.
@@ -60,6 +62,7 @@ void main()
     }
 
     // Opaque and Mask output HDR plus screen-space motion for temporal reconstruction.
+    outSpecularResponse = vec4(specularResponse, 1.0);
     outColor = vec4(color, 1.0);
     outAuxiliary = vec4(0.0);
     if (inCurrentClip.w > 0.0 && inPreviousClip.w > 0.0)

@@ -12,10 +12,12 @@ const uint MAX_SAMPLERS = 32u;
 
 layout(constant_id = 0) const uint MASKED_PASS = 0u;
 
-layout(location = 0) in vec3 inViewNormal;
-layout(location = 1) in vec3 inViewPosition;
+layout(location = 0) centroid in vec3 inNormal;
+layout(location = 1) centroid in vec3 inTangent;
 layout(location = 2) in vec2 inTexCoord;
-layout(location = 0) out vec2 outEncodedNormal;
+layout(location = 3) centroid in vec3 inBitangent;
+layout(location = 4) centroid in vec3 inWorldPosition;
+layout(location = 0) out vec4 outNormalRoughness;
 
 layout(push_constant) uniform RenderablePushConstants
 {
@@ -31,23 +33,21 @@ layout(set = 1, binding = 1) uniform texture2D Textures[MAX_TEXTURES];
 layout(set = 1, binding = 2) uniform sampler Samplers[MAX_SAMPLERS];
 
 #include "common/material_alpha.glsl"
+#include "common/material_surface.glsl"
 
 void main()
 {
+    globalMaterialTableEntry material = materials[pushConstants.materialIndex];
     if (MASKED_PASS != 0u)
     {
-        globalMaterialTableEntry material = materials[pushConstants.materialIndex];
         if (IsMaterialMaskedFragmentDiscarded(material, inTexCoord))
         {
             discard;
         }
     }
 
-    vec3 normal = normalize(inViewNormal);
-    vec3 viewDirection = normalize(-inViewPosition);
-    if (dot(normal, viewDirection) < 0.0)
-    {
-        normal = -normal;
-    }
-    outEncodedNormal = OctEncode(normal);
+    vec3 normal = SampleMaterialNormal(material, inTexCoord, inWorldPosition, inNormal,
+        inTangent, inBitangent, gl_FrontFacing);
+    float roughness = SampleMaterialMetallicRoughness(material, inTexCoord).y;
+    outNormalRoughness = vec4(OctEncode(normal), roughness, 1.0);
 }

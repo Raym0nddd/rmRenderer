@@ -31,10 +31,14 @@ namespace rmRenderer
         void cleanup();
         void waitIdle();
         GLFWwindow *getWindow() const { return window; }
-#if RMRENDERER_ENABLE_RDC_DEBUG
         vk::Instance getVkInstance() const { return instance; }
         uint64_t getSwapchainGeneration() const { return swapchainGeneration; }
-#endif
+        vk::PhysicalDevice getPhysicalDevice() const { return physicalDevice; }
+        uint32_t getApiVersion() const { return vkApiVersion; }
+        uint32_t getGraphicsQueueFamilyIndex() const
+        {
+            return selectedQueueFamilies.graphicsFamily.value();
+        }
         vk::Device getDevice() const { return device; }
         VmaAllocator getAllocator() const { return allocator; }
         vk::CommandPool getCommandPool() const { return commandPool; }
@@ -150,9 +154,7 @@ namespace rmRenderer
         vk::ColorSpaceKHR swapchainColorSpace =
             vk::ColorSpaceKHR::eSrgbNonlinear;
         vk::Extent2D swapchainExtent;
-#if RMRENDERER_ENABLE_RDC_DEBUG
         uint64_t swapchainGeneration = 0;
-#endif
 
         // command buffer pool
         // TODO: Reconsider command-pool ownership when submission ownership is split.
@@ -185,6 +187,8 @@ namespace rmRenderer
                 return graphicsFamily.has_value() && presentFamily.has_value() && transferFamily.has_value();
             }
         };
+        QueueFamilyIndices selectedQueueFamilies;
+
         struct SwapchainSupportDetails
         {
             vk::SurfaceCapabilitiesKHR capabilities;

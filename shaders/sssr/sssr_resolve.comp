@@ -1,0 +1,34 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+#include "sssr_resources.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (!ReflectionPixelValid(pixel))
+    {
+        return;
+    }
+    vec4 current = texelFetch(filteredReflection, pixel, 0);
+    vec4 history;
+    vec4 oldMoments;
+    bool valid = ReprojectReflection(pixel, history, oldMoments);
+    history = texelFetch(reprojectedReflection, pixel, 0);
+    float count = valid ? min(oldMoments.z + 1.0, 32.0) : 1.0;
+    float weight = valid ? min(reflectionData.denoiseParams.x, (count - 1.0) / count) : 0.0;
+    // Changes in hit coverage should respond quickly instead of retaining a disappearing reflection.
+    weight *= 1.0 - clamp(abs(current.a - history.a) * 2.0, 0.0, 1.0);
+    float luminance = ReflectionLogLuminance(current.rgb);
+    float variance = max(oldMoments.y - oldMoments.x * oldMoments.x, 0.0);
+    float difference = abs(luminance - oldMoments.x);
+    if (valid && difference > 2.0 * sqrt(variance + 0.01))
+    {
+        weight *= 0.5;
+    }
+    vec4 result = mix(current, history, weight);
+    imageStore(radianceOutput, pixel, result);
+    imageStore(momentsOutput, pixel, vec4(mix(luminance, oldMoments.x, weight),
+        mix(luminance * luminance, oldMoments.y, weight), count, texelFetch(rayLengthTexture, pixel, 0).r));
+}

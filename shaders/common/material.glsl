@@ -14,7 +14,7 @@ const uint MATERIAL_ALPHA_MODE_BLEND = 2u;
 const uint MATERIAL_RENDER_FLAG_DOUBLE_SIDED = 1u << 0;
 
 // Must match GlobalMaterialTableItem in render_scene.cpp.
-// std430 array stride is 96 bytes: 6 * 16-byte fields.
+// std430 array stride is 256 bytes: six fields + ten UV transform rows.
 struct globalMaterialTableEntry
 {
     vec4 baseColorFactor; // RGBA
@@ -23,7 +23,15 @@ struct globalMaterialTableEntry
     uvec4 textureIndices1; // x: normal texture, y: normal sampler, z: emissive texture, w: emissive sampler
     uvec4 textureIndices2; // x: occlusion texture, y: occlusion sampler
     uvec4 textureFlags; // x: texture flags, y: alpha mode, z: render flags
+    vec4 textureTransform[10]; // two affine rows per baseColor/MR/normal/emissive/occlusion slot
 };
+
+vec2 MaterialTextureUv(globalMaterialTableEntry material, uint slot, vec2 uv)
+{
+    vec3 coordinate = vec3(uv, 1.0);
+    return vec2(dot(material.textureTransform[slot * 2u].xyz, coordinate),
+        dot(material.textureTransform[slot * 2u + 1u].xyz, coordinate));
+}
 
 bool HasMaterialTexture(globalMaterialTableEntry material, uint flag)
 {

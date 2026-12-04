@@ -1,0 +1,31 @@
+#version 460
+#pragma shader_stage(compute)
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D sourceDepth;
+layout(r32f, set = 0, binding = 1) uniform writeonly image2D destinationDepth;
+layout(push_constant) uniform Extents
+{
+    uvec2 sourceSize;
+    uvec2 destinationSize;
+} extents;
+
+void main()
+{
+    uvec2 pixel = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(pixel, extents.destinationSize)))
+    {
+        return;
+    }
+    // Include the full UV footprint, including odd trailing rows and columns.
+    uvec2 first = pixel * extents.sourceSize / extents.destinationSize;
+    uvec2 end = ((pixel + 1u) * extents.sourceSize + extents.destinationSize - 1u) / extents.destinationSize;
+    float nearest = 1.0;
+    for (uint y = first.y; y < end.y; ++y)
+    {
+        for (uint x = first.x; x < end.x; ++x)
+        {
+            nearest = min(nearest, texelFetch(sourceDepth, ivec2(x, y), 0).r);
+        }
+    }
+    imageStore(destinationDepth, ivec2(pixel), vec4(nearest));
+}

@@ -19,6 +19,8 @@
 
 Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Graph）实现保留为未来目标，从 resource usage metadata、依赖验证和 barrier generation 逐步推进，见 `docs/features/render-graph.md` 及下文的参考要求。
 
+2026-10-30：独立 [Render Debug 面板](../features/render-debug-panel.md) 已代码接入，用于 AA/AO/Transparency/Reflections 设置，不要求先实现目标 10～11 的 World/完整 Editor；本轮构建与 GPU 验收 Pending。场景入口继续直接选用测试函数，已移除 Chess bool/场景反射 CLI。
+
 ## 近期目标与依赖
 
 | 顺序 | 目标 | 关键前置 | 可观察结果 |
@@ -55,7 +57,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 - [x] 为每个 in-flight frame 创建 `R16G16B16A16_SFLOAT` 原生 HDR color target。
 - [x] Forward/Skybox 写入线性 HDR，独立 fullscreen post-process pass 采样它。
 - [x] 实现固定 exposure、Reinhard baseline 和正确的 sRGB swapchain 输出。
-- [ ] 将 UI/debug overlay 放在 tone mapping 与 AA 之后，避免 UI 进入 HDR/TAA history。
+- [ ] Render Debug overlay 已放在 Tone Mapping/最终 AA 后的单采样 swapchain LOAD scope；待本轮构建、Validation/resize/视觉验收，UI 不进入 HDR/SSR/TAA/FXAA。
 - [ ] 验证 resize、minimize/restore 和 format-dependent pipeline 重建。
 
 详细设计：`docs/features/post-process.md`。
@@ -70,7 +72,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 - [x] App 把用户意图显式转换为 Camera 操作与 Renderer 设置；Renderer 不直接依赖 GLFW key code。
 - [x] 已接入自由/轨道 Camera 与 `None / MSAA / FXAA / TAA` 运行时选择。
 - [ ] 验证持续输入、单次触发、同帧 press/release、失焦、恢复和 cursor capture 行为。
-- [ ] 为 Editor 保留输入路由策略：UI capture、viewport hover/focus 可阻止输入继续传给 Camera/Renderer，但 baseline 不提前引入通用事件总线、action mapping、gamepad 或文本输入系统。
+- [ ] Render Debug 已在 App Camera 映射处接入 WantCapture gating；InputSystem 仍采集原始状态，GLFW backend 自动 chain；本轮输入/失焦回归 Pending。完整 Editor 的 viewport hover/focus 策略后续再接入，不新增通用事件总线/action mapping。
 - [x] cleanup 时恢复 callback/输入模式，确保 window 销毁前不残留指向 App、Camera 或 Editor 的悬空用户数据。
 
 ## 目标 3：三种 AA 对比
@@ -156,6 +158,8 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 
 学习目标：理解 hierarchical depth、屏幕空间 ray march、命中置信度、粗糙反射滤波和 temporal denoise。
 
+2026-10-29：全分辨率 Linear/Hi-Z/SSSR、独立降噪历史、IBL composite 和 Chess 场景已代码接入；相关 19 个 Shader 编译及 Debug 增量构建检查通过，GPU/视觉验收 Pending，下面验收项尚未勾选。Tile/ray compaction 与 variance-guided allocation 未实现，详见 [SSSR](../features/screen-space-reflections.md)。
+
 - [ ] 建立可复用 depth pyramid，明确当前 depth convention 下每级的 reduction 语义、format、mip barrier 和 debug view。
 - [ ] 先实现固定步长 SSR correctness baseline，验证 view-space reflection ray、screen projection、thickness 和边界退出。
 - [ ] 升级为 Hi-Z traversal/SSSR，并用 tile classification、roughness cutoff 与 confidence 控制无效工作。
@@ -197,7 +201,7 @@ Pass/Pipeline 抽象已不再作为近期里程碑。RDG（Render Dependency Gra
 
 学习目标：让编辑器只修改 World，Renderer 通过明确同步步骤消费变化。
 
-- [ ] 接入 Dear ImGui GLFW/Vulkan backend，并在 present 前录制 UI pass。
+- [ ] 当前独立 RenderDebugPanel 已接入官方 GLFW/Vulkan backend 与 Present 前 overlay（运行验收 Pending）；完整 Editor 后续复用或接管该生命周期，不以 World 为 Render Debug 前置。
 - [ ] 提供 Scene Hierarchy、Inspector、Viewport 和基础统计窗口。
 - [ ] 通过 ImGuizmo 修改选中实体的 position/rotation；首版不支持 scale、层级 parenting、undo/redo。
 - [ ] 处理 UI 输入与自由摄像机输入的互斥。

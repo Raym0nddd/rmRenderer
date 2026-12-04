@@ -11,6 +11,10 @@
 
 本文同时记录当前 SSAO/GTAO baseline 的运行时事实和后续质量阶段设计；已实现接口同步登记到 `docs/architecture/render-pass-catalog.md`、`resource-ownership.md` 与 `gpu-interface-registry.md`。
 
+## 2026-10-29 共享 Prepass 变更
+
+本轮 SSSR 接入调整了 depth/normal 生产契约。2026-10-29 受影响 Shader（包括 AO 的五个入口）已通过 glslc 编译，Debug/x64/MSVC 增量构建检查通过；本轮未启动程序，早期 AO 验收不能代替 GPU 回归。单采样共享 scene depth，Prepass LEQUAL/write 与 Forward EQUAL/no write 采用相同 draw order/位置计算；MSAA + AO 保留独立单采样 depth。normalRoughness 改为 RGBA16F world shading normal/roughness/validity，包含 normal map 与 UV transform，AO 读取后旋转到 view space；不再按 N·V 翻面。完整边界见 [SSSR](screen-space-reflections.md)。后文阶段清单中的“首版”指早期 AO baseline，当前资源以本节和架构文档为准。
+
 ## 要解决的问题
 
 Ambient occlusion 估计表面点附近半球方向被局部几何遮挡的比例，用于补充低频 IBL、light probe 或 baked GI 难以表达的接触阴影和凹槽遮蔽。它不是直接光阴影，也不能恢复完整的间接光传输。
@@ -36,7 +40,7 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 ### 目标
 
 - 提供 `None / SSAO / GTAO` 互斥运行模式，并与现有 `None / MSAA / FXAA / TAA` AA mode 正交组合。
-- 使用 `DepthNormalPrepass` 让独立单采样 AO depth 与 view normal 在 Forward lighting 前可用；AO depth 与 Forward depth 分离，避免依赖 multisample depth resolve 或共深度 draw 的 `EQUAL` 重放。
+- 使用统一 Prepass 在 Forward 前提供可采样 depth 与 shading normal；单采样共享 scene depth，MSAA + AO 单独生成单采样 depth。
 - SSAO 首先建立全分辨率、可观察、容易与解析场景对照的正确性 baseline。
 - SSAO 质量阶段参考 CACAO 的 half-resolution、depth mip/de-interleave、edge-aware blur/upsample 和 adaptive sampling，但不直接引入完整 FidelityFX SDK/RHI。
 - GTAO 首先实现基础 depth prefilter、horizon search/integration 和空间降噪；参数与采样模式参考 XeGTAO，但保留本项目 GLSL/Vulkan 接口。
@@ -52,8 +56,8 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 ## 当前代码事实与约束
 
 - `ForwardRenderer` 当前按 shadow -> optional depth/normal prepass -> optional SSAO/GTAO -> Forward/Skybox -> optional TAA -> Tone Mapping -> optional FXAA 固定编排。
-- SSAO/GTAO 始终使用独立单采样 AO depth；Forward 始终清理并写入自己的 depth attachment，使用 `LESS + depthWrite=true`。prepass depth 只服务 AO 重建，不决定 Forward fragment ownership。
-- `DepthNormalPrepass` 输出 oct-encoded view-facing mesh normal；它是 normal 朝向契约的唯一执行者，SSAO、GTAO 与 bilateral filter 解码后直接消费，不再次翻转。
+- SSAO/GTAO 消费单采样 Prepass depth；单采样 scene 共用该 depth，MSAA scene 保持独立的多采样 Forward depth。
+- Prepass 输出 oct world shading normal，包含 normal map；只执行材质 double-sided 朝向规则。SSAO/GTAO 转换至 view space，filter 比较 world normal。
 - `pbr_forward.frag` 通过 set 5 采样 filtered AO visibility，并与独立 glTF material occlusion 组合后只调制 diffuse IBL；direct lighting、specular IBL 与 emissive 不受 screen AO 调制。
 - SSAO/GTAO 当前使用插值 mesh normal，不包含材质 normal map 的逐像素细节。
 - 所有 AO 工作与 graphics pass 录制在同一个 graphics queue command buffer；compute dispatch 仍运行在 graphics queue，不发生 queue-family ownership transfer。
@@ -64,8 +68,8 @@ A(p) = (1 / π) ∫Ω V(p, ω) max(dot(n, ω), 0) dω
 update camera / choose AO + AA modes
     -> ShadowPass
     -> DepthNormalPrepass
-        -> per-frame single-sample view-facing interpolated view-space mesh normal
-        -> writes dedicated per-frame single-sample AO depth
+        -> per-frame RGBA16F world shading normal / roughness / validity
+        -> writes shared scene depth (MSAA AO: separate single-sample depth)
     -> AO prepare
         -> view-space reconstruction
         -> SSAO: positive linear-depth mip 0
@@ -86,7 +90,7 @@ update camera / choose AO + AA modes
     -> present
 ```
 
-Depth/normal prepass 使用与 scene rasterization 相同的 current projection：TAA 模式使用 current jittered projection，其余模式使用 unjittered projection。它始终写入独立单采样 AO depth；Forward 随后清理并以 `LESS + depthWrite=true` 写入匹配 scene sample count 的独立 depth。这样相同量化深度的不同 draw 仍由 Forward 自身的深度写入顺序判定，不会因 prepass 只保留一个标量深度而让所有 `EQUAL` fragment 通过。
+Depth/normal Prepass 使用同一 current raster projection（TAA 为 jittered）。LEQUAL/write、Forward EQUAL/no write 与相同 draw order 保持等深最后覆盖归属一致；MSAA + AO 不共享 depth。旧模型等深/重叠问题仍需运行回归。
 
 ## 输入与输出契约
 
@@ -95,7 +99,7 @@ Depth/normal prepass 使用与 scene rasterization 相同的 current projection�
 | 输入 | AO depth | native extent、`D32_SFLOAT`、1 sample、Vulkan depth `[0, 1]` | `DepthNormalPrepass` -> AO compute |
 | 输入 | inverse projection | current jittered/unjittered projection 的 inverse | Camera/frame data -> AO compute |
 | 派生 | view position | right-handed view space，camera 看向 `-Z`，单位沿用 scene world unit | depth reconstruction -> SSAO/GTAO |
-| 输入 | view normal | 插值 mesh normal，经 inverse-transpose model 与 view 变换，并按逐像素 view direction 翻转到可见半球后 oct 编码；优先 `R16G16_SNORM` | `DepthNormalPrepass` -> SSAO/GTAO/filter |
+| 输入 | shading normal | RGBA16F oct world normal RG / roughness B / valid A；integrate 旋转至 view space | Prepass -> AO/Forward/SSR |
 | 输入 | rotation/noise | SSAO 使用 8×8 void-and-cluster blue-noise rank tile，并用 golden-ratio temporal offset 旋转 Hammersley cosine hemisphere；GTAO 使用 64×64 Hilbert/R2；TAA 时 noise index 为 0～63，其他模式固定 0 | `AmbientOcclusionPass` -> SSAO/GTAO |
 | 中间 | linear depth mip | `R16_SFLOAT`、单 layer；SSAO 仅 mip 0，GTAO 最多 5 mip并使用远深度锚定权重下采样 | shared prepare -> SSAO 或 GTAO horizon pass |
 | 中间 | raw AO | `R16_SFLOAT`、visibility `[0, 1]`、1 sample | SSAO/GTAO -> spatial filter |
@@ -127,7 +131,7 @@ viewP  = viewH.xyz / viewH.w
 
 ### 核心步骤
 
-1. shared prepare 将 AO depth 转为 positive view-space linear depth，SSAO 从 mip 0 重建中心 view position `P`，并读取 `DepthNormalPrepass` 生成的 view normal `N`。
+1. shared prepare 将 AO depth 转为 positive view-space linear depth，SSAO 从 mip 0 重建中心 view position `P`，并读取 `DepthNormalPrepass` 生成的 world normal，旋转成 view normal `N`。
 2. Shader 复用 `common/math.glsl` 的 Hammersley/cosine hemisphere sampling 生成最多 32 个 sample，通过 8×8 blue-noise + 可选 temporal scramble 绕 `N` 旋转，并用二次 radial scale 增加近场密度。
 3. 将 `P + sampleDirection * radius * sampleScale` 用当前 Vulkan projection 投影回 screen UV，以 nearest 采样 positive linear depth。
 4. 用 depth relation、bias 和 radius/range falloff 判断 sample 是否遮挡中心点。
@@ -189,7 +193,7 @@ ambientDiffuse *= diffuseVisibility
 | 模块 | 职责 | 输入 | 输出/所有权 |
 |---|---|---|---|
 | `ForwardRenderer` | 固定编排、创建/销毁 per-frame AO targets、记录 barrier、选择 AO mode/fallback | camera、extent、scene input、settings | AO depth/raw/filter/depth-mip resources |
-| `DepthNormalPrepass` | 录制 opaque depth + view-facing 插值 view normal；不采样材质 normal map | scene vertex/index、model、view/current projection | 非拥有 depth 与 normal attachments |
+| `DepthNormalPrepass` | depth + world shading normal/roughness，normal map/UV transform/double-sided | scene/material/view/current projection | 非拥有 depth 与 cache attachments |
 | `AmbientOcclusionPass` | shared depth prepare、SSAO/GTAO 独立 compute branch、shared spatial filter 与 descriptor | per-frame AO bindings、mode-specific frame constants | 写入非拥有 raw/filtered AO；拥有 sampler、descriptor 与 pipeline state；rotation/noise 在 Shader 内生成 |
 | `ForwardLightingPass` | 绑定最终 AO visibility，并只在 IBL 合成处消费 | per-frame filtered/white AO view | set 5 sampled descriptor；不拥有 AO image |
 | `RenderScene`/loader | 正确保存 material occlusion texture、sampler、texCoord 和 strength | glTF material | material GPU table/interface |
@@ -213,7 +217,7 @@ requested/active settings 分离，和 AA capability fallback 保持一致。改
 
 ### AO frame constants
 
-使用 per-in-flight-frame std140 UBO，包含 current projection、inverse projection、output/input extent、radius、bias/thickness、falloff、intensity、slice/step count、temporal noise index 和 depth mip count。矩阵和 `vec4` 边界显式对齐；当前总大小 176 bytes。
+使用 per-in-flight-frame std140 UBO，包含 current projection、inverse projection、output/input extent、radius、bias/thickness、falloff、intensity、slice/step count、temporal noise index 和 depth mip count。矩阵和 `vec4` 边界显式对齐；包含 view matrix 后当前总大小 240 bytes。
 
 ### Descriptor 草案
 
@@ -266,7 +270,7 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 - 把 Vulkan depth 当 OpenGL `[-1, 1]` depth，或对已经 Y-flipped 的 projection 再翻一次 Y。
 - 用 normalized depth difference 代替 view-space/world-space radius，导致 AO 随 near/far 或观察距离漂移。
-- prepass normal 朝向、oct 编解码或跨 silhouette 的 bilateral 权重不一致会造成黑 halo；view-facing 契约由 prepass 统一执行，filter 继续使用 depth/normal 保边。
+- prepass normal 朝向、oct 编解码或跨 silhouette 的 bilateral 权重不一致会造成黑 halo；world shading normal / view-space 转换契约由 Prepass 和 AO 明确执行，filter 继续使用 depth/normal 保边。
 - bias 太小产生 self-occlusion/acne，太大丢失接触阴影；radius 太大暴露 height-field/thin-occluder 假设。
 - half-resolution 直接 bilinear upsample，导致 foreground AO 泄漏到背景。
 - Hilbert/R2 pattern 仍以 64×64 周期重复；非 TAA 模式固定 noise index，TAA 模式依赖现有 history 缓解 temporal sample variation。
@@ -350,7 +354,7 @@ XeGTAO 已停止维护，因此只作为可审计算法实现参考，不作为�
 
 ## 风险与实现前确认项
 
-- 已选择 `DepthNormalPrepass` 作为首版，换取 Forward 前可用的 depth/normal 与清楚的 IBL 合成边界；所有 AA mode 都承担独立的单采样 AO depth draw，以保持 AO visibility generation 与 Forward depth ownership 分离。若改为 Forward 后 AO + indirect-light MRT composite，需要重新设计 MRT、MSAA resolve 和 TAA input，不能视为同一计划内的小改动。
+- 采用统一 Prepass 保证 Forward 前的 AO/reflection 输入可用；单采样共享 depth 并严格保持等深提交归属，MSAA 继续支付独立单采样 AO draw 成本。
 - `R16_SFLOAT` storage/linear filtering 能力需要在目标设备查询；不支持时的 fallback format 必须在实现计划中明确。
 - 首版使用插值 mesh normal，不包含材质 normal map 细节，AO 与最终材质法线可能不完全一致；在没有视觉证据前不增加额外 normal-mapped MRT。
 - AO pass 会显著增加手工 barrier 数量，但首版仍不以此为理由提前实现 Render Graph。

@@ -1,0 +1,73 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+#include "sssr_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 1) uniform sampler2D baseColor;
+layout(set = 0, binding = 2) uniform sampler2D depthTexture;
+layout(set = 0, binding = 3) uniform sampler2D surfaceTexture;
+layout(set = 0, binding = 4) uniform sampler2D responseTexture;
+layout(set = 0, binding = 5) uniform sampler2D reflectionTexture;
+layout(set = 0, binding = 6) uniform samplerCube environmentTexture;
+layout(rgba16f, set = 0, binding = 7) uniform writeonly image2D colorOutput;
+layout(set = 0, binding = 8) uniform sampler2D rayLengthTexture;
+layout(push_constant) uniform Phase
+{
+    uint prepareSource;
+} phase;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, ivec2(reflectionData.viewport.xy))))
+    {
+        return;
+    }
+    vec3 color = texelFetch(baseColor, pixel, 0).rgb;
+    vec4 surface = texelFetch(surfaceTexture, pixel, 0);
+    float depth = texelFetch(depthTexture, pixel, 0).r;
+    if (surface.a > 0.5 && depth < 1.0)
+    {
+        vec2 uv = (vec2(pixel) + 0.5) * reflectionData.viewport.zw;
+        vec3 normal = OctDecode(surface.rg);
+        vec3 incident = normalize((mat3(reflectionData.inverseView) * ReflectionViewPosition(uv, depth)));
+        vec3 direction = reflect(incident, normal);
+        float mip = surface.b * max(reflectionData.environmentParams.x - 1.0, 0.0);
+        vec3 environment = textureLod(environmentTexture, direction, mip).rgb;
+        vec4 reflected = phase.prepareSource != 0u ? vec4(0.0) : texelFetch(reflectionTexture, pixel, 0);
+        // Radiance is confidence-premultiplied. Misses always retain the IBL fallback.
+        color += texelFetch(responseTexture, pixel, 0).rgb *
+            (reflected.rgb + (1.0 - clamp(reflected.a, 0.0, 1.0)) * environment);
+        if (phase.prepareSource == 0u)
+        {
+            uint debugView = reflectionData.frameParams.w;
+            if (debugView == 1u)
+            {
+                color = reflected.rgb;
+            }
+            if (debugView == 2u)
+            {
+                color = vec3(reflected.a);
+            }
+            if (debugView == 3u)
+            {
+                color = vec3(texelFetch(rayLengthTexture, pixel, 0).r / reflectionData.traceParams.x);
+            }
+            if (debugView == 4u)
+            {
+                color = normal * 0.5 + 0.5;
+            }
+            if (debugView == 5u)
+            {
+                color = vec3(surface.b);
+            }
+        }
+    }
+    if (phase.prepareSource == 0u && reflectionData.frameParams.w != 0u &&
+        (surface.a < 0.5 || depth >= 1.0))
+    {
+        color = vec3(0.0);
+    }
+    imageStore(colorOutput, pixel, vec4(color, 1.0));
+}

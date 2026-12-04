@@ -8,6 +8,8 @@ layout(constant_id = 3) const uint MAX_MATERIALS = 64;
 layout(constant_id = 4) const uint MAX_TEXTURES = 128;
 layout(constant_id = 5) const uint MAX_SAMPLERS = 32;
 layout(constant_id = 6) const uint RENDER_DOMAIN = 0;
+layout(constant_id = 7) const bool REFLECTIONS_ENABLED = false;
+layout(constant_id = 8) const bool USE_SURFACE_CACHE = false;
 
 const uint RENDER_DOMAIN_OPAQUE = 0u;
 const uint RENDER_DOMAIN_MASK = 1u;
@@ -93,6 +95,9 @@ layout(std430, set = 4, binding = 0) readonly buffer ShadowDataBuffer
 layout(set = 4, binding = 1) uniform sampler2DArray directionalShadowMaps[MAX_DIRECTIONAL_LIGHTS];
 layout(set = 4, binding = 2) uniform samplerCube pointShadowMaps[MAX_POINT_LIGHTS];
 layout(set = 4, binding = 3) uniform sampler2D spotShadowMaps[MAX_SPOT_LIGHTS];
+
+// Screen-space effects
 layout(set = 5, binding = 0) uniform sampler2D screenAmbientOcclusion;
+layout(set = 5, binding = 1) uniform sampler2D screenNormalRoughness;
 
 #endif

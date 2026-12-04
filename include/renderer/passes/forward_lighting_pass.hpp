@@ -32,6 +32,9 @@ namespace rmRenderer
             vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout lightDescriptorSetLayout = nullptr;
             vk::DescriptorSetLayout shadowDescriptorSetLayout = nullptr;
+            bool usePrepassDepth = false;
+            bool useSurfaceCache = false;
+            bool reflectionsEnabled = false;
         };
 
         struct RecordInfo
@@ -42,6 +45,7 @@ namespace rmRenderer
             vk::DescriptorSet lightDescriptorSet = nullptr;
             vk::DescriptorSet shadowDescriptorSet = nullptr;
             PassImageBinding ambientOcclusion;
+            PassImageBinding surface;
             const RenderSceneInput *scene = nullptr;
             const SceneDrawBucket *opaqueDraws = nullptr;
             const SceneDrawBucket *maskedDraws = nullptr;
@@ -81,9 +85,10 @@ namespace rmRenderer
             const PipelineRenderingConfig &renderingConfig,
             const PipelineRenderingConfig &transparentRenderingConfig,
             const PipelineRenderingConfig &weightedRenderingConfig,
-            const PipelineRenderingConfig &ppllGatherRenderingConfig);
+            const PipelineRenderingConfig &ppllGatherRenderingConfig,
+            bool usePrepassDepth, bool useSurfaceCache, bool reflectionsEnabled);
         void cleanup();
-        void invalidateAmbientOcclusionDescriptorCache();
+        void invalidateScreenDescriptorCache();
 
     private:
         struct UBOData
@@ -110,6 +115,7 @@ namespace rmRenderer
             VmaAllocation allocation = nullptr;
             vk::DescriptorSet descriptorSet = nullptr;
             void *mappedPtr = nullptr;
+            vk::DescriptorImageInfo surfaceDescriptorBinding{};
         };
 
         struct alignas(16) PushConstants
@@ -153,6 +159,7 @@ namespace rmRenderer
         void updateAmbientOcclusionDescriptor(
             uint32_t frameIndex,
             const PassImageBinding &ambientOcclusion);
+        void updateSurfaceDescriptor(uint32_t frameIndex, const PassImageBinding &surface);
         enum class RenderDomain : uint32_t
         {
             Opaque = 0,
@@ -200,6 +207,9 @@ namespace rmRenderer
         PipelineRenderingConfig transparentRenderingConfig{};
         PipelineRenderingConfig weightedRenderingConfig{};
         PipelineRenderingConfig ppllGatherRenderingConfig{};
+        bool usePrepassDepth = false;
+        bool useSurfaceCache = false;
+        bool reflectionsEnabled = false;
 
         IBLResource iblResource{};
         vk::DescriptorSetLayout materialDescriptorSetLayout = nullptr;

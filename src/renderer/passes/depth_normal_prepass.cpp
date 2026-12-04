@@ -32,6 +32,7 @@ namespace rmRenderer
         createFrameData();
         createDescriptors();
         createPipelines();
+        createDepthPyramidResources();
     }
 
     void DepthNormalPrepass::updateFrameData(
@@ -71,7 +72,7 @@ namespace rmRenderer
         ScopedDebugLabel label(
             VulkanManager::getInstance().getDebugUtils(),
             recordInfo.commandBuffer,
-            "AO.DepthNormalPrepass",
+            "Prepass.DepthNormalRoughness",
             DebugLabelColor::Forward);
 
         recordInfo.commandBuffer.bindVertexBuffers(
@@ -118,6 +119,20 @@ namespace rmRenderer
 
     void DepthNormalPrepass::cleanup()
     {
+        if (device)
+        {
+            device.destroyPipeline(depthPyramidPipeline);
+            device.destroyPipelineLayout(depthPyramidLayout);
+            device.destroyDescriptorPool(depthPyramidPool);
+            device.destroyDescriptorSetLayout(depthPyramidSetLayout);
+            device.destroySampler(depthSampler);
+        }
+        depthPyramidPipeline = nullptr;
+        depthPyramidLayout = nullptr;
+        depthPyramidPool = nullptr;
+        depthPyramidSetLayout = nullptr;
+        depthSampler = nullptr;
+        depthPyramidSets.clear();
         maskPipeline.cleanup();
         opaquePipeline.cleanup();
         if (device && descriptorPool)
@@ -323,6 +338,7 @@ namespace rmRenderer
             vk::VertexInputAttributeDescription(0, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, position)),
             vk::VertexInputAttributeDescription(1, 0, vk::Format::eR32G32B32Sfloat, offsetof(Vertex, normal)),
             vk::VertexInputAttributeDescription(2, 0, vk::Format::eR32G32Sfloat, offsetof(Vertex, texCoord)),
+            vk::VertexInputAttributeDescription(3, 0, vk::Format::eR32G32B32A32Sfloat, offsetof(Vertex, tangent)),
         };
         vk::PipelineVertexInputStateCreateInfo vertexInput{};
         vertexInput.setVertexBindingDescriptions(vertexBinding)
@@ -348,10 +364,11 @@ namespace rmRenderer
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
             .setDepthWriteEnable(true)
-            .setDepthCompareOp(vk::CompareOp::eLess);
+            .setDepthCompareOp(vk::CompareOp::eLessOrEqual);
         vk::PipelineColorBlendAttachmentState colorAttachment{};
         colorAttachment.setColorWriteMask(
-            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG);
+            vk::ColorComponentFlagBits::eR | vk::ColorComponentFlagBits::eG |
+            vk::ColorComponentFlagBits::eB | vk::ColorComponentFlagBits::eA);
         vk::PipelineColorBlendStateCreateInfo colorBlend{};
         colorBlend.setAttachments(colorAttachment);
         vk::PipelineRenderingCreateInfo renderingInfo{};

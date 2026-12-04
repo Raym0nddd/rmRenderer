@@ -6,6 +6,7 @@
 #include "vulkan_manager.hpp"
 
 #include <array>
+#include <limits>
 #include <utility>
 
 namespace rmRenderer
@@ -1063,6 +1064,256 @@ namespace rmRenderer
             lightResources.getMutableDirectionalLights(),
             lightResources.getMutablePointLights(),
             lightResources.getMutableSpotLights());
+        lightResources.rebuildGPUData();
+        lightResources.uploadGPUData();
+        return true;
+    }
+
+    bool App::setupTestSceneReflections()
+    {
+        auto &manager = VulkanManager::getInstance();
+        renderScene.init(manager.getDevice(), manager.getAllocator(), UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+
+        // These world-space parameters define the repeatable baseline; edit individual materials below for variants.
+        constexpr float receiverHeight = 0.05f;
+        constexpr float cameraZ = 16.0f;
+        constexpr std::array<float, 5> receiverRoughness = {0.04f, 0.08f, 0.16f, 0.32f, 0.6f};
+        constexpr std::array<float, 5> receiverCenters = {0.35f, 1.9f, 3.45f, 5.0f, 6.55f};
+        constexpr glm::vec3 reflectorColor(0.82f, 0.82f, 0.82f);
+        constexpr glm::vec3 redTargetColor(0.8f, 0.035f, 0.025f);
+        constexpr glm::vec3 blueTargetColor(0.025f, 0.18f, 0.8f);
+        constexpr glm::vec3 whiteTargetColor(0.8f);
+        RenderAssetData asset{};
+
+        // Every test object gets an explicit material index, even when its baseline matches a neighbor.
+        const auto addMaterial = [&](const glm::vec3 &color, float metallic, float roughness)
+        {
+            PBRMaterial material{};
+            material.baseColorFactor = glm::vec4(color, 1.0f);
+            material.metallicFactor = metallic;
+            material.roughnessFactor = roughness;
+            const int32_t index = static_cast<int32_t>(asset.materials.size());
+            asset.materials.push_back(material);
+            return index;
+        };
+        const auto addObject = [&](MeshData &&mesh, const glm::vec3 &position, float yawDegrees = 0.0f)
+        {
+            RenderableData object{};
+            object.meshIndex = static_cast<uint32_t>(asset.meshes.size());
+            object.worldTransform = glm::translate(glm::mat4(1.0f), position) *
+                glm::rotate(glm::mat4(1.0f), glm::radians(yawDegrees), glm::vec3(0.0f, 1.0f, 0.0f));
+            asset.meshes.push_back(std::move(mesh));
+            asset.renderables.push_back(object);
+        };
+        const auto addBox = [&](const glm::vec3 &size, const glm::vec3 &position,
+            int32_t materialIndex, float yawDegrees = 0.0f)
+        {
+            addObject(GeometryFactory::createBox(size, materialIndex), position, yawDegrees);
+        };
+        const auto addSphere = [&](float radius, const glm::vec3 &position, int32_t materialIndex)
+        {
+            addObject(GeometryFactory::createUVSphere(radius, 64, 32, materialIndex), position);
+        };
+
+        // Neutral surroundings make reflected object colors readable without introducing normal-map detail.
+        addBox(glm::vec3(15.6f, 0.2f, 13.0f), glm::vec3(0.2f, -0.15f, 0.4f),
+            addMaterial(glm::vec3(0.055f, 0.065f, 0.08f), 0.0f, 0.95f));
+        addBox(glm::vec3(15.6f, 5.0f, 0.2f), glm::vec3(0.2f, 2.4f, -5.2f),
+            addMaterial(glm::vec3(0.18f, 0.19f, 0.21f), 0.0f, 0.95f));
+        addBox(glm::vec3(0.2f, 2.4f, 3.0f), glm::vec3(-6.8f, 1.1f, -3.6f),
+            addMaterial(glm::vec3(0.3f, 0.31f, 0.33f), 0.0f, 0.9f));
+
+        // The left receiver hosts real content and material/shape comparisons.
+        addBox(glm::vec3(5.4f, 0.1f, 10.6f), glm::vec3(-3.3f, 0.0f, 0.8f),
+            addMaterial(reflectorColor, 1.0f, 0.08f));
+        addBox(glm::vec3(1.1f, 1.4f, 1.1f), glm::vec3(-3.2f, receiverHeight + 0.7f, -2.4f),
+            addMaterial(reflectorColor, 1.0f, 0.04f), 20.0f);
+        addSphere(0.55f, glm::vec3(-4.8f, receiverHeight + 0.55f, -0.5f),
+            addMaterial(glm::vec3(0.65f), 0.0f, 0.16f));
+        addSphere(0.55f, glm::vec3(-1.55f, receiverHeight + 0.55f, -0.5f),
+            addMaterial(glm::vec3(0.65f), 1.0f, 0.16f));
+
+        // Only receiver roughness changes between bays. Their directly visible targets are identical and matte.
+        for (size_t index = 0; index < receiverRoughness.size(); ++index)
+        {
+            const float x = receiverCenters[index];
+            MeshData receiver = GeometryFactory::createPlane(glm::vec2(1.4f, 9.6f),
+                GeometryFactory::PlaneOrientation::XZ, addMaterial(reflectorColor, 1.0f, receiverRoughness[index]));
+            // Fan-shaped boundaries through the camera's ground position keep each target and its reflection in one bay.
+            for (Vertex &vertex : receiver.lods.front().vertices)
+            {
+                vertex.position.z += 0.2f;
+                vertex.position.x = (vertex.position.x + x) * (cameraZ - vertex.position.z) / cameraZ;
+            }
+            addObject(std::move(receiver), glm::vec3(0.0f, receiverHeight, 0.0f));
+            const auto targetPosition = [&](float offsetX, float height, float z)
+            {
+                return glm::vec3((x + offsetX) * (cameraZ - z) / cameraZ, height, z);
+            };
+            addBox(glm::vec3(0.55f, 1.1f, 0.55f), targetPosition(-0.18f, receiverHeight + 0.55f, -2.2f),
+                addMaterial(redTargetColor, 0.0f, 0.8f));
+            addSphere(0.32f, targetPosition(-0.18f, receiverHeight + 0.32f, -0.45f),
+                addMaterial(blueTargetColor, 0.0f, 0.8f));
+            addBox(glm::vec3(0.08f, 1.5f, 0.08f), targetPosition(0.45f, receiverHeight + 0.75f, -1.25f),
+                addMaterial(whiteTargetColor, 0.0f, 0.8f));
+        }
+
+        // Thin silhouettes and near-contact gaps stress ray step size, depth thickness, and origin bias.
+        constexpr std::array<float, 4> rodWidths = {0.02f, 0.04f, 0.08f, 0.16f};
+        for (size_t index = 0; index < rodWidths.size(); ++index)
+        {
+            const float width = rodWidths[index];
+            addBox(glm::vec3(width, 1.4f, width),
+                glm::vec3(-5.55f + static_cast<float>(index) * 0.35f, receiverHeight + 0.7f, -2.6f),
+                addMaterial(whiteTargetColor, 0.0f, 0.8f));
+        }
+        for (size_t index = 0; index < 2; ++index)
+        {
+            const float gap = index == 0 ? 0.0f : 0.04f;
+            addBox(glm::vec3(0.45f),
+                glm::vec3(-5.35f + static_cast<float>(index) * 0.75f, receiverHeight + 0.225f + gap, 2.6f),
+                addMaterial(redTargetColor, 0.0f, 0.8f));
+        }
+        for (size_t index = 0; index < 3; ++index)
+        {
+            const float height = 0.15f * static_cast<float>(index + 1);
+            addBox(glm::vec3(0.45f, height, 0.65f),
+                glm::vec3(-1.9f + static_cast<float>(index) * 0.5f, receiverHeight + height * 0.5f, -3.8f),
+                addMaterial(blueTargetColor, 0.0f, 0.8f));
+        }
+
+        // A foreground depth break and a peripheral target expose camera-motion disocclusion and edge fallback.
+        addBox(glm::vec3(0.14f, 1.8f, 0.25f), glm::vec3(-0.45f, 0.8f, 3.8f),
+            addMaterial(glm::vec3(0.8f, 0.55f, 0.025f), 0.0f, 0.8f));
+        addBox(glm::vec3(0.65f, 1.5f, 0.65f), glm::vec3(7.45f, 0.7f, 0.5f),
+            addMaterial(redTargetColor, 0.0f, 0.8f));
+
+        RenderAssetData helmet{};
+        if (!GltfLoader::loadGltfModel("assets/damaged_helmet_source_glb/scene.gltf", helmet))
+        {
+            return false;
+        }
+
+        // Fit the authored hierarchy in world space so its lowest vertex rests on the receiver.
+        glm::vec3 helmetMinimum(std::numeric_limits<float>::max());
+        glm::vec3 helmetMaximum(std::numeric_limits<float>::lowest());
+        for (const RenderableData &object : helmet.renderables)
+        {
+            for (const MeshLodData &lod : helmet.meshes[object.meshIndex].lods)
+            {
+                for (const Vertex &vertex : lod.vertices)
+                {
+                    const glm::vec3 position(object.worldTransform * glm::vec4(vertex.position, 1.0f));
+                    helmetMinimum = glm::min(helmetMinimum, position);
+                    helmetMaximum = glm::max(helmetMaximum, position);
+                }
+            }
+        }
+        const float helmetHeight = helmetMaximum.y - helmetMinimum.y;
+        if (helmetHeight <= 0.0f)
+        {
+            LOG_ERROR("Reflection test scene requires a helmet with non-empty bounds.");
+            return false;
+        }
+        const glm::vec3 helmetBase((helmetMinimum.x + helmetMaximum.x) * 0.5f, helmetMinimum.y,
+            (helmetMinimum.z + helmetMaximum.z) * 0.5f);
+        const float helmetScale = 2.2f / helmetHeight;
+        const glm::mat4 helmetTransform =
+            glm::translate(glm::mat4(1.0f), glm::vec3(-3.2f, receiverHeight, 0.9f)) *
+            glm::scale(glm::mat4(1.0f), glm::vec3(helmetScale)) *
+            glm::translate(glm::mat4(1.0f), -helmetBase);
+        for (RenderableData &object : helmet.renderables)
+        {
+            object.worldTransform = helmetTransform * object.worldTransform;
+        }
+
+        if (!renderScene.addRenderAsset(std::move(asset)) ||
+            !renderScene.addRenderAsset(std::move(helmet)) || !renderScene.uploadPendingResources())
+        {
+            return false;
+        }
+
+        // Fixed neutral lighting preserves color comparisons; shadows can be introduced as a separate experiment.
+        lightResources.clearAllLights();
+        DirectionalLight key{};
+        key.direction = glm::normalize(glm::vec3(-0.35f, -1.0f, -0.4f));
+        key.color = glm::vec3(1.0f);
+        key.intensity = 3.0f;
+        key.shadow.enabled = false;
+        lightResources.addDirectionalLight(key);
+        PointLight fill{};
+        fill.position = glm::vec3(1.0f, 6.0f, 6.0f);
+        fill.color = glm::vec3(1.0f);
+        fill.intensity = 180.0f;
+        fill.range = 24.0f;
+        fill.shadow.enabled = false;
+        lightResources.addPointLight(fill);
+        shadowResources.rebuildShadowData(lightResources.getMutableDirectionalLights(),
+            lightResources.getMutablePointLights(), lightResources.getMutableSpotLights());
+        lightResources.rebuildGPUData();
+        lightResources.uploadGPUData();
+
+        initialCameraPosition = glm::vec3(0.0f, 4.8f, cameraZ);
+        initialCameraTarget = glm::vec3(0.0f, 0.8f, 0.0f);
+        initialCameraVerticalFov = glm::radians(55.0f);
+        initialReflectionSettings = {
+            .mode = ReflectionMode::StochasticSsr,
+            .maxDistance = 24.0f,
+            .thickness = 0.04f,
+            .normalBias = 0.003f,
+            .maxSteps = 256,
+        };
+        LOG_INFO("Reflection test scene: left helmet receiver r=0.08; right bays r=0.04/0.08/0.16/0.32/0.60.");
+        return true;
+    }
+
+    bool App::setupTestSceneChess()
+    {
+        auto &manager = VulkanManager::getInstance();
+        renderScene.init(manager.getDevice(), manager.getAllocator(), UploadManager::getInstance());
+        isRenderSceneInitialized = true;
+        RenderAssetData asset{};
+        if (!GltfLoader::loadGltfModel("assets/Chess/scene.gltf", asset))
+        {
+            return false;
+        }
+        LOG_INFO("AMD Chess: {} meshes, {} materials, {} images; authored transforms and UV transforms retained.",
+            asset.meshes.size(), asset.materials.size(), asset.images.size());
+        if (!renderScene.addRenderAsset(std::move(asset)) || !renderScene.uploadPendingResources())
+        {
+            return false;
+        }
+
+        // AMD SSSR v1.3 uses this default WASD view from SSSRSample.json, not the glTF camera.
+        initialCameraPosition = glm::vec3(1.0f, 0.23f, 0.23f);
+        initialCameraTarget = glm::vec3(0.0f);
+        initialCameraVerticalFov = glm::radians(45.0f);
+
+        // The generic loader imports meshes/materials. Mirror this showcase's three KHR_lights_punctual lights here.
+        const glm::quat orientationCorrection(0.707106769f, -0.707106769f, 0.0f, 0.0f);
+        lightResources.clearAllLights();
+        DirectionalLight sun{};
+        sun.direction = glm::quat(0.865436256f, 0.313627094f, -0.075054042f, 0.383438438f) *
+            orientationCorrection * glm::vec3(0.0f, 0.0f, -1.0f);
+        sun.intensity = 2.0f;
+        // sun.shadow.enabled = true;
+        lightResources.addDirectionalLight(sun);
+        DirectionalLight fill{};
+        fill.direction = glm::quat(0.690838814f, -0.150110304f, -0.441596329f, 0.552450299f) *
+            orientationCorrection * glm::vec3(0.0f, 0.0f, -1.0f);
+        fill.intensity = 2.0f;
+        lightResources.addDirectionalLight(fill);
+        SpotLight spot{};
+        spot.position = glm::vec3(2.248019218f, 0.994616866f, -0.246173725f);
+        spot.direction = glm::quat(0.867545307f, -0.001288860f, 0.032379679f, -0.496301383f) *
+            orientationCorrection * glm::vec3(0.0f, 0.0f, -1.0f);
+        spot.intensity = 10.0f;
+        spot.innerConeAngle = 0.345795198f;
+        spot.outerConeAngle = 0.406817883f;
+        lightResources.addSpotLight(spot);
+        shadowResources.rebuildShadowData(lightResources.getMutableDirectionalLights(),
+            lightResources.getMutablePointLights(), lightResources.getMutableSpotLights());
         lightResources.rebuildGPUData();
         lightResources.uploadGPUData();
         return true;

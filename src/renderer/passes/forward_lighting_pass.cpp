@@ -27,6 +27,9 @@ namespace rmRenderer
         materialDescriptorSetLayout = setupInfo.materialDescriptorSetLayout;
         lightDescriptorSetLayout = setupInfo.lightDescriptorSetLayout;
         shadowDescriptorSetLayout = setupInfo.shadowDescriptorSetLayout;
+        usePrepassDepth = setupInfo.usePrepassDepth;
+        useSurfaceCache = setupInfo.useSurfaceCache;
+        reflectionsEnabled = setupInfo.reflectionsEnabled;
 
         RM_ASSERT(device, "ForwardLightingPass requires a valid Vulkan device.");
         RM_ASSERT(allocator, "ForwardLightingPass requires a valid VMA allocator.");
@@ -135,7 +138,10 @@ namespace rmRenderer
             recordInfo.frameIndex,
             recordInfo.ambientOcclusion);
 
-        // Opaque writes depth directly; Mask uses the matching alpha-cutoff shader domain.
+        updateSurfaceDescriptor(recordInfo.frameIndex,
+            recordInfo.surface ? recordInfo.surface : recordInfo.ambientOcclusion);
+
+        // Prepass and Forward visit equal-depth draws in the same order; both retain the last owner.
         recordInfo.commandBuffer.bindPipeline(
             vk::PipelineBindPoint::eGraphics,
             opaquePipeline.getPipeline());
@@ -273,7 +279,8 @@ namespace rmRenderer
         const PipelineRenderingConfig &newRenderingConfig,
         const PipelineRenderingConfig &newTransparentRenderingConfig,
         const PipelineRenderingConfig &newWeightedRenderingConfig,
-        const PipelineRenderingConfig &newPpllGatherRenderingConfig)
+        const PipelineRenderingConfig &newPpllGatherRenderingConfig,
+        bool newUsePrepassDepth, bool newUseSurfaceCache, bool newReflectionsEnabled)
     {
         RM_ASSERT(
             !newRenderingConfig.colorAttachmentFormats.empty() &&
@@ -299,6 +306,9 @@ namespace rmRenderer
             transparentRenderingConfig == newTransparentRenderingConfig &&
             weightedRenderingConfig == newWeightedRenderingConfig &&
             ppllGatherRenderingConfig == newPpllGatherRenderingConfig &&
+            usePrepassDepth == newUsePrepassDepth &&
+            useSurfaceCache == newUseSurfaceCache &&
+            reflectionsEnabled == newReflectionsEnabled &&
             opaquePipeline && maskPipeline && transparentPipeline &&
             (newWeightedRenderingConfig.colorAttachmentFormats.empty() || weightedPipeline) &&
             (newPpllGatherRenderingConfig.depthAttachmentFormat == vk::Format::eUndefined || ppllGatherPipeline))
@@ -310,6 +320,9 @@ namespace rmRenderer
         transparentRenderingConfig = newTransparentRenderingConfig;
         weightedRenderingConfig = newWeightedRenderingConfig;
         ppllGatherRenderingConfig = newPpllGatherRenderingConfig;
+        usePrepassDepth = newUsePrepassDepth;
+        useSurfaceCache = newUseSurfaceCache;
+        reflectionsEnabled = newReflectionsEnabled;
         opaquePipeline.cleanup();
         maskPipeline.cleanup();
         transparentPipeline.cleanup();
@@ -450,7 +463,10 @@ namespace rmRenderer
             .setDescriptorCount(1)
             .setStageFlags(vk::ShaderStageFlagBits::eFragment);
         vk::DescriptorSetLayoutCreateInfo aoLayoutInfo{};
-        aoLayoutInfo.setBindings(aoBinding);
+        auto surfaceBinding = aoBinding;
+        surfaceBinding.setBinding(1);
+        const std::array screenBindings{aoBinding, surfaceBinding};
+        aoLayoutInfo.setBindings(screenBindings);
         auto [aoResult, aoLayout] =
             device.createDescriptorSetLayout(aoLayoutInfo);
         VK_CHECK(aoResult);
@@ -480,7 +496,7 @@ namespace rmRenderer
             },
             vk::DescriptorPoolSize{
                 vk::DescriptorType::eCombinedImageSampler,
-                3 + frameCount,
+                3 + 2 * frameCount,
             },
             vk::DescriptorPoolSize{vk::DescriptorType::eStorageImage, 2 * frameCount},
             vk::DescriptorPoolSize{vk::DescriptorType::eStorageBuffer, 2 * frameCount},
@@ -603,12 +619,16 @@ namespace rmRenderer
         device.updateDescriptorSets(descriptorWrites, {});
     }
 
-    void ForwardLightingPass::invalidateAmbientOcclusionDescriptorCache()
+    void ForwardLightingPass::invalidateScreenDescriptorCache()
     {
         std::fill(
             ambientOcclusionDescriptorViews.begin(),
             ambientOcclusionDescriptorViews.end(),
             vk::ImageView{});
+        for (FrameData &frame : frames)
+        {
+            frame.surfaceDescriptorBinding = vk::DescriptorImageInfo{};
+        }
     }
 
     void ForwardLightingPass::updateAmbientOcclusionDescriptor(
@@ -638,6 +658,24 @@ namespace rmRenderer
             .setImageInfo(imageInfo);
         device.updateDescriptorSets(write, {});
         ambientOcclusionDescriptorViews[frameIndex] = ambientOcclusion.imageView;
+    }
+
+    void ForwardLightingPass::updateSurfaceDescriptor(
+        uint32_t frameIndex, const PassImageBinding &surface)
+    {
+        auto &cachedBinding = frames[frameIndex].surfaceDescriptorBinding;
+        if (cachedBinding.imageView == surface.imageView && cachedBinding.imageLayout == surface.layout)
+        {
+            return;
+        }
+
+        const vk::DescriptorImageInfo imageInfo(
+            ambientOcclusionSampler, surface.imageView, surface.layout);
+        const auto write = vk::WriteDescriptorSet{}
+            .setDstSet(ambientOcclusionDescriptorSets[frameIndex]).setDstBinding(1)
+            .setDescriptorType(vk::DescriptorType::eCombinedImageSampler).setImageInfo(imageInfo);
+        device.updateDescriptorSets(write, {});
+        cachedBinding = imageInfo;
     }
 
     void ForwardLightingPass::bindSceneResources(
@@ -847,18 +885,21 @@ namespace rmRenderer
             .setModule(forwardFrag)
             .setPName("main");
 
-        const uint32_t renderDomainValue =
-            static_cast<uint32_t>(renderDomain);
-        const vk::SpecializationMapEntry renderDomainEntry(
-            6,
-            0,
-            sizeof(renderDomainValue));
+        const bool opaqueDomain = renderDomain == RenderDomain::Opaque ||
+            renderDomain == RenderDomain::Mask;
+        const std::array<uint32_t, 3> constants{
+            static_cast<uint32_t>(renderDomain),
+            opaqueDomain && reflectionsEnabled ? 1u : 0u,
+            opaqueDomain && useSurfaceCache ? 1u : 0u};
+        const std::array entries{
+            vk::SpecializationMapEntry(6, 0, sizeof(uint32_t)),
+            vk::SpecializationMapEntry(7, 4, sizeof(uint32_t)),
+            vk::SpecializationMapEntry(8, 8, sizeof(uint32_t))};
         vk::SpecializationInfo specializationInfo{};
         specializationInfo
-            .setMapEntryCount(1)
-            .setPMapEntries(&renderDomainEntry)
-            .setDataSize(sizeof(renderDomainValue))
-            .setPData(&renderDomainValue);
+            .setMapEntries(entries)
+            .setDataSize(sizeof(constants))
+            .setPData(constants.data());
         shaderStages[1].setPSpecializationInfo(&specializationInfo);
 
         vk::PipelineVertexInputStateCreateInfo vertexInputInfo{};
@@ -923,9 +964,9 @@ namespace rmRenderer
 
         vk::PipelineDepthStencilStateCreateInfo depthStencil{};
         depthStencil.setDepthTestEnable(true)
-            .setDepthWriteEnable(renderDomain == RenderDomain::Opaque ||
-                renderDomain == RenderDomain::Mask)
-            .setDepthCompareOp(vk::CompareOp::eLess)
+            .setDepthWriteEnable(opaqueDomain && !usePrepassDepth)
+            .setDepthCompareOp(opaqueDomain && usePrepassDepth
+                ? vk::CompareOp::eEqual : vk::CompareOp::eLess)
             .setDepthBoundsTestEnable(false)
             .setStencilTestEnable(false);
 

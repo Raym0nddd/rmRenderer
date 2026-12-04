@@ -2,28 +2,24 @@
 
 ## 状态
 
-- 实现状态：Implemented
+- 实现状态：InputSystem 与 Camera 交互已 Implemented；Render Debug 输入互斥接入 In Progress。
 - 验证状态：build、运行和失焦行为检查 Pending
 - 关联里程碑：`docs/learning/roadmap.md` 目标 2。
-- 当前范围：单 GLFW window、键盘、鼠标、自由/轨道 Camera、AA/AO 测试开关和可选 RenderDoc capture 请求。
+- 当前范围：单 GLFW window、原始键鼠状态、自由/轨道 Camera、Render Debug 的输入 capture 互斥和可选 RenderDoc capture 请求。2026-10-30 新 UI 接入的构建/运行/失焦回归 Pending。
 
 本文集中记录 rmRenderer 当前可用交互。以后增加 Editor、World 选择、调试视图或渲染设置交互时，应继续更新本文，避免快捷键散落在实现和 README 中。
 
 ## 当前交互
 
-### 全局
+### 全局与渲染设置
 
 | 输入 | 操作 |
 |---|---|
-| `C` | 在 Free Camera 与 Orbit Camera 之间切换 |
-| `1` | 选择 `None` |
-| `2` | 选择请求 4x 的 `MSAA`；不支持时由 Renderer fallback 到 `None` |
-| `3` | 选择 `FXAA` |
-| `4` | 选择 `TAA` |
-| `G` | 按 `None -> SSAO -> GTAO -> None` 循环切换 AO；默认模式为 `GTAO` |
-| `F11` | 仅 `RMRENDERER_ENABLE_RDC_DEBUG=1` 时请求一次 RenderDoc capture |
+| `C` | UI 未捕获键盘时，在 Free Camera 与 Orbit Camera 之间切换 |
+| `F11` | 仅 `RMRENDERER_ENABLE_RDC_DEBUG=1` 时，全局请求一次 RenderDoc capture |
+| Render Debug 面板 | AA、AO、Transparency、Reflections 的模式/参数、debug views、active mode/fallback 与 PPLL 完成帧统计 |
 
-`C`、数字键、`G` 和 debug 构建中的 `F11` 使用当帧 `pressed` 边沿，只在一次物理按下时触发一次；GLFW key repeat 不会重复切换。数字键选择的 AA mode 已经处于 active 状态时，App 不调用 Renderer，因此不会重建 AA 资源或输出切换日志。
+原数字键、G、透明模式/调试键与 F5/F6/F7 渲染设置热键已移除；初始设置在 `App::initRenderer()` 填写，运行时通过面板调用既有 setters。`C`、`F11` 使用当帧 pressed 边沿；GLFW repeat 不会重复切换。面板独立于未来完整 Editor/World，见 [Render Debug](render-debug-panel.md)。
 
 ### Free Camera
 
@@ -48,17 +44,19 @@ Camera 拖动开始、结束、窗口失焦或重新聚焦时会重新建立 cur
 ## 模块边界
 
 ```text
-GLFW callbacks
-    -> InputSystem pending state
+GLFW callbacks (ImGui 官方 backend 自动 chain App callbacks)
+    -> InputSystem 原始 pending state
     -> publish immutable InputState
+    -> RenderDebugPanel::beginFrame() / drawSettings()
+        -> ImGui capture 状态 / 变化的 Renderer settings
     -> App::processInput()
-        -> CameraControlInput
-        -> Camera mode / AA / AO settings
-        -> optional RenderDoc capture request
+        -> 按 wantsMouse/wantsKeyboard 过滤 CameraControlInput
+        -> Camera mode / optional RenderDoc capture request
+    -> RenderDebugPanel::endFrame() / setDebugDrawData()
     -> ForwardRenderer::drawFrame()
 ```
 
-- `App` 拥有 `InputSystem`、安装和恢复 GLFW callbacks，并完成当前硬编码交互映射。
+- `App` 拥有 `InputSystem`、安装和恢复 GLFW callbacks，并完成 Camera 与全局 capture 的交互映射；渲染参数由 App 所有的 RenderDebugPanel 映射。
 - `InputSystem` 依赖 GLFW，累计按键、鼠标、cursor、scroll 和 focus 状态；不依赖 Camera、Renderer 或 Vulkan。
 - `CameraControlInput` 只表达移动、旋转、平移和缩放意图。`Camera` 不查询 GLFW，也不持有 callback。
 - `ForwardRenderer` 继续拥有当前 Camera，并提供语义输入与模式切换入口；以后接入 World active camera 时再重新评估所有权。
@@ -86,7 +84,7 @@ GLFW callback 写入内部 pending state；`glfwPollEvents()` 后，`InputSystem
 
 App 安装 callback 时保存 GLFW 返回的旧 callback，并在自己的状态更新前调用旧 callback。cleanup 时恢复进入 InputSystem 前的 cursor mode 和旧 callback，之后才销毁 window。
 
-未来 Dear ImGui GLFW backend 如果自动安装 callback，生命周期必须保持后安装先清理：
+Dear ImGui 官方 GLFW backend 自动安装并 chain App callbacks，不在 App 再做同一事件的手工双转发；生命周期保持后安装先清理：
 
 ```text
 Input callbacks install
@@ -96,12 +94,12 @@ Input callbacks install
     -> destroy window
 ```
 
-Editor 输入互斥将在 App 映射处根据 `io.WantCaptureMouse`、`io.WantCaptureKeyboard` 和 viewport hover/focus 进行简单 gating，不改变 InputSystem 的设备状态采集职责。
+Render Debug 输入互斥在 App 映射处通过 `RenderDebugPanel::wantsMouse()` / `wantsKeyboard()` 查询 ImGui capture；捕获鼠标时 Camera pointer/scroll 为零并释放 cursor capture，捕获键盘时不产生移动/加速或 C 切换。F11 是独立的全局 RDC 操作。InputSystem 不因 UI capture 丢掉 down/release/focus 等原始事件；未来 Viewport hover/focus 仍属于完整 Editor 的策略。
 
 ## 验证清单
 
 - 持续按住移动键时，`down` 每帧有效。
-- 快速点击与 GLFW repeat 不会让模式重复切换。
+- 快速点击与 GLFW repeat 不会让 Camera mode 重复切换。
 - 同帧 press/release 同时保留两个边沿。
 - 多个 cursor/scroll callback 的 delta 会累计。
 - 拖动开始、结束、失焦和恢复后 Camera 不跳变或继续移动。

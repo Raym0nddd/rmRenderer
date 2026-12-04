@@ -10,8 +10,13 @@ option_end()
 
 -- basic
 add_requires("glfw")
-add_requires("imgui")
+add_requires("imgui v1.92.7", {configs = {glfw = true, vulkan_no_proto = true}})
 add_requires("imguizmo")
+add_requireconfs("imguizmo.imgui", {
+    override = true,
+    version = "v1.92.7",
+    configs = {glfw = true, vulkan_no_proto = true}
+})
 add_requires("spdlog")
 add_requires("stb")
 add_requires("tinyexr")

@@ -77,6 +77,8 @@ namespace rmRenderer
         {
             instance.destroy();
         }
+        physicalDevice = nullptr;
+        selectedQueueFamilies = {};
 
         LOG_INFO("Vulkan resources cleaned up successfully");
     }
@@ -328,6 +330,7 @@ namespace rmRenderer
             if (!physicalDevice || candidatePriority > selectedPriority)
             {
                 physicalDevice = candidate;
+                selectedQueueFamilies = indices;
                 selectedPriority = candidatePriority;
                 LOG_GPU_SELECTION_TRACE("  selected as the current best candidate");
             }
@@ -354,7 +357,7 @@ namespace rmRenderer
 
     void VulkanManager::createLogicalDevice()
     {
-        const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+        const QueueFamilyIndices &indices = selectedQueueFamilies;
         if (indices.graphicsFamily.value() != indices.transferFamily.value())
         {
             // Separate transfer queues are not supported yet.
@@ -571,7 +574,7 @@ namespace rmRenderer
             imageCount = supportDetails.capabilities.maxImageCount;
         }
 
-        const QueueFamilyIndices indices = findQueueFamilies(physicalDevice);
+        const QueueFamilyIndices &indices = selectedQueueFamilies;
         const std::array<uint32_t, 2> queueFamilyIndices = {
             indices.graphicsFamily.value(),
             indices.presentFamily.value(),
@@ -635,9 +638,7 @@ namespace rmRenderer
         swapchainImageFormat = surfaceFormat.format;
         swapchainColorSpace = surfaceFormat.colorSpace;
         swapchainExtent = extent;
-#if RMRENDERER_ENABLE_RDC_DEBUG
         ++swapchainGeneration;
-#endif
 
         // execute callbacks
         executeCallbacks(onSwapchainCreated);
@@ -689,12 +690,10 @@ namespace rmRenderer
 
     void VulkanManager::createCommandPool()
     {
-        const QueueFamilyIndices queueFamilyIndices = findQueueFamilies(physicalDevice);
-
         // graphics command pool with resettable command buffers
         vk::CommandPoolCreateInfo poolInfo{};
         poolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
-            .setQueueFamilyIndex(queueFamilyIndices.graphicsFamily.value());
+            .setQueueFamilyIndex(selectedQueueFamilies.graphicsFamily.value());
 
         auto [res, commandPool] = device.createCommandPool(poolInfo);
         VK_CHECK(res);
@@ -704,7 +703,7 @@ namespace rmRenderer
         // transfer command pool with transient flag
         vk::CommandPoolCreateInfo transferPoolInfo{};
         transferPoolInfo.setFlags(vk::CommandPoolCreateFlagBits::eResetCommandBuffer)
-            .setQueueFamilyIndex(queueFamilyIndices.transferFamily.value());
+            .setQueueFamilyIndex(selectedQueueFamilies.transferFamily.value());
 
         auto [res2, transferCommandPool] = device.createCommandPool(transferPoolInfo);
         VK_CHECK(res2);

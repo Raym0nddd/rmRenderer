@@ -88,6 +88,7 @@ namespace rmRenderer
         UBOData data{
             .projection = recordInfo.projection,
             .inverseProjection = recordInfo.inverseProjection,
+            .view = recordInfo.view,
             .viewport = glm::vec4(
                 static_cast<float>(extent.width),
                 static_cast<float>(extent.height),

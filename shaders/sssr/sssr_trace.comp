@@ -1,0 +1,185 @@
+#version 460
+#pragma shader_stage(compute)
+#extension GL_GOOGLE_include_directive : require
+#include "sssr_resources.glsl"
+#include "../ao/ao_sampling.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+vec3 SampleVisibleGgx(vec3 viewDirection, vec3 normal, float roughness, vec2 randomValue)
+{
+    // Isotropic GGX visible-normal sampling: Heitz, JCGT 7(4), 2018.
+    vec3 tangent = normalize(cross(abs(normal.z) < 0.999 ? vec3(0, 0, 1) : vec3(1, 0, 0), normal));
+    mat3 basis = mat3(tangent, cross(normal, tangent), normal);
+    vec3 v = transpose(basis) * viewDirection;
+    float alpha = roughness * roughness;
+    vec3 vh = normalize(vec3(alpha * v.xy, max(v.z, 1e-5)));
+    float lensq = dot(vh.xy, vh.xy);
+    vec3 t1 = lensq > 0.0 ? vec3(-vh.y, vh.x, 0) / sqrt(lensq) : vec3(1, 0, 0);
+    vec3 t2 = cross(vh, t1);
+    float radius = sqrt(randomValue.x);
+    float phi = 6.28318530718 * randomValue.y;
+    float x = radius * cos(phi);
+    float y = radius * sin(phi);
+    float s = 0.5 * (1.0 + vh.z);
+    y = (1.0 - s) * sqrt(max(0.0, 1.0 - x * x)) + s * y;
+    vec3 nh = x * t1 + y * t2 + sqrt(max(0.0, 1.0 - x * x - y * y)) * vh;
+    vec3 microNormal = basis * normalize(vec3(alpha * nh.xy, max(0.0, nh.z)));
+    return reflect(-viewDirection, microNormal);
+}
+
+float ValidateReflectionHit(vec3 hit, vec2 originUv, vec3 directionWorld, out float rayLength)
+{
+    rayLength = 0.0;
+    if (!ReflectionInside(hit.xy) || hit.z < 0.0 || hit.z >= 1.0)
+    {
+        return 0.0;
+    }
+    if (length((hit.xy - originUv) * reflectionData.viewport.xy) < 1.5) // Ignore hits that are too close to avoid self-intersection.
+    {
+        return 0.0;
+    }
+    ivec2 pixel = ivec2(hit.xy * reflectionData.viewport.xy);
+    float surfaceDepth = texelFetch(depthTexture, pixel, 0).r;
+    if (hit.z + 1e-6 < surfaceDepth)
+    {
+        return 0.0;
+    }
+    vec4 surface = texelFetch(surfaceTexture, pixel, 0);
+    if (surfaceDepth >= 1.0 || surface.a < 0.5 || dot(OctDecode(surface.rg), directionWorld) >= 0.0)    // ignore backfacing reflections
+    {
+        return 0.0;
+    }
+    vec3 surfacePosition = ReflectionViewPosition(hit.xy, surfaceDepth);
+    vec3 hitPosition = ReflectionViewPosition(hit.xy, hit.z);
+    float error = length(surfacePosition - hitPosition);
+    float confidence = 1.0 - smoothstep(0.0, reflectionData.traceParams.y, error);
+    vec2 border = min(hit.xy, 1.0 - hit.xy);
+    confidence *= smoothstep(0.0, 0.04, min(border.x, border.y));
+    rayLength = length(hitPosition - ReflectionViewPosition(originUv, textureLod(depthTexture, originUv, 0.0).r));
+    return confidence * confidence;
+}
+
+bool ClipReflectionRay(vec3 origin, vec3 direction, inout float endT)
+{
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        if (abs(direction[axis]) < 1e-8)
+        {
+            continue;
+        }
+        float boundary = direction[axis] > 0.0 ? 1.0 : 0.0;
+        endT = min(endT, (boundary - origin[axis]) / direction[axis]);
+    }
+    return endT > 0.0;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (!ReflectionPixelValid(pixel))
+    {
+        return;
+    }
+    vec4 result = vec4(0.0);
+    float resultLength = 0.0;
+    vec2 uv = (vec2(pixel) + 0.5) * reflectionData.viewport.zw;
+    float depth = texelFetch(depthTexture, pixel, 0).r;
+    vec4 surface = texelFetch(surfaceTexture, pixel, 0);
+    if (surface.a > 0.5 && depth < 1.0 && surface.b < reflectionData.traceParams.w)
+    {
+        vec3 position = ReflectionViewPosition(uv, depth);
+        vec3 normal = normalize(mat3(reflectionData.view) * OctDecode(surface.rg));
+        vec3 viewDirection = normalize(-position);
+        vec3 direction = reflect(-viewDirection, normal);
+        if (reflectionData.frameParams.y == 3u && surface.b > 0.06)
+        {
+            // mode SSSR
+            direction = SampleVisibleGgx(viewDirection, normal, surface.b,
+                aoSpatioTemporalR2Noise(uvec2(pixel), reflectionData.frameParams.x));
+        }
+        if (dot(direction, normal) > 0.0 && dot(viewDirection, normal) > 0.0)   // Ignore backfacing reflections and grazing angles.
+        {
+            vec3 origin = position + normal * reflectionData.traceParams.z; // bias to avoid self-intersection
+            float distanceLimit = reflectionData.traceParams.x;
+            vec4 nearPoint = reflectionData.inverseProjection * vec4(0, 0, 0, 1);
+            float nearZ = nearPoint.z / nearPoint.w;
+            if (direction.z > 0.0)  // in case clip.w = 0 in ClipReflectionRay
+            {
+                distanceLimit = min(distanceLimit, (nearZ - origin.z) / direction.z * 0.999);
+            }
+            if (distanceLimit > 0.0)
+            {
+                vec3 start = ReflectionScreenPosition(origin);
+                vec3 delta = ReflectionScreenPosition(origin + direction * distanceLimit) - start;
+                float endT = 1.0;
+                if (ClipReflectionRay(start, delta, endT))  // Clip the ray to the screen bounds.
+                {
+                    bool linearTrace = reflectionData.frameParams.y == 1u;  // linear trace SSR
+                    float t = linearTrace ? endT / float(reflectionData.frameParams.z) : 0.0;
+                    int mip = 0;
+                    int maxMip = textureQueryLevels(depthPyramid) - 1;
+                    vec3 directionWorld = mat3(reflectionData.inverseView) * direction;
+                    float epsilon = 0.01 / max(max(abs(delta.x) * reflectionData.viewport.x,    // Hi-z move bias
+                        abs(delta.y) * reflectionData.viewport.y), 1.0);
+                    for (uint step = 0u; step < reflectionData.frameParams.z && t < endT; ++step)
+                    {
+                        vec3 probe = start + delta * t;
+                        if (!ReflectionInside(probe.xy))
+                        {
+                            break;
+                        }
+                        ivec2 size = textureSize(depthPyramid, mip);
+                        ivec2 cell = clamp(ivec2(probe.xy * vec2(size)), ivec2(0), size - 1);
+                        vec2 boundary = (vec2(cell) + vec2(delta.x >= 0.0 ? 1.0 : 0.0,
+                            delta.y >= 0.0 ? 1.0 : 0.0)) / vec2(size);
+                        vec2 exits = vec2(1e20);
+                        if (abs(delta.x) > 1e-8)
+                        {
+                            exits.x = (boundary.x - start.x) / delta.x;
+                        }
+                        if (abs(delta.y) > 1e-8)
+                        {
+                            exits.y = (boundary.y - start.y) / delta.y;
+                        }
+                        float exitT = min(endT, max(t, min(exits.x, exits.y)));
+                        float minimumDepth = texelFetch(depthPyramid, cell, mip).r;
+                        bool possible = max(probe.z, start.z + delta.z * exitT) >= minimumDepth;
+                        if (!linearTrace && possible && mip > 0)    // Hi-z mode
+                        {
+                            --mip;
+                            continue;
+                        }
+                        if (linearTrace || possible)
+                        {
+                            float hitT = t;
+                            if (!linearTrace && abs(delta.z) > 1e-8)
+                            {
+                                hitT = clamp((minimumDepth - start.z) / delta.z, t, exitT);
+                            }
+                            vec3 hit = start + delta * hitT;
+                            float rayLength;
+                            float confidence = ValidateReflectionHit(hit, uv, directionWorld, rayLength);
+                            if (confidence > 0.0)
+                            {
+                                confidence *= 1.0 - smoothstep(max(0.0, reflectionData.traceParams.w - 0.1),
+                                    reflectionData.traceParams.w, surface.b);
+                                result = vec4(textureLod(opaqueRadiance, hit.xy, 0.0).rgb * confidence, confidence);
+                                resultLength = rayLength;
+                                break;
+                            }
+                        }
+                        // update t according to the tracing mode(Hi-z or linear trace)
+                        t = linearTrace ? t + endT / float(reflectionData.frameParams.z) : exitT + epsilon;
+                        if (!linearTrace)
+                        {
+                            mip = min(mip + 1, maxMip);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    imageStore(radianceOutput, pixel, result);
+    imageStore(rayLengthOutput, pixel, vec4(resultLength));
+}

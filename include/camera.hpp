@@ -67,8 +67,8 @@ namespace rmRenderer
         float yaw;
         float pitch;
 
-        static constexpr float NORMAL_MOVE_SPEED = 5.0f;
-        static constexpr float FAST_MOVE_SPEED = 12.0f;
+        static constexpr float NORMAL_MOVE_SPEED = 0.8f;
+        static constexpr float FAST_MOVE_SPEED = 3.0f;
         static constexpr float MOUSE_LOOK_SENSITIVITY = 0.1f;
         static constexpr float ORBIT_ZOOM_SENSITIVITY = 0.15f;
         static constexpr float ORBIT_PAN_SENSITIVITY = 0.0015f;

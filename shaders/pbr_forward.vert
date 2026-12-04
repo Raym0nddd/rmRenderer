@@ -1,5 +1,9 @@
 #version 460
 #pragma shader_stage(vertex)
+#extension GL_GOOGLE_include_directive : require
+
+#include "common/surface_vertex.glsl"
+invariant gl_Position;
 
 layout(location = 0) in vec3 inPos;
 layout(location = 1) in vec3 inNormal;
@@ -31,17 +35,13 @@ layout(push_constant) uniform RenderablePushConstants {
 
 void main()
 {
-    mat3 normalMatrix = transpose(inverse(mat3(pushConstants.model)));
-    outNormal = normalize(normalMatrix * inNormal);
-
     vec4 worldPosition = pushConstants.model * vec4(inPos, 1.0);
     outPos = worldPosition.xyz;
     outTexCoord = inTexCoord;
-    outTangent = normalize(normalMatrix * inTangent.xyz);
-    outTangent = normalize(outTangent - dot(outTangent, outNormal) * outNormal); // orthogonalize tangent
-    outBitangent = cross(outNormal, outTangent) * inTangent.w; // calculate bitangent using handedness from tangent.w
+    SurfaceWorldBasis(pushConstants.model, inNormal, inTangent,
+        outNormal, outTangent, outBitangent);
 
-    gl_Position = ubo.proj * ubo.view * worldPosition;
+    gl_Position = SurfaceClipPosition(ubo.proj, ubo.view, worldPosition);
     outCurrentClip = ubo.currentViewProjection * worldPosition;
     outPreviousClip = ubo.previousViewProjection * worldPosition;
 }

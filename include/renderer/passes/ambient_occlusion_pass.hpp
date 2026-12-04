@@ -36,6 +36,7 @@ namespace rmRenderer
             PassImageBinding filteredAo;
             glm::mat4 projection{1.0f};
             glm::mat4 inverseProjection{1.0f};
+            glm::mat4 view{1.0f};
             AmbientOcclusionSettings settings{};
         };
 
@@ -48,12 +49,13 @@ namespace rmRenderer
         {
             glm::mat4 projection{1.0f};
             glm::mat4 inverseProjection{1.0f};
+            glm::mat4 view{1.0f};
             glm::vec4 viewport{};      // xy: extent, zw: inverse extent
             glm::vec4 params{};        // x: radius, y: falloff start, z: SSAO bias / GTAO thickness, w: intensity
             glm::uvec4 sampleParams{}; // x: SSAO samples / GTAO slices, y: GTAO steps, z: noise, w: depth mips
         };
 
-        static_assert(sizeof(UBOData) == 176);
+        static_assert(sizeof(UBOData) == 240);
 
         struct FrameData
         {

@@ -2,9 +2,11 @@
 
 本文描述当前 `Renderer` 与 `ForwardRenderer` 的单帧数据流和同步职责。
 
-应用初始化先由所选测试场景加载并上传 `RenderScene`，设置灯光与初始相机位置/目标，再创建 `ForwardRenderer`。`App::initRenderer()` 在 renderer setup 后调用 `setCameraView()` 应用场景视角；该接口同时同步 previous view-projection 并使 temporal history 失效。当前默认场景为 Intel Sponza 2022 高精版，具体资产与验证范围见 [高精度 Sponza 场景](../validation/sponza-high-detail-scene.md)。
+应用初始化先由所选测试场景加载并上传 `RenderScene`，设置灯光与初始相机位置/目标，再创建 `ForwardRenderer`。`App::initRenderer()` 在 renderer setup 后调用 `setCameraView()` 应用场景视角；该接口同时同步 previous view-projection 并使 temporal history 失效。当前 `App::init()` 直接调用 `setupTestSceneChess()`；函数与其他测试场景位于 `app_test_scenes.cpp`，镜头/灯光仍由场景代码填写，通用 glTF camera/light 导入尚未接入。
 
 ## CPU 主循环
+
+初始渲染设置继续在 `App::initRenderer()` 写死。运行时通过 [Render Debug](../features/render-debug-panel.md) 调整 AA、AO、Transparency、Reflections；原场景/反射 CLI 与渲染设置热键已移除。
 
 ```text
 App::run()
@@ -14,9 +16,14 @@ App::run()
         -> App GLFW callbacks
         -> InputSystem pending state
     -> InputSystem::publishFrame()
+    -> clear previous ForwardRenderer debug draw-data pointer
+    -> RenderDebugPanel::beginFrame() / drawSettings()
+        -> submit changed Renderer settings
     -> App::processInput()
-        -> update Camera for this frame
-        -> optional Camera mode / AA mode / AO mode change
+        -> gate Camera input by ImGui capture
+        -> optional C camera mode / F11 RDC request
+    -> RenderDebugPanel::endFrame()
+    -> ForwardRenderer::setDebugDrawData(ImDrawData*)
     -> [RMRENDERER_ENABLE_RDC_DEBUG only]
         -> freeze camera/render settings metadata
         -> optional RdcDebugCaptureController::beginFrame()
@@ -28,17 +35,22 @@ App::run()
         -> ForwardRenderer::recordCmd()
             -> build per-frame SceneDrawLists
             -> ShadowPass
-            -> optional DepthNormalPrepass
+            -> optional DepthNormalPrepass (AO or reflections)
+            -> optional conservative Hi-Z compute phase
             -> optional AmbientOcclusionPass
             -> ForwardLightingPass opaque/mask
             -> SkyboxPass
+            -> optional opaque radiance prepare / SSR trace / reflection denoise / composite
             -> Sorted Blend OR WBOIT/PPLL gather + composite (MSAA: final resolve here)
             -> optional TaaPass
             -> ToneMappingPass
             -> optional FXAAPass
+            -> UI.RenderDebug: single-sample swapchain LOAD/STORE
+            -> Present transition
         -> graphics queue submit
         -> present queue present
         -> advance currentFrame modulo 2
+    -> clear ForwardRenderer debug draw-data pointer
     -> [active RDC capture only]
         -> attach actual swapchain image index
         -> RdcDebugCaptureController::endFrame()
@@ -53,23 +65,23 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 `ForwardRenderer::recordCmd` 当前按以下顺序录制到当前 frame 的 primary command buffer：
 
 1. 重置并开始 command buffer，开启 frame debug label。
-2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，Sorted transparent 按 view-space AABB 最远深度全局 back-to-front 排序；WBOIT/PPLL 跳过 depth key/排序，保留场景遍历顺序。P 对三种模式都在列表生成完成后反转透明提交顺序，Sorted 的反转发生在排序之后。
+2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，Sorted transparent 按 view-space AABB 最远深度全局 back-to-front 排序；WBOIT/PPLL 跳过 depth key/排序，保留场景遍历顺序。面板的反转提交顺序选项对三种模式都在列表生成完成后生效，Sorted 的反转发生在排序之后。
 3. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`；`ShadowPass` 只绘制 opaque/masked caster，其中 MASK 采样 base-color Alpha 并执行 cutoff。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
-5. SSAO/GTAO 模式更新 `DepthNormalPrepass` UBO，将单采样 depth/normal 转为 attachment layout，并录制 scene depth 与 view-facing oct normal。
+5. AO 或 reflections 开启时更新 Prepass UBO，写 D32 depth 与 RGBA16F world shading normal/roughness/validity。单采样共享 scene depth，LEQUAL + write；MSAA + AO 保留独立单采样 prepass depth。需要 reflections 时，在 rendering scope 外逐 mip 生成 R32F min Hi-Z。
 6. SSAO/GTAO 模式把 prepass 输出转为 compute sampled input；`AmbientOcclusionPass` 先生成 positive linear-depth mip 0。SSAO 直接进行 hemisphere integration；GTAO 继续生成 weighted depth mips 后执行 horizon integration。两者共享 bilateral filter，再把 filtered AO 转为 fragment sampled input。关闭 AO 时 Forward 使用 1x1 white fallback。
-7. 将当前 `currentFrame` 的原生 HDR 和独立 Forward depth 转到 attachment layout；MSAA 模式还转换多采样 HDR，TAA 模式还转换 motion。Forward depth 不复用 AO prepass depth。
-8. 开始 Forward dynamic rendering，清理实际 scene color 与需要写入的 depth；MSAA + Sorted 把原生 HDR 声明为 `eAverage` resolve 目标；WBOIT/PPLL 保存 scene color/depth 并延迟 resolve；TAA 模式挂载 `R16G16_SFLOAT` motion MRT 并保留 depth。
+7. 转换当前 frame attachments；有共享 Prepass 时保留只读 scene depth，Forward EQUAL + no write；无 Prepass 或 MSAA 时清理并以 LESS + write 生成 scene depth。TAA/reflections 挂载 motion；reflections 再挂载 W response，并将 B 写入独立 opaqueBase。
+8. 开始 Forward dynamic rendering，CLEAR color，按上述约定 LOAD/CLEAR depth；MSAA Sorted 在此 resolve，OIT 延后 resolve。两次 opaque/mask 遍历使用相同 draw order、共享位置函数和 invariant gl_Position，等深覆盖归属保持一致。
 9. `ForwardLightingPass` 分别绑定 opaque/mask pipeline、scene vertex/index buffer 与 set 0～5，其中 material set 1 由 `ForwardRenderer` 传入；直接消费对应 draw buckets，Vulkan 1.3 dynamic cull 在 one-sided/double-sided 边界切换。
 10. 每个 `SceneDrawItem` 推送 model/material index 并 `drawIndexed`；MASK 在 Forward、AO prepass 和 Shadow 使用同一 Alpha/cutoff 语义。
 11. `SkyboxPass` 绑定 skybox pipeline，以 fullscreen triangle 绘制线性 HDR 环境背景；颜色使用 jittered rotation-only VP，motion 使用 current/previous unjittered rotation-only VP。
-12. Sorted 模式下，None/FXAA/MSAA 在同一 scene scope 末尾按全局顺序绘制 BLEND，使用 premultiplied Alpha、读取 opaque depth 且不写 depth；MSAA resolve 在 scope 结束时完成。
-13. Sorted + TAA 模式结束 opaque scene scope 后，将 depth 转为 attachment read-only，并开启透明 scope：load native HDR、clear per-frame reactive mask、绘制 Sorted Blend；mask 沿用 premultiplied blend并累积为 `1 - Π(1 - alpha)`，无需 `independentBlend`。
+12. Reflections 开启时先准备 opaque HDR source、trace、reproject、prefilter、temporal resolve 和 composite。最终 nativeHdr 写入结束后再绘制透明物体；反射 source 不含透明物体。没有 reflections/TAA 时 Sorted 继续在原 scene scope 内绘制。
+13. Sorted + TAA 或 reflections 使用独立透明 scope，LOAD nativeHdr 和只读 depth；只有 TAA 挂载并 CLEAR reactive mask。WBOIT/PPLL 仍走各自 scope，在反射 composite 后执行。
 14. WBOIT 模式结束 opaque scope 后，读取 stored opaque depth，CLEAR accum=0/reveal=1，再 gather；两个 targets 转为 sampled read，composite LOAD scene HDR 并混合。MSAA 时所有 scene/gather attachments 为同一 2x/4x，composite 用 gl_SampleID 逐 sample 归一化/混合，并在此 scope 结束时 Average resolve 到 native HDR；TAA 时 composite 写 coverage reactive。然后将 HDR、motion、depth 与 reactive mask 转为 sampled layout，把按 temporal frame index 选出的 history-write 转为 color attachment；`TaaPass` 读取 current HDR、motion、current depth、previous history、上一有效 temporal frame slot 的 previous depth 和 reactive mask，写入另一张 history；reactive coverage 降低局部 history weight。
 15. TAA 输出从 color-write 转为 sampled-read，既作为 Tone Mapping input，也作为后续 temporal frame 的 previous history；首次/失效帧绑定 current HDR 作为安全的 history descriptor 并只输出 current color。
 16. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
 17. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
-18. 将 swapchain image 转到 `ePresentSrcKHR`，结束 command buffer。
+18. 有同 swapchain generation 的当帧 ImGui draw data 时，在最终 Tone Mapping/FXAA 后执行 color-write -> color-read/write 同 layout barrier，LOAD 单采样 swapchain 并录制 `UI.RenderDebug`；随后转 `ePresentSrcKHR` 并结束 command buffer。旧 generation 的 draw data 跳过 overlay。
 
 ## PPLL frame 分支（代码接入，运行验收 Pending）
 
@@ -78,6 +90,18 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 PPLL 在 opaque+skybox scope 后调用 `recordPpll`：transfer clear head/status/counters → depth read-only + storage GENERAL → depth-only Gather → storage barriers → fullscreen Resolve。MSAA 使用 post-depth mask，共享单采样节点池；Resolve 逐 gl_SampleID 排序并固定功能 Blend，scope 结束才 resolve native HDR。None/FXAA/TAA 为单采样；TAA reactive 在 Resolve clear/write 后转 sampled input。
 
 Resolve 后 copy counters 到本 slot readback；next slot reuse fence 完成后 invalidate/read，携带原 frameSerial。Debug/透明关闭输出不标记 referenceOutput；所有 overflow/index/value error 排除参考。模式/容量/sort specialization/resize 在 waitIdle 后重建。详细见 `docs/features/transparency-ppll.md`。
+
+## Reflection 跨帧同步
+
+`forward_renderer_reflections.cpp` 在同一 graphics queue 上显式串联 compute phases。每个 frame slot 的 UBO 和各阶段 descriptor set 受本 slot fence 保护；Hi-Z 每个 mip 独立 set，prepare/composite 也分别持有 set。全局 reflection/moments history 按 reflection serial 双缓冲，previous depth/normal 记录实际上一帧 slot；slot 覆写前 barrier 的 source 包含 earlier submissions 的 sampled reads，不能只依赖本 slot fence。
+
+Reflection reprojection 从 actual raster inverse projection/previous raster VP 重建和投影，已包含 TAA jitter，不额外添加 jitter delta。没有 object motion。camera cut、resize、mode/settings 变化失效 history；资源/AA/透明模式重建在 waitIdle 后执行。所有 images/views 由 Renderer 所有，passes 不借用 swapchain image。
+
+## UI 生命周期与 resize
+
+`App` 在 Renderer/输入初始化后创建 `RenderDebugPanel`，拥有 ImGui context、官方 backends 和专用 descriptor pool；cleanup 在 Renderer/device/window 之前。面板独立注册 swapchain callbacks，仅依赖 VulkanManager 当前资源，不依赖 Renderer callback 执行顺序。仅 swapchain format/image count 改变重建 Vulkan backend，extent-only resize 复用 backend。acquire/recreate 若发生在 UI 数据生成之后，`setDebugDrawData()` 记录的 generation 与录制时不匹配，跳过一次旧 overlay，下一 CPU frame 再生成。
+
+`ImDrawData*` 是当帧非拥有数据：NewFrame 前清旧指针，`endFrame()` 后传入，record 时消费，drawFrame 返回后再次清空。不能因为 minimized/acquire 早退而跨帧保留。官方 GLFW backend chain App callbacks，InputSystem 继续收原始状态；WantCapture 只作用于 App 的 Camera 意图映射。
 
 ## 帧同步对象
 
@@ -97,12 +121,12 @@ Resolve 后 copy counters 到本 slot readback；next slot reuse fence 完成后
 - 每个 swapchain image 对应的 render-finished semaphore。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸 depth image/view；其 sample count 跟随当前 scene branch。
 - `ForwardRenderer` 为每个 in-flight frame 创建同尺寸、单采样的 `R16G16B16A16_SFLOAT` 原生 HDR image/view；MSAA 模式额外创建多采样 HDR image/view。
-- SSAO/GTAO 模式为每个 in-flight frame 创建独立单采样 AO depth、normal、linear-depth、raw AO 与 filtered AO；SSAO linear depth 仅 1 mip，GTAO 最多 5 mip；AO depth 不因 AA mode 改变而复用 Forward depth。
+- AO 或 reflections 为每个 frame slot 创建 normalRoughness cache。单采样 Prepass 共享 scene depth；仅 MSAA + AO 创建额外单采样 aoDepth。AO linear-depth/raw/filter 保持独立，GTAO 最多 5 级 weighted depth mip。
 - AO 关闭时使用 Renderer 持有的 1x1 `R16_SFLOAT` white fallback，保证 Forward set 5 始终有效。
 - FXAA 模式为每个 in-flight frame 额外创建 `R8G8B8A8_UNORM` linear LDR image/view。
 - TAA 模式为每个 in-flight frame 创建 `R16G16_SFLOAT` motion 与 reactive mask，并让 `D32_SFLOAT` depth 支持 sampled usage；reactive mask 优先 `R8_UNORM`、回退 `R16_SFLOAT`，要求 color attachment、blend 与 sampled 支持；上一帧 depth 直接复用上一有效 temporal frame slot 的资源；另创建不隶属于 frame slot 的两张全局 HDR history。
 - WBOIT 模式每个 in-flight frame 创建 accumulation/revealage（RGBA16F、R16F 优先/R8 fallback），sample count 跟随 active scene；Renderer 拥有 image/layout，OitCompositePass 只拥有 pipeline/sampler/逐帧 descriptors。
-- `DepthNormalPrepass`、`AmbientOcclusionPass`、`ToneMappingPass`、`FXAAPass`、`OitCompositePass` 与 `TaaPass` 各维护所需的 per-frame buffer/descriptor；在 frame fence 完成后按本帧显式 binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
+- `DepthNormalPrepass`、`AmbientOcclusionPass`、`ToneMappingPass`、`FXAAPass`、`OitCompositePass` 、`SssrPass`、`ReflectionCompositePass` 与 `TaaPass` 各维护所需的 per-frame buffer/descriptor；在 frame fence 完成后按本帧显式 binding 更新，所以 resize 后不需要按 view 重建 descriptor pool。
 - 共享 material descriptor 由 `ForwardRenderer` 在 setup 时从静态 `RenderSceneInput` 创建并写入，lighting、depth/normal 与 shadow 只绑定非拥有句柄；它不随 swapchain resize 重建。场景资源运行时替换仍需要另行设计安全的 descriptor 更新和旧资源退役。
 
 销毁顺序固定为：等待相关 queue 空闲，执行 swapchain-destroy callbacks，销毁 swapchain image views，清除非拥有的 image handles，最后销毁 swapchain。增加 swapchain 相关资源时，应明确注册者、回调句柄所有者、destroy/create 顺序和 cleanup 时取消注册的位置。
@@ -144,7 +168,7 @@ begin frame / acquire
     -> native single-sample HDR
     -> tone mapping（已接入）
     -> FXAA only when selected
-    -> UI/debug pass
+    -> UI.RenderDebug (single-sample swapchain LOAD/STORE)
     -> transition to present
     -> submit / present
 ```

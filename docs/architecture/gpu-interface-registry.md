@@ -9,6 +9,7 @@
 | 0 | 0 | camera/view/jittered projection/current 与 previous unjittered VP/IBL mip count | uniform buffer | vertex + fragment | `ForwardLightingPass` per-frame UBO |
 | 1 | 0 | global material table | storage buffer | fragment | `RenderScene` buffer / `ForwardRenderer` descriptor |
 | 5 | 0 | 当前 frame filtered SSAO/GTAO visibility 或 1x1 white fallback | combined image sampler，nearest clamp | fragment | `ForwardRenderer` view / `ForwardLightingPass` per-frame descriptor |
+| 5 | 1 | shared world normalRoughness cache（禁用时绑定有效 fallback） | combined image sampler，nearest clamp | fragment | 同上 |
 | 1 | 1 | global texture table | sampled image array | fragment | `RenderSceneInput::images` |
 | 1 | 2 | global sampler table | sampler array | fragment | `RenderSceneInput::samplers` |
 | 2 | 0 | irradiance cubemap | combined image sampler | fragment | `IBLResource` |
@@ -19,6 +20,8 @@
 | 4 | 1 | directional shadow arrays | combined image sampler array | fragment | `ShadowResources` |
 | 4 | 2 | point shadow cubemaps | combined image sampler array | fragment | `ShadowResources` |
 | 4 | 3 | spot shadow maps | combined image sampler array | fragment | `ShadowResources` |
+
+Forward set 5 的 surface binding 按 frame slot 缓存 image view 和 descriptor layout。对应 fence 完成后，首次使用或绑定变化时才写入。场景目标销毁前同时清空 AO 和 surface 的绑定缓存。
 
 ## Masked Depth/Shadow Material Descriptor
 
@@ -35,9 +38,9 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
 |---:|---:|---|---|---|---|
-| 0 | 0 | projection/inverse、viewport、mode-specific AO 参数 | uniform buffer | compute | `AmbientOcclusionPass` per-frame UBO |
+| 0 | 0 | projection/inverse/view、viewport、mode-specific AO 参数 | uniform buffer | compute | `AmbientOcclusionPass` per-frame UBO |
 | 0 | 1 | nonlinear AO depth | combined image sampler，nearest clamp | compute | `ForwardRenderer` AO depth |
-| 0 | 2 | oct-encoded view-facing normal | combined image sampler，nearest clamp | compute | `ForwardRenderer` AO normal |
+| 0 | 2 | RGBA16F world shading normal RG / roughness B / valid A | combined image sampler，nearest clamp | compute | `ForwardRenderer` normalRoughness |
 | 0 | 3 | positive linear-depth sampled view | combined image sampler，nearest clamp | compute | `ForwardRenderer` linear depth |
 | 0 | 4 | linear-depth storage mip views `[5]` | storage image array | compute | `ForwardRenderer` mip views |
 | 0 | 5 | raw AO output | storage image | compute | `ForwardRenderer` raw AO |
@@ -101,8 +104,8 @@ Forward PC offsets：model=0（64 bytes）、materialIndex=64、weightMode=68、
 | CPU 结构 | GLSL 结构/Block | Layout | 关键约束 |
 |---|---|---|---|
 | `ForwardLightingPass::UBOData` | `UniformBufferObject` | std140 | offsets 为 camera 0、view 16、jittered projection 80、current unjittered VP 144、previous unjittered VP 208、IBL mip count 272；总大小 288 bytes |
-| `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 96 bytes；`materialFactors.w` 为 alpha cutoff，`textureFlags.y/z` 为 alpha mode/render flags；独立 occlusion texture/sampler indices 与 strength，见 `material.glsl` |
-| `AmbientOcclusionPass::UBOData` | `AmbientOcclusionData`（`ao_common.glsl`） | std140 | projection 0、inverse projection 64、viewport 128、params 144、sample params 160；SSAO 使用 bias/sampleCount/blue-noise index，GTAO 使用 thickness/slice/step/Hilbert-R2 noise index；非 TAA index 固定 0，TAA 使用 temporal index；总大小 176 bytes |
+| `GlobalMaterialTableItem` | `GlobalMaterialTable` items | std430 | array stride 256 bytes；offset 96 起为十个 vec4 UV transform row（baseColor/MR/normal/emissive/occlusion 各两行）；`materialFactors.w` 为 alpha cutoff，`textureFlags.y/z` 为 alpha mode/render flags；独立 occlusion texture/sampler indices 与 strength，见 `material.glsl` |
+| `AmbientOcclusionPass::UBOData` | `AmbientOcclusionData`（`ao_common.glsl`） | std140 | projection 0、inverse projection 64、view 128、viewport 192、params 208、sample params 224；SSAO 使用 bias/sampleCount/blue-noise index，GTAO 使用 thickness/slice/step/Hilbert-R2 noise index；非 TAA index 固定 0，TAA 使用 temporal index；总大小 240 bytes |
 | `GPULightData` 及子结构 | `LightDataBuffer` | std430 | counts 与固定容量数组顺序一致 |
 | `GPUShadowData` 及子结构 | `ShadowDataBuffer` | std430 | CSM matrices、splits、bias、metadata 顺序一致 |
 
@@ -116,7 +119,7 @@ Gather 原有 specialization id 6 的 domain 新增值 4；独立 single/MSAA Ga
 
 Resolve specialization id 0=maxSortedFragments，默认64、1～128；16-byte fragment PC：nodeCapacity=0、debugView=4、maxTraversalNodes=8、inspectedLayer=12。单采样 Resolve 不声明 gl_SampleID；MSAA Resolve 读取该 built-in、sampleRateShading/minSampleShading=1。输出预乘 RGB+coverage，HDR 与 optional cleared reactive 使用相同 ONE/ONE_MINUS_SRC_ALPHA blend/write state。无 HDR sampled descriptor，MSAA Blend 后 hardware Average resolve。
 
-设备 optional fragmentStoresAndAtomics/post-depth-coverage 与 sampleRateShading enabled 状态分开暴露；PPLL 按 shader、descriptor、R32 storage atomic、maxStorageBufferRange 和 PC limits 回退 Sorted。B 基础色验证设置现属于 `TransparencySettings`，用于三种透明模式。更多见 `docs/features/transparency-ppll.md`。
+设备 optional fragmentStoresAndAtomics/post-depth-coverage 与 sampleRateShading enabled 状态分开暴露；PPLL 按 shader、descriptor、R32 storage atomic、maxStorageBufferRange 和 PC limits 回退 Sorted。基础色验证设置属于 `TransparencySettings`，用于三种透明模式。更多见 `docs/features/transparency-ppll.md`。
 
 ## Vertex Interface
 
@@ -127,14 +130,14 @@ Resolve specialization id 0=maxSortedFragments，默认64、1～128；16-byte fr
 | 2 | `texCoord` | `R32G32_SFLOAT` | `vec2 inTexCoord` |
 | 3 | `tangent` | `R32G32B32A32_SFLOAT` | `vec4 inTangent` |
 
-Shadow pipeline 使用精简映射：location 0 为 position，location 1 直接映射 `Vertex::texCoord`，只供 masked shadow fragment 执行 Alpha cutoff。Depth/normal pipeline 使用 location 0/1/2 的 position/normal/texCoord。
+Shadow pipeline 使用精简映射：location 0 为 position，location 1 直接映射 `Vertex::texCoord`，只供 masked shadow fragment 执行 Alpha cutoff。Depth/normal pipeline 使用与 Forward 相同的 location 0/1/2/3 position/normal/texCoord/tangent。
 
 ## Forward Fragment Outputs
 
 | Render domain / AA | Location 0 | Location 1 | Blend/depth contract |
 |---|---|---|---|
-| OPAQUE/MASK + TAA | scene-linear HDR | `R16G16_SFLOAT` motion（Shader 声明 `vec4`，仅 RG 落盘） | blend off；depth test/write |
-| OPAQUE/MASK + non-TAA | scene-linear HDR | 未绑定 | blend off；depth test/write |
+| OPAQUE/MASK + TAA | scene-linear HDR | `R16G16_SFLOAT` motion（Shader 声明 `vec4`，仅 RG 落盘） | blend off；shared Prepass 为 EQUAL/no write，否则 LESS/write |
+| OPAQUE/MASK + non-TAA | scene-linear HDR | 未绑定 | blend off；shared Prepass 为 EQUAL/no write，否则 LESS/write |
 | BLEND + TAA | premultiplied scene-linear HDR | reactive coverage | 两个 attachment 使用相同 `ONE / ONE_MINUS_SRC_ALPHA` blend；depth test、no depth write |
 | BLEND + non-TAA | premultiplied scene-linear HDR | 未绑定 | `ONE / ONE_MINUS_SRC_ALPHA` blend；depth test、no depth write |
 
@@ -151,10 +154,22 @@ Composite 输出预乘 RGB + coverage；HDR ONE/ONE_MINUS_SRC_ALPHA。TAA 第二
 
 ## Depth/Normal Prepass 接口
 
-- `depth_normal_prepass.vert` 在 location 0/1 输出 view-space mesh normal 与 view-space position；fragment 输入保持相同 location 和默认透视正确插值。
-- `depth_normal_prepass.frag` 用逐像素 `normalize(-viewPosition)` 将插值 normal 翻转到面向摄像机的半球，再 oct 编码到 AO normal target。
-- opaque 与 masked pipeline 共用 fragment shader 源码，使用 specialization constant `MASKED_PASS`（id 0，0/1）决定是否读取材质、采样 base-color Alpha 并执行 cutoff；两条 pipeline 都声明并绑定 set 1，masked 分支才读取它。UV 来自 vertex location 2，两个 pipeline 都使用 Vulkan 1.3 dynamic cull。
-- view-facing 是 normal target 的生产者契约；`ssao.comp`、`gtao.comp` 和 bilateral filter 解码后直接消费，不重复执行 normal 翻转。
+- Vertex 输出 location 0 world normal、1 tangent、2 UV、3 bitangent、4 world position；除 UV 外使用 centroid。Forward/Prepass 共用位置与 basis helper，并声明 invariant gl_Position。
+- Fragment 输出 RGBA16F（oct world shading normal RG、perceptual roughness B、valid A）。normal map、normal UV transform、double-sided gl_FrontFacing 规则与 Forward 共用；缺失 TANGENT 使用位置/UV 导数建立 basis，不按 N·V 翻面。
+- 两条 pipeline 都采样 material；MASK specialization id 0 决定 Alpha cutoff。LEQUAL/write 与 Forward EQUAL/只读重放的 draw order 一致。MSAA + AO 使用独立单采样 depth，Forward MSAA 仍 LESS/write。
+- AO integrate 乘 mat3(view) 转换 normal；bilateral 直接比较 world normal 点积。Hi-Z 为同一 pass class 的 scope 外 compute phase，set 0 binding 0=nearest source sampled view、1=R32F storage mip；16-byte PC 为 source/destination uvec2 extent。
+
+## Reflection Compute 接口
+
+`ReflectionFrameData` / `ReflectionData` std140：projection=0、inverseProjection=64、view=128、inverseView=192、previousRasterVP=256、previousView=320、previousInverseRasterVP=384、viewport=448、traceParams=464、denoiseParams=480、uvec4 frameParams=496、environmentParams=512，总大小 528 bytes。每个 compute consumer 拥有受 frame fence 保护的 mapped UBO，写入后 flush。
+
+`SssrPass` set 0：binding 0 UBO；1 depth、2 normalRoughness、3 Hi-Z、4 opaqueRadiance、5 raw、6 ray length、7 previous radiance、8 previous depth、9 previous surface、10 previous moments、11 reprojected、12 filtered 均 combined sampler；13 RGBA16F radiance storage、14 RGBA16F moments storage、15 R32F ray-length storage。每帧四组 set，分别属于四个 dispatch phase。颜色/历史使用 linear clamp，depth/cache/Hi-Z/ray length 使用 nearest clamp；depth 为 depth-read-only、cache shader-read-only，compute scratch/history 为 GENERAL。未使用 binding 仍绑定有效资源。
+
+`ReflectionCompositePass` set 0：0 UBO、1 opaqueBase、2 depth、3 surface、4 W、5 reflection、6 prefiltered cubemap、7 RGBA16F storage output、8 ray length。除 storage/UBO 外均 combined sampler。借用 IBL cube sampler；screen inputs nearest clamp。prepare/composite 每帧独立 set，4-byte uint phase PC。
+
+Forward specialization id 7=REFLECTIONS_ENABLED、8=USE_SURFACE_CACHE，均只对 opaque/mask 生效。反射开启时 location 0=B、1=motion、2=W；Skybox location 2 输出零。透明仍计算完整自身 IBL，不使用 opaque cache。矩阵包含实际 raster jitter，SSSR 不叠加额外 UV jitter 差。
+
+材质 UV 变换按 `offset + rotation * scale * uv` 在 CPU 生成两行 affine coefficients，五张贴图分别存储；fragment helper 对 Forward/Prepass/Shadow 的 color、Alpha、MR、normal、occlusion、emissive 采样一致应用。仅接受 TEXCOORD_0，包含 KHR_texture_transform.texCoord 覆盖规则；有效非零 UV set 明确加载失败。
 
 ## 纹理和颜色假设
 
@@ -168,6 +183,14 @@ Composite 输出预乘 RGB + coverage；HDR ONE/ONE_MINUS_SRC_ALPHA。TAA 第二
 - TAA reactive mask 为单 mip/单 layer，优先 `R8_UNORM`、回退 `R16_SFLOAT`，使用 nearest clamp；Sorted pipeline 的 location 1 输出 coverage，以与 HDR 相同的 blend 累积重叠层，无 independentBlend 要求；WBOIT composite 直接写 1-revealage，blend disabled。
 - BRDF LUT 使用 `R16G16_SFLOAT`，由独立 2D sampler 采样。
 - shadow maps 当前使用 `D32_SFLOAT`；directional 为 2D array，point 为 cube，spot 为 2D。
+
+## Render Debug backend 接口
+
+`ForwardRenderer::setDebugDrawData(ImDrawData*)` 接收当帧非拥有指针，并记录 `VulkanManager::getSwapchainGeneration()`。ImGui 生成的 CPU draw lists 只在本帧使用，Renderer 不缓存到下一次 NewFrame。录制时 generation 不匹配则跳过 overlay。
+
+官方 Dear ImGui v1.92.7 GLFW/Vulkan backend 由 xmake `glfw=true / vulkan_no_proto=true` 构建，Vulkan function pointers 通过动态 loader 提供。ImGui pipeline/layout、字体/纹理 descriptors、vertex/index buffers 与专用 descriptor pool 独立于 Forward 的 sets 0～6；场景 CPU/GPU block、push constants、material table 不因面板新增字段。backend 内部 Shader 接口由同版本官方实现管理，不把它改写为项目自定义 scene layout。
+
+输出为当前 swapchain color format、1 sample、1 mip/layer 的 dynamic rendering attachment，无 depth/stencil；在 Tone Mapping/FXAA 之后以 `ColorAttachmentOptimal` LOAD/STORE。barrier 为 ColorAttachmentOutput/ColorAttachmentWrite -> ColorAttachmentOutput/ColorAttachmentRead|Write，之后沿原路径 Present。UI 不参与 HDR exposure、reflection radiance、temporal history 或 FXAA。format/image-count 变化重建 backend；extent-only 变化复用。具体生命周期见 [Render Debug](../features/render-debug-panel.md)。本轮编译与 GPU 验收 Pending。
 
 ## 未来 Descriptor 架构（未实现）
 

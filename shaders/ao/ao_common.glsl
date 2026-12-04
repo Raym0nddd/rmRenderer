@@ -5,6 +5,7 @@ layout(std140, set = 0, binding = 0) uniform AmbientOcclusionData
 {
     mat4 projection;
     mat4 inverseProjection;
+    mat4 view;
     vec4 viewport;      // xy: extent, zw: inverse extent
     vec4 params;        // x: radius, y: falloff start, z: bias / thickness, w: intensity
     uvec4 sampleParams; // x/y: algorithm samples, z: noise index, w: depth mip count
