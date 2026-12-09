@@ -5,6 +5,8 @@
 - 实现状态：Proposed
 - 关联里程碑：近期目标 12
 - 目标：用确定性输入、可解释 AOV 和量化误差验证渲染算法，不把“画面看起来相近”当作唯一证据。
+- 阶段 1 的 [Verify CLI](../../verify/README.md) 支持在 Blender EEVEE 和 Filament 中直接打开 glTF，以及按 case 显式的相机和投影出最终颜色图。下面的 AOV 与 Mitsuba 方案作为后续算法验证候选。
+- 阶段 2 的共享 case 支持屏幕空间反射和关闭 AA。预设固定缺省行为及各后端的实现映射，运行记录保存解析和读回结果。参见 [Verify 渲染设置](../../verify/README.md#渲染设置)。
 
 ## 验证边界
 

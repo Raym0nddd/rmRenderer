@@ -24,6 +24,11 @@ build/
 /renderdoc/debug/
 /renderdoc/*.rdc
 /renderdoc/*.cap
+
+# Render verification tool installs and run artifacts.
+/verify/.cache/
+/verify/runs/
+
 __pycache__/
 *.py[cod]
 

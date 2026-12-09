@@ -1,0 +1,23 @@
+{
+    "defaults": {
+        "reflections": "off"
+    },
+    "renderers": {
+        "eevee": {
+            "defaults": {"antiAliasing": "sampling"},
+            "screenSpaceReflectionAlgorithm": "screen-trace",
+            "antiAliasingModes": {
+                "sampling": {"renderSamples": 64, "viewportSamples": 16, "viewportReprojection": true},
+                "none": {"renderSamples": 1, "viewportSamples": 1, "viewportReprojection": false}
+            }
+        },
+        "filament": {
+            "defaults": {"antiAliasing": "none"},
+            "screenSpaceReflectionAlgorithm": "ssr"
+        },
+        "rmrenderer": {
+            "defaults": {"antiAliasing": "none"},
+            "screenSpaceReflectionAlgorithm": "sssr"
+        }
+    }
+}

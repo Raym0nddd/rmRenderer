@@ -1,0 +1,49 @@
+{
+    "schemaVersion": 1,
+    "id": "reflections-static",
+    "scene": "scene.glb",
+    "camera": {
+        "eye": [
+            0,
+            4.8,
+            16
+        ],
+        "target": [
+            0,
+            0.8,
+            0
+        ],
+        "up": [
+            0,
+            1,
+            0
+        ],
+        "projection": {
+            "type": "perspective",
+            "verticalFovDegrees": 55,
+            "near": 0.1,
+            "far": 1000
+        }
+    },
+    "dimensions": {
+        "width": 1920,
+        "height": 1080
+    },
+    "environment": {
+        "backgroundSrgb": [
+            0,
+            0,
+            0
+        ],
+        "ibl": "../../../assets/studio_small_09_4k.exr",
+        "showSkybox": true
+    },
+    "renderSettings": {
+        "reflections": "screen-space",
+        "antiAliasing": "none"
+    },
+    "capture": {
+        "frames": 4,
+        "fixedTimestepSeconds": 0.016666666666666666
+    }
+}

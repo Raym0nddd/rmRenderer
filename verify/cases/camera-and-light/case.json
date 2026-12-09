@@ -1,0 +1,19 @@
+{
+    "schemaVersion": 1,
+    "id": "camera-and-light",
+    "scene": "scene.glb",
+    "camera": {
+        "eye": [0, 0, 4],
+        "target": [0, 0, 0],
+        "up": [0, 1, 0],
+        "projection": {
+            "type": "perspective",
+            "verticalFovDegrees": 38,
+            "near": 0.1,
+            "far": 20
+        }
+    },
+    "dimensions": {"width": 480, "height": 270},
+    "environment": {"backgroundSrgb": [0, 0, 0]},
+    "capture": {"frames": 4, "fixedTimestepSeconds": 0.016666666666666666}
+}

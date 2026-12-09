@@ -1,0 +1,98 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "title": "rmRenderer Verify Case v1",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schemaVersion", "id", "scene", "camera", "dimensions"],
+    "properties": {
+        "schemaVersion": {"const": 1},
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$"},
+        "scene": {"type": "string", "minLength": 1, "description": "glTF or GLB path relative to the case file"},
+        "camera": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["eye", "target", "up", "projection"],
+            "properties": {
+                "eye": {"$ref": "#/$defs/vec3"},
+                "target": {"$ref": "#/$defs/vec3"},
+                "up": {"$ref": "#/$defs/vec3"},
+                "projection": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["type", "verticalFovDegrees", "near", "far"],
+                    "properties": {
+                        "type": {"const": "perspective"},
+                        "verticalFovDegrees": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 180},
+                        "near": {"type": "number", "exclusiveMinimum": 0},
+                        "far": {"type": "number", "exclusiveMinimum": 0}
+                    }
+                }
+            }
+        },
+        "dimensions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["width", "height"],
+            "properties": {
+                "width": {"type": "integer", "minimum": 1},
+                "height": {"type": "integer", "minimum": 1}
+            }
+        },
+        "environment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["backgroundSrgb"],
+            "default": {"backgroundSrgb": [0, 0, 0]},
+            "properties": {
+                "backgroundSrgb": {
+                    "allOf": [
+                        {"$ref": "#/$defs/vec3"},
+                        {"items": {"minimum": 0, "maximum": 1}}
+                    ]
+                },
+                "ibl": {
+                    "type": "string",
+                    "pattern": "\\.([eE][xX][rR]|[hH][dD][rR])$",
+                    "description": "Equirectangular HDR image path relative to the case file"
+                },
+                "iblRotationDegrees": {
+                    "type": "number",
+                    "default": 0,
+                    "description": "Right-handed rotation of the environment around glTF world +Y"
+                },
+                "showSkybox": {"type": "boolean", "default": false}
+            },
+            "dependentRequired": {"iblRotationDegrees": ["ibl"]},
+            "if": {"required": ["showSkybox"], "properties": {"showSkybox": {"const": true}}},
+            "then": {"required": ["ibl"]}
+        },
+        "capture": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["frames", "fixedTimestepSeconds"],
+            "default": {"frames": 4, "fixedTimestepSeconds": 0.016666666666666666},
+            "properties": {
+                "frames": {"type": "integer", "minimum": 1},
+                "fixedTimestepSeconds": {"type": "number", "exclusiveMinimum": 0}
+            }
+        },
+        "renderSettings": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "profile": {"type": "string", "pattern": "^verify-v[1-9][0-9]*$", "default": "verify-v1"},
+                "reflections": {
+                    "enum": ["off", "screen-space"],
+                    "description": "Screen-space reflections. Environment lighting is configured separately."
+                },
+                "antiAliasing": {
+                    "const": "none",
+                    "description": "Disable anti-aliasing. Omit to use the renderer's Verify profile."
+                }
+            }
+        }
+    },
+    "$defs": {
+        "vec3": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}}
+    }
+}
