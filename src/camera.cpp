@@ -21,6 +21,23 @@ namespace rmRenderer
         updateViewProjectionMatrix();
     }
 
+    Camera &Camera::setView(const CameraView &view)
+    {
+        position = view.eye;
+        orbitTarget = view.target;
+        orbitDistance = glm::length(orbitTarget - position);
+        front = glm::normalize(orbitTarget - position);
+        right = glm::normalize(glm::cross(front, view.up));
+        up = glm::normalize(glm::cross(right, front));
+        fov = view.verticalFov;
+        nearPlane = view.nearPlane;
+        farPlane = view.farPlane;
+        // Preserve the supplied roll until the user rotates the camera.
+        syncAnglesFromFront();
+        updateViewProjectionMatrix();
+        return *this;
+    }
+
     Camera &Camera::setPosition(const glm::vec3 &pos)
     {
         position = pos;

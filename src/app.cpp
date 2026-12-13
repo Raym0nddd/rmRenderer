@@ -7,13 +7,16 @@
 #include "light/shadow_resources.hpp"
 
 #include "renderer/anti_aliasing.hpp"
-#include "renderer/forward_renderer.hpp"
+#include "renderer/renderer.hpp"
 #include "debug/render_debug_panel.hpp"
 #if RMRENDERER_ENABLE_RDC_DEBUG
 #include "debug/rdc_debug_capture_controller.hpp"
 #endif
 
 #include <algorithm>
+#include <charconv>
+#include <cctype>
+#include <string_view>
 #include <stdexcept>
 #include <utility>
 
@@ -22,17 +25,187 @@ namespace rmRenderer
     App::App() = default;
     App::~App() = default;
 
-    void App::init(AppInitInfo initInfo)
+    App::AppInitInfo App::parseCommandLine(int argc, char **argv)
+    {
+        AppInitInfo info;
+        info.title = "rmRenderer Vulkan Demo";
+        HeadlessOptions options;
+        bool headlessRequested = false;
+        bool sizeSpecified = false;
+        bool framesSpecified = false;
+        std::optional<std::filesystem::path> settingsPath;
+        bool rdcRequested = false;
+        auto parseNumber = [](std::string_view text, auto &number, bool allowZero = false)
+        {
+            const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+            if (error != std::errc{} || end != text.data() + text.size() ||
+                number < 0 || (!allowZero && number == 0))
+            {
+                throw std::invalid_argument("Invalid numeric argument: " + std::string(text));
+            }
+        };
+
+        for (int i = 1; i < argc; ++i)
+        {
+            const std::string_view argument(argv[i]);
+            if (argument == "--headless")
+            {
+                headlessRequested = true;
+                continue;
+            }
+            if (++i == argc)
+            {
+                throw std::invalid_argument("Missing value for " + std::string(argument));
+            }
+            const std::string_view value(argv[i]);
+#if RMRENDERER_ENABLE_RDC_DEBUG
+            if (argument.starts_with("--rdc-debug-"))
+            {
+                rdcRequested = true;
+                if (argument == "--rdc-debug-session")
+                {
+                    info.rdcDebugSessionDirectory = value;
+                }
+                else if (argument == "--rdc-debug-case")
+                {
+                    info.rdcDebugCaseId = value;
+                }
+                else if (argument == "--rdc-debug-max-captures")
+                {
+                    parseNumber(value, info.rdcDebugMaxCaptures);
+                }
+                else if (argument == "--rdc-debug-captures-on-start")
+                {
+                    parseNumber(value, info.rdcDebugCapturesOnStart, true);
+                }
+                else
+                {
+                    throw std::invalid_argument("Unknown RDC option: " + std::string(argument));
+                }
+                continue;
+            }
+#endif
+            if (argument == "--scene")
+            {
+                info.scenePath = std::filesystem::path(value);
+            }
+            else if (argument == "--settings")
+            {
+                settingsPath = std::filesystem::path(value);
+            }
+            else if (argument == "--export-settings")
+            {
+                options.exportSettingsPath = std::filesystem::path(value);
+            }
+            else if (argument == "--size")
+            {
+                sizeSpecified = true;
+                const auto separator = value.find('x');
+                if (separator == std::string_view::npos)
+                {
+                    throw std::invalid_argument("--size expects WIDTHxHEIGHT.");
+                }
+                parseNumber(value.substr(0, separator), info.width);
+                parseNumber(value.substr(separator + 1), info.height);
+            }
+            else if (argument == "--frames")
+            {
+                framesSpecified = true;
+                parseNumber(value, options.frameCount);
+            }
+            else if (argument == "--output")
+            {
+                options.outputPath = value;
+            }
+            else
+            {
+                throw std::invalid_argument("Unknown option: " + std::string(argument));
+            }
+        }
+        if (info.scenePath)
+        {
+            auto extension = info.scenePath->extension().string();
+            std::transform(extension.begin(), extension.end(), extension.begin(),
+                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if ((extension != ".glb" && extension != ".gltf") || !std::filesystem::is_regular_file(*info.scenePath))
+            {
+                throw std::invalid_argument("Expected an existing .glb or .gltf scene: " + info.scenePath->string());
+            }
+        }
+        if (settingsPath)
+        {
+            auto file = loadRenderSettings(*settingsPath);
+            if ((sizeSpecified && file.dimensions) || (framesSpecified && file.frameCount))
+            {
+                throw std::invalid_argument("Specify dimensions and frames only once, via CLI or settings.");
+            }
+            if (file.dimensions)
+            {
+                info.width = file.dimensions->x;
+                info.height = file.dimensions->y;
+            }
+            info.renderSettings = std::move(file.settings);
+            options.frameCount = file.frameCount.value_or(options.frameCount);
+            options.fixedTimestepSeconds = file.fixedTimestepSeconds.value_or(options.fixedTimestepSeconds);
+        }
+        if (headlessRequested)
+        {
+            if (rdcRequested || options.outputPath.extension() != ".png")
+            {
+                throw std::invalid_argument("--headless requires --output PATH.png and excludes RDC options.");
+            }
+            const auto conflictsWithInput = [&](const std::filesystem::path &output)
+            {
+                if (!std::filesystem::exists(output))
+                {
+                    return false;
+                }
+                const auto &environment = info.renderSettings.environment;
+                return (info.scenePath && std::filesystem::equivalent(output, *info.scenePath)) ||
+                    (settingsPath && std::filesystem::equivalent(output, *settingsPath)) ||
+                    (environment && environment->iblPath && std::filesystem::equivalent(output, *environment->iblPath));
+            };
+            if (conflictsWithInput(options.outputPath))
+            {
+                throw std::invalid_argument("--output would overwrite an input file.");
+            }
+            if (options.exportSettingsPath &&
+                (options.exportSettingsPath->empty() || conflictsWithInput(*options.exportSettingsPath) ||
+                    std::filesystem::absolute(*options.exportSettingsPath).lexically_normal() ==
+                        std::filesystem::absolute(options.outputPath).lexically_normal()))
+            {
+                throw std::invalid_argument("Provide a separate file for --export-settings.");
+            }
+            info.headless = options;
+        }
+        else if (framesSpecified || !options.outputPath.empty() || options.exportSettingsPath)
+        {
+            throw std::invalid_argument("--frames, --output and --export-settings require --headless.");
+        }
+#if RMRENDERER_ENABLE_RDC_DEBUG
+        if (!info.rdcDebugSessionDirectory.empty() && info.rdcDebugCaseId.empty())
+        {
+            info.rdcDebugCaseId = info.rdcDebugSessionDirectory.filename().string();
+        }
+#endif
+        return info;
+    }
+
+    void App::init(const AppInitInfo &initInfo)
     {
         initLogger();
-        try
+        headless = initInfo.headless;
+        if (headless)
         {
-            isWindowInitialized = initWindow(initInfo.width, initInfo.height, initInfo.title);
-            if (!isWindowInitialized || !initInput())
+            VulkanManager::getInstance().initHeadless();
+        }
+        else
+        {
+            if (!initWindow(initInfo.width, initInfo.height, initInfo.title) || !initInput())
             {
                 throw std::runtime_error("Failed to initialize the window input system.");
             }
-            initVulkan();
+            VulkanManager::getInstance().init(window);
 #if RMRENDERER_ENABLE_RDC_DEBUG
             if (!initInfo.rdcDebugSessionDirectory.empty())
             {
@@ -49,27 +222,52 @@ namespace rmRenderer
                     window);
             }
 #endif
-            UploadManager::getInstance().init();
+        }
 
-            // Initialize application-owned render resources before creating the renderer.
-            if (!initLighting() ||
-                !setupTestSceneReflections() ||
-                !initRenderer())
-            {
-                throw std::runtime_error("Failed to initialize test scene or renderer resources.");
-            }
+        UploadManager::getInstance().init();
+        if (!initLighting())
+        {
+            throw std::runtime_error("Failed to initialize lighting.");
+        }
+        const bool loaded = initInfo.scenePath
+            ? setupGltfScene(*initInfo.scenePath, static_cast<float>(initInfo.width) / initInfo.height)
+            : setupTestSceneReflections();
+        if (!loaded)
+        {
+            throw std::runtime_error("Failed to initialize scene.");
+        }
+        initRenderer(initInfo);
+        if (!headless)
+        {
             renderDebugPanel = std::make_unique<RenderDebugPanel>();
             renderDebugPanel->setup();
         }
-        catch (const std::exception &e)
+    }
+
+    void App::runHeadless()
+    {
+        const auto &scene = renderer->getForwardRenderer();
+        LOG_INFO("Headless frame count: {}, SSSR active: {}", headless->frameCount,
+            scene.getActiveReflectionSettings().mode == ReflectionMode::StochasticSsr);
+        for (uint32_t i = 0; i < headless->frameCount; ++i)
         {
-            LOG_ERROR("Application initialization failed: {}", e.what());
-            abort();
+            renderer->drawOffscreenFrame(i + 1 == headless->frameCount);
         }
+        renderer->saveOffscreenPng(headless->outputPath);
+        if (headless->exportSettingsPath)
+        {
+            exportRenderSettings(*headless->exportSettingsPath, scene);
+        }
+        LOG_INFO("Saved frame {} to {}", headless->frameCount, headless->outputPath.string());
     }
 
     void App::run()
     {
+        if (headless)
+        {
+            runHeadless();
+            return;
+        }
         try
         {
             double previousTime = glfwGetTime();
@@ -85,12 +283,10 @@ namespace rmRenderer
                 inputSystem.beginFrame();
                 glfwPollEvents();
                 const InputState &inputState = inputSystem.publishFrame();
-                // Draw data belongs to this CPU frame; clear the prior frame before NewFrame invalidates it.
-                renderer->setDebugDrawData(nullptr);
                 renderDebugPanel->beginFrame();
-                renderDebugPanel->drawSettings(*renderer);
+                renderDebugPanel->drawSettings(renderer->getForwardRenderer());
                 processInput(inputState, deltaTime);
-                renderer->setDebugDrawData(renderDebugPanel->endFrame());
+                renderDebugPanel->endFrame();
 #if RMRENDERER_ENABLE_RDC_DEBUG
                 if (rdcDebugCaptureController)
                 {
@@ -110,7 +306,7 @@ namespace rmRenderer
                         rdcDebugCaptureController->beginFrame(snapshot);
                     try
                     {
-                        renderer->drawFrame();
+                        renderer->drawFrame(*renderDebugPanel);
                     }
                     catch (...)
                     {
@@ -146,12 +342,11 @@ namespace rmRenderer
                 }
                 else
                 {
-                    renderer->drawFrame();
+                    renderer->drawFrame(*renderDebugPanel);
                 }
 #else
-                renderer->drawFrame();
+                renderer->drawFrame(*renderDebugPanel);
 #endif
-                renderer->setDebugDrawData(nullptr);
             }
         }
         catch (const std::exception &e)
@@ -161,27 +356,28 @@ namespace rmRenderer
         }
     }
 
-    bool App::initRenderer()
+    void App::initRenderer(const AppInitInfo &info)
     {
-        auto forwardRenderer = std::make_unique<ForwardRenderer>(
+        renderer = std::make_unique<Renderer>(
             renderScene.getRenderInput(),
             lightResources,
             shadowResources);
-        forwardRenderer->setAntiAliasingSettings({
-            .mode = AntiAliasingMode::None,
-        });
-        forwardRenderer->setAmbientOcclusionSettings({
-            .mode = AmbientOcclusionMode::Gtao,
-            .gtao = {.radius = 0.1f},
-        });
-        // Each scene supplies ray distances and tolerances in its own world units.
-        forwardRenderer->setReflectionSettings(initialReflectionSettings);
-        forwardRenderer->setup();
-        forwardRenderer->setCameraView(initialCameraPosition, initialCameraTarget, initialCameraVerticalFov);
-
-        LOG_INFO("Render settings are available in the Render Debug panel. C changes camera mode; F11 captures RenderDoc in RDC builds.");
-        renderer = std::move(forwardRenderer);
-        return true;
+        auto &forwardRenderer = renderer->getForwardRenderer();
+        const auto &settings = info.renderSettings;
+        forwardRenderer.setEnvironmentSettings(settings.environment.value_or(initialEnvironment));
+        forwardRenderer.setAntiAliasingSettings(settings.antiAliasing.value_or(initialAntiAliasingSettings));
+        forwardRenderer.setAmbientOcclusionSettings(settings.ambientOcclusion.value_or(initialAmbientOcclusionSettings));
+        forwardRenderer.setReflectionSettings(settings.reflections.value_or(initialReflectionSettings));
+        if (headless)
+        {
+            renderer->setupOffscreen({static_cast<uint32_t>(info.width), static_cast<uint32_t>(info.height)});
+        }
+        else
+        {
+            renderer->setup();
+            LOG_INFO("Render Debug: C changes camera mode; F11 captures RenderDoc in RDC builds.");
+        }
+        forwardRenderer.setCameraView(settings.camera.value_or(initialCamera));
     }
 
     void App::processInput(
@@ -204,10 +400,10 @@ namespace rmRenderer
         if (!captureKeyboard && inputState.isKeyPressed(GLFW_KEY_C))
         {
             const Camera::Mode nextMode =
-                renderer->getCameraMode() == Camera::Mode::Free
+                renderer->getForwardRenderer().getCameraMode() == Camera::Mode::Free
                     ? Camera::Mode::Orbit
                     : Camera::Mode::Free;
-            renderer->setCameraMode(nextMode);
+            renderer->getForwardRenderer().setCameraMode(nextMode);
         }
 
 #if RMRENDERER_ENABLE_RDC_DEBUG
@@ -217,7 +413,7 @@ namespace rmRenderer
         }
 #endif
 
-        const Camera::Mode cameraMode = renderer->getCameraMode();
+        const Camera::Mode cameraMode = renderer->getForwardRenderer().getCameraMode();
         const bool primaryMouseDown =
             inputState.isMouseButtonDown(GLFW_MOUSE_BUTTON_LEFT);
         const bool secondaryMouseDown =
@@ -255,7 +451,7 @@ namespace rmRenderer
         cameraInput.panView =
             !captureMouse && cameraMode == Camera::Mode::Orbit && secondaryMouseDown;
 
-        renderer->updateCamera(cameraInput, deltaTime);
+        renderer->getForwardRenderer().updateCamera(cameraInput, deltaTime);
     }
 
     bool App::initLighting()
@@ -326,26 +522,10 @@ namespace rmRenderer
         return true;
     }
 
-    bool App::initVulkan()
-    {
-        if (!isWindowInitialized)
-        {
-            LOG_ERROR("Cannot initialize Vulkan without a valid window");
-            return false;
-        }
-
-        VulkanManager::getInstance().init(window);
-        return true;
-    }
-
     bool App::cleanup()
     {
         if (renderDebugPanel)
         {
-            if (renderer)
-            {
-                renderer->setDebugDrawData(nullptr);
-            }
             renderDebugPanel->cleanup();
             renderDebugPanel.reset();
         }
@@ -370,7 +550,10 @@ namespace rmRenderer
             isLightingInitialized = false;
         }
 
-        MipmapGenerator::getInstance().cleanup();
+        if (VulkanManager::getInstance().getDevice())
+        {
+            MipmapGenerator::getInstance().cleanup();
+        }
 
         if (isRenderSceneInitialized)
         {
@@ -397,7 +580,7 @@ namespace rmRenderer
             isWindowInitialized = false;
         }
 
-        LOG_INFO("Window and GLFW resources cleaned up successfully");
+        LOG_INFO("Application cleanup complete.");
         return true;
     }
 

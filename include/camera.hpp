@@ -4,6 +4,16 @@
 
 namespace rmRenderer
 {
+    struct CameraView
+    {
+        glm::vec3 eye{0.0f, 5.0f, 18.0f};
+        glm::vec3 target{0.0f, 4.0f, 0.0f};
+        glm::vec3 up{0.0f, 1.0f, 0.0f};
+        float verticalFov = glm::radians(60.0f);
+        float nearPlane = 0.1f;
+        float farPlane = 1000.0f;
+    };
+
     struct CameraControlInput
     {
         glm::vec3 movement{0.0f};
@@ -27,10 +37,17 @@ namespace rmRenderer
         Camera(float fov, float aspectRatio, float nearPlane, float farPlane);
         ~Camera() = default;
 
+        Camera &setView(const CameraView &view);
         Camera &setPosition(const glm::vec3 &pos);
         Camera &setTarget(const glm::vec3 &target);
         Camera &setUp(const glm::vec3 &up);
         Camera &setMode(Mode mode);
+
+        void setAspectRatio(float aspect)
+        {
+            aspectRatio = aspect;
+            updateViewProjectionMatrix();
+        }
 
         void update(const CameraControlInput &input, float deltaTime);
         Mode getMode() const { return mode; }

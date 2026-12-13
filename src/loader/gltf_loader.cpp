@@ -12,6 +12,9 @@
 
 #include <tiny_gltf.h>
 #include <cmath>
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
 #include <utility>
 
 namespace rmRenderer::GltfLoader
@@ -378,13 +381,104 @@ namespace rmRenderer::GltfLoader
         }
     }
 
+    static void extractSceneInfo(
+        const tinygltf::Model &model,
+        const tinygltf::Node &node,
+        const glm::mat4 &world,
+        SceneInfo &scene)
+    {
+        const auto direction = [&](int axis)
+        {
+            const glm::vec3 vector(world[axis]);
+            const float length = glm::length(vector);
+            if (!(length > 0.0f) || !std::isfinite(length))
+            {
+                throw std::runtime_error("Invalid glTF camera or light transform: " + node.name);
+            }
+            return vector / length;
+        };
+
+        if (node.camera >= 0 && !scene.camera)
+        {
+            const auto &camera = model.cameras.at(node.camera);
+            if (camera.type == "perspective")
+            {
+                const auto &projection = camera.perspective;
+                CameraView view;
+                view.eye = glm::vec3(world[3]);
+                view.target = view.eye - direction(2);
+                view.up = direction(1);
+                view.verticalFov = static_cast<float>(projection.yfov);
+                view.nearPlane = static_cast<float>(projection.znear);
+                if (projection.zfar > 0.0)
+                {
+                    view.farPlane = static_cast<float>(projection.zfar);
+                }
+                else
+                {
+                    // The renderer uses a finite projection. Fit the far plane to scene bounds after upload.
+                    view.farPlane = 0.0f;
+                }
+                if (!(view.nearPlane > 0.0f) || (projection.zfar != 0.0 && !(view.farPlane > view.nearPlane)) ||
+                    !(view.verticalFov > 0.0f && view.verticalFov < glm::radians(180.0f)) ||
+                    !(glm::length(glm::cross(view.target - view.eye, view.up)) > 0.0f))
+                {
+                    throw std::runtime_error("Invalid glTF perspective camera: " + node.name);
+                }
+                scene.camera = view;
+            }
+        }
+
+        if (node.light < 0)
+        {
+            return;
+        }
+        const auto &source = model.lights.at(node.light);
+        PunctualLight light{};
+        if (source.type == "directional")
+        {
+            light.type = LightType::Directional;
+        }
+        else if (source.type == "point")
+        {
+            light.type = LightType::Point;
+        }
+        else if (source.type == "spot")
+        {
+            light.type = LightType::Spot;
+            light.innerConeAngle = static_cast<float>(source.spot.innerConeAngle);
+            light.outerConeAngle = static_cast<float>(source.spot.outerConeAngle);
+        }
+        else
+        {
+            throw std::runtime_error("Unsupported glTF light type: " + source.type);
+        }
+
+        light.position = glm::vec3(world[3]);
+        if (light.type != LightType::Point)
+        {
+            light.direction = -direction(2);
+        }
+        if (source.color.size() == 3)
+        {
+            light.color = glm::vec3(source.color[0], source.color[1], source.color[2]);
+        }
+        light.intensity = static_cast<float>(source.intensity);
+        if (source.range > 0.0)
+        {
+            light.range = static_cast<float>(source.range);
+        }
+        scene.lights.push_back(light);
+    }
+
     static void processGltfNode(
         const tinygltf::Model &model,
         int nodeIndex,
         const glm::mat4 &parentTransform,
-        std::vector<rmRenderer::RenderableData> &outRenderables)
+        std::vector<rmRenderer::RenderableData> &outRenderables,
+        SceneInfo *outSceneInfo)
     {
-        const tinygltf::Node &node = model.nodes[nodeIndex];
+        const tinygltf::Node &node = model.nodes.at(nodeIndex);
 
         // Compute local transform
         glm::mat4 localTransform(1.0f);
@@ -421,10 +515,15 @@ namespace rmRenderer::GltfLoader
             outRenderables.push_back(renderable);
         }
 
+        if (outSceneInfo)
+        {
+            extractSceneInfo(model, node, globalTransform, *outSceneInfo);
+        }
+
         // Recursively process child nodes
         for (int childIndex : node.children)
         {
-            processGltfNode(model, childIndex, globalTransform, outRenderables);
+            processGltfNode(model, childIndex, globalTransform, outRenderables, outSceneInfo);
         }
     }
 
@@ -587,7 +686,8 @@ namespace rmRenderer::GltfLoader
 
     bool loadGltfModel(
         const std::filesystem::path &filepath,
-        RenderAssetData &outAssetData)
+        RenderAssetData &outAssetData,
+        SceneInfo *outSceneInfo)
     {
         tinygltf::Model model;
         tinygltf::TinyGLTF loader;
@@ -595,7 +695,10 @@ namespace rmRenderer::GltfLoader
         std::string warn;
 
         // load according to file type
-        bool isBin = filepath.extension() == ".glb";
+        auto extension = filepath.extension().string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const bool isBin = extension == ".glb";
         bool ret = isBin ? loader.LoadBinaryFromFile(&model, &err, &warn, filepath.string())
                          : loader.LoadASCIIFromFile(&model, &err, &warn, filepath.string());
 
@@ -619,13 +722,17 @@ namespace rmRenderer::GltfLoader
         }
 
         outAssetData = {};
+        if (outSceneInfo)
+        {
+            *outSceneInfo = {};
+        }
 
         // 0. Process scene graph to extract renderables
-        const tinygltf::Scene &scene = model.scenes[model.defaultScene >= 0 ? model.defaultScene : 0];
+        const tinygltf::Scene &scene = model.scenes.at(model.defaultScene >= 0 ? model.defaultScene : 0);
         for (int nodeIndex : scene.nodes)
         {
             LOG_MESH_TRACE("Processing GLTF node {} from scene '{}'.", nodeIndex, scene.name);
-            processGltfNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables);
+            processGltfNode(model, nodeIndex, glm::mat4(1.0f), outAssetData.renderables, outSceneInfo);
         }
 
         // 1. Process Materials

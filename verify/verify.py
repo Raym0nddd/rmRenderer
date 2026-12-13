@@ -8,13 +8,13 @@ import subprocess
 import sys
 from uuid import uuid4
 
-from adapters import filament
+from adapters import filament, rmrenderer
 from scene_case import DEFAULT_CAPTURE, load_case, resolve_render_settings
 
 
 ROOT = Path(__file__).resolve().parent
-RENDERERS = {"eevee": "blender", "filament": "filament"}
-OUTPUT_SUFFIXES = {"eevee": (".png",), "filament": (".tif", ".tiff")}
+RENDERERS = {"eevee": "blender", "filament": "filament", "rmrenderer": "rmrenderer"}
+OUTPUT_SUFFIXES = {"eevee": (".png",), "filament": (".tif", ".tiff"), "rmrenderer": (".png",)}
 
 
 def create_output_directory(parent, prefix):
@@ -32,6 +32,8 @@ def scene_size(value):
 
 
 def renderer_executable(renderer):
+    if renderer == "rmrenderer":
+        return rmrenderer.find_executable(), "debug"
     name = RENDERERS[renderer]
     entry = json.loads((ROOT / "renderers.lock.json").read_text(encoding="utf-8"))[name]
     install = ROOT / ".cache" / name / entry["version"]
@@ -63,13 +65,17 @@ def open_eevee(executable, scene, dimensions, case_path, report_path, ibl, outpu
         command += ["--output", str(output)]
     subprocess.run(command, check=True)
     if output is not None:
-        with output.open("rb") as file:
-            header = file.read(24)
-        if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR":
-            raise ValueError(f"EEVEE did not produce a PNG: {output}")
-        actual = struct.unpack(">II", header[16:])
-        if actual != dimensions:
-            raise ValueError(f"EEVEE output size is {actual[0]}x{actual[1]}, expected {dimensions[0]}x{dimensions[1]}")
+        validate_png("EEVEE", output, dimensions)
+
+
+def validate_png(renderer, output, dimensions):
+    with output.open("rb") as file:
+        header = file.read(24)
+    if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR":
+        raise ValueError(f"{renderer} did not produce a PNG: {output}")
+    actual = struct.unpack(">II", header[16:])
+    if actual != dimensions:
+        raise ValueError(f"{renderer} output size is {actual[0]}x{actual[1]}, expected {dimensions[0]}x{dimensions[1]}")
 
 
 def open_scene(args):
@@ -105,6 +111,7 @@ def open_scene(args):
     run_dir = create_output_directory(runs, f"{prefix}-{args.renderer}-")
     settings_path = None
     report_path = None
+    effective_path = None
     if case is not None:
         report = {
             "caseId": case["id"], "renderer": args.renderer, "rendererVersion": version,
@@ -115,6 +122,11 @@ def open_scene(args):
         if args.renderer == "eevee":
             settings_path = run_dir / "case.json"
             settings_path.write_text(json.dumps(case, indent=2) + "\n", encoding="utf-8")
+        elif args.renderer == "rmrenderer":
+            settings_path = run_dir / "render_settings.json"
+            rmrenderer.write_settings(settings_path, case, render_settings, ibl)
+            if args.mode == "headless":
+                effective_path = run_dir / "effective-settings.json"
         else:
             settings_path = run_dir / "filament-settings.json"
             filament.write_settings(settings_path, case, render_settings)
@@ -122,6 +134,10 @@ def open_scene(args):
     def launch(staged_image):
         if args.renderer == "eevee":
             open_eevee(executable, scene, dimensions, settings_path, report_path, ibl, staged_image)
+        elif args.renderer == "rmrenderer":
+            rmrenderer.open_scene(executable, scene, dimensions, settings_path, staged_image, effective_path)
+            if staged_image is not None:
+                validate_png("rmRenderer", staged_image, dimensions)
         else:
             capture = case["capture"] if case is not None else DEFAULT_CAPTURE
             filament.open_scene(executable, scene, dimensions, capture, settings_path, ibl, staged_image)
@@ -138,14 +154,15 @@ def open_scene(args):
     try:
         staged_image = staging / f"color{suffixes[0]}"
         launch(staged_image)
-        if report_path is not None and args.renderer == "filament":
-            effective = filament.read_render_settings(staged_image)
+        if report_path is not None and args.renderer in ("filament", "rmrenderer"):
+            effective = (rmrenderer.read_render_settings(effective_path) if args.renderer == "rmrenderer"
+                         else filament.read_render_settings(staged_image))
             for feature, value in effective.items():
                 render_settings[feature]["effective"] = value
             report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
             for feature, setting in render_settings.items():
                 if setting["effective"] != setting["resolved"]:
-                    raise ValueError(f"Filament {feature} expected {setting['resolved']}, got {setting['effective']}")
+                    raise ValueError(f"{args.renderer} {feature} expected {setting['resolved']}, got {setting['effective']}")
         # On Windows rename publishes the validated file without replacing an existing output.
         staged_image.rename(output)
     finally:

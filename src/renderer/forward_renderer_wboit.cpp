@@ -17,7 +17,7 @@ namespace rmRenderer
         const PassImageBinding &ambientOcclusion)
     {
         SceneFrameTargets &targets = sceneFrameTargets[frameIndex];
-        const vk::Extent2D extent = VulkanManager::getInstance().getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         const vk::ImageSubresourceRange colorRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
         const vk::ImageSubresourceRange depthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
         const auto colorStage = vk::PipelineStageFlagBits2::eColorAttachmentOutput;

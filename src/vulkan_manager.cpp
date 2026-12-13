@@ -6,6 +6,7 @@
 #include <cstring>
 #include <vector>
 #include <set>
+#include <stdexcept>
 #include <string>
 
 VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
@@ -18,17 +19,33 @@ namespace rmRenderer
         initDispatchLoader();
         createInstance();
         createSurface();
+        initializeDeviceResources();
+        createSwapchain();
+    }
+
+    void VulkanManager::initHeadless()
+    {
+        window = nullptr;
+        initDispatchLoader();
+        createInstance();
+        initializeDeviceResources();
+    }
+
+    void VulkanManager::initializeDeviceResources()
+    {
         pickPhysicalDevice();
         createLogicalDevice();
         createAllocator();
-        createSwapchain();
         createCommandPool();
     }
 
     void VulkanManager::cleanup()
     {
-        waitIdle();
-        cleanupSwapchain();
+        if (device)
+        {
+            waitIdle();
+            cleanupSwapchain();
+        }
 
         if (device)
         {
@@ -64,6 +81,7 @@ namespace rmRenderer
         if (surface)
         {
             instance.destroySurfaceKHR(surface);
+            surface = nullptr;
         }
 
 #ifndef NDEBUG
@@ -97,14 +115,15 @@ namespace rmRenderer
 
     void VulkanManager::initDispatchLoader()
     {
-        vk::detail::DynamicLoader dl;
+        // Keep the loader alive for the dispatcher and VMA throughout the lifetime of the VulkanManager.
+        static vk::detail::DynamicLoader dl;
         vkGetInstanceProcAddrFn = dl.getProcAddress<PFN_vkGetInstanceProcAddr>("vkGetInstanceProcAddr");
         vkGetDeviceProcAddrFn = dl.getProcAddress<PFN_vkGetDeviceProcAddr>("vkGetDeviceProcAddr");
 
         if (vkGetInstanceProcAddrFn == nullptr || vkGetDeviceProcAddrFn == nullptr)
         {
             LOG_ERROR("failed to load Vulkan function pointers");
-            RM_DEBUG_BREAK("Failed to load Vulkan function pointers");
+            throw std::runtime_error("Failed to load Vulkan function pointers.");
         }
 
         VULKAN_HPP_DEFAULT_DISPATCHER.init(vkGetInstanceProcAddrFn);
@@ -113,16 +132,18 @@ namespace rmRenderer
 
     void VulkanManager::createInstance()
     {
-        uint32_t extensionCount = 0;
-        const char **glfwExtensions = glfwGetRequiredInstanceExtensions(&extensionCount);
-        if (glfwExtensions == nullptr || extensionCount == 0)
-        {
-            LOG_ERROR("failed to query GLFW Vulkan extensions");
-            RM_DEBUG_BREAK("Failed to query GLFW Vulkan extensions");
-        }
-
         std::vector<const char *> enabledLayers;
-        std::vector<const char *> enabledExtensions(glfwExtensions, glfwExtensions + extensionCount);
+        std::vector<const char *> enabledExtensions;
+        if (window)
+        {
+            uint32_t extensionCount = 0;
+            const char **extensions = glfwGetRequiredInstanceExtensions(&extensionCount);
+            if (!extensions || extensionCount == 0)
+            {
+                throw std::runtime_error("Failed to query GLFW Vulkan extensions.");
+            }
+            enabledExtensions.assign(extensions, extensions + extensionCount);
+        }
 
         // add desired extensions and layers
         for (const char *layer : DesiredValidationLayers)
@@ -168,8 +189,11 @@ namespace rmRenderer
             .setPEnabledLayerNames(enabledLayers);
 
         auto [res, instance] = vk::createInstance(createInfo);
+        if (res != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("Failed to create Vulkan instance: " + vk::to_string(res));
+        }
         this->instance = instance;
-        VK_CHECK(res);
 
         VULKAN_HPP_DEFAULT_DISPATCHER.init(instance);
         LOG_INFO("Vulkan instance created successfully");
@@ -253,10 +277,10 @@ namespace rmRenderer
             }
 
             const QueueFamilyIndices indices = findQueueFamilies(candidate);
-            if (!indices.isComplete())
+            if (!indices.isComplete(bool(surface)))
             {
                 LOG_GPU_SELECTION_TRACE(
-                    "  rejected: required graphics/transfer and present queues are unavailable");
+                    "  rejected: required queue families are unavailable");
                 continue;
             }
             if (indices.graphicsFamily.value() != indices.transferFamily.value())
@@ -266,17 +290,20 @@ namespace rmRenderer
                 continue;
             }
 
-            if (!checkDeviceExtensionSupport(candidate))
+            if (surface && !checkDeviceExtensionSupport(candidate))
             {
                 LOG_GPU_SELECTION_TRACE("  rejected: required device extensions are unavailable");
                 continue;
             }
 
-            const SwapchainSupportDetails supportDetails = querySwapchainSupport(candidate);
-            if (supportDetails.formats.empty() || supportDetails.presentModes.empty())
+            if (surface)
             {
-                LOG_GPU_SELECTION_TRACE("  rejected: swapchain support is incomplete");
-                continue;
+                const SwapchainSupportDetails supportDetails = querySwapchainSupport(candidate);
+                if (supportDetails.formats.empty() || supportDetails.presentModes.empty())
+                {
+                    LOG_GPU_SELECTION_TRACE("  rejected: swapchain support is incomplete");
+                    continue;
+                }
             }
 
             vk::PhysicalDeviceVulkan12Features vulkan12Features{};
@@ -343,7 +370,7 @@ namespace rmRenderer
         if (!physicalDevice)
         {
             LOG_ERROR("failed to find a suitable GPU");
-            RM_DEBUG_BREAK("Failed to find a suitable GPU");
+            throw std::runtime_error("Failed to find a suitable GPU.");
         }
         else
         {
@@ -368,9 +395,13 @@ namespace rmRenderer
 
         std::set<uint32_t> uniqueQueueFamilies = {
             indices.graphicsFamily.value(),
-            indices.presentFamily.value(),
             indices.transferFamily.value(),
         };
+
+        if (surface)
+        {
+            uniqueQueueFamilies.insert(indices.presentFamily.value());
+        }
 
         std::vector<vk::DeviceQueueCreateInfo> queueCreateInfos;
         queueCreateInfos.reserve(uniqueQueueFamilies.size());
@@ -413,7 +444,11 @@ namespace rmRenderer
         features2.setPNext(&deviceFeatures)
             .setFeatures(optionalFeatures);
 
-        std::vector<const char *> enabledExtensions(DesiredDeviceExtensions.begin(), DesiredDeviceExtensions.end());
+        std::vector<const char *> enabledExtensions;
+        if (surface)
+        {
+            enabledExtensions.assign(DesiredDeviceExtensions.begin(), DesiredDeviceExtensions.end());
+        }
         auto [extensionResult, availableExtensions] = physicalDevice.enumerateDeviceExtensionProperties();
         VK_CHECK(extensionResult);
         postDepthCoverageEnabled = std::any_of(availableExtensions.begin(), availableExtensions.end(),
@@ -432,7 +467,10 @@ namespace rmRenderer
             .setPEnabledExtensionNames(enabledExtensions);
 
         auto [res, device] = physicalDevice.createDevice(createInfo);
-        VK_CHECK(res);
+        if (res != vk::Result::eSuccess)
+        {
+            throw std::runtime_error("Failed to create logical device: " + vk::to_string(res));
+        }
 
         this->device = device;
         VULKAN_HPP_DEFAULT_DISPATCHER.init(device);
@@ -444,22 +482,19 @@ namespace rmRenderer
         debugUtils.setObjectName(device, "Vulkan.Device");
 
         graphicsQueue = device.getQueue(indices.graphicsFamily.value(), 0);
-        presentQueue = device.getQueue(indices.presentFamily.value(), 0);
+        if (surface)
+        {
+            presentQueue = device.getQueue(indices.presentFamily.value(), 0);
+        }
         transferQueue = device.getQueue(indices.transferFamily.value(), 0);
         debugUtils.setObjectName(graphicsQueue, "Queue.Graphics");
-        if (presentQueue != graphicsQueue)
+        if (presentQueue && presentQueue != graphicsQueue)
         {
             debugUtils.setObjectName(presentQueue, "Queue.Present");
         }
         if (transferQueue != graphicsQueue && transferQueue != presentQueue)
         {
             debugUtils.setObjectName(transferQueue, "Queue.Transfer");
-        }
-
-        if (!device)
-        {
-            LOG_ERROR("failed to create logical device");
-            RM_DEBUG_BREAK("Failed to create logical device");
         }
 
         // execute callbacks
@@ -674,7 +709,10 @@ namespace rmRenderer
         while (width == 0 || height == 0)
         {
             glfwGetFramebufferSize(window, &width, &height);
-            glfwWaitEvents();
+            if (width == 0 || height == 0)
+            {
+                glfwWaitEvents();
+            }
         }
 
         // TODO: Use fences to avoid queue-wide waits during swapchain recreation.
@@ -824,7 +862,7 @@ namespace rmRenderer
         for (uint32_t i = 0; i < queueFamilies.size(); ++i)
         {
             const vk::QueueFlags graphicsTransferFlags =
-                vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eTransfer;
+                vk::QueueFlagBits::eGraphics | vk::QueueFlagBits::eCompute | vk::QueueFlagBits::eTransfer;
             if (!indices.graphicsFamily.has_value() &&
                 (queueFamilies[i].queueFlags & graphicsTransferFlags) == graphicsTransferFlags)
             {
@@ -832,15 +870,18 @@ namespace rmRenderer
                 indices.transferFamily = i;
             }
 
-            auto [surfaceSupportResult, supportsPresent] =
-                device.getSurfaceSupportKHR(i, surface);
-            VK_CHECK(surfaceSupportResult);
-            if (supportsPresent)
+            if (surface)
             {
-                indices.presentFamily = i;
+                auto [surfaceSupportResult, supportsPresent] =
+                    device.getSurfaceSupportKHR(i, surface);
+                VK_CHECK(surfaceSupportResult);
+                if (supportsPresent)
+                {
+                    indices.presentFamily = i;
+                }
             }
 
-            if (indices.isComplete())
+            if (indices.isComplete(bool(surface)))
             {
                 break;
             }
@@ -849,39 +890,27 @@ namespace rmRenderer
         return indices;
     }
 
-    uint32_t VulkanManager::swapImage(vk::Semaphore waitSemaphore)
+    vk::ResultValue<uint32_t> VulkanManager::acquireSwapchainImage(vk::Semaphore waitSemaphore)
     {
-        while (true)
+        auto acquired = device.acquireNextImageKHR(
+            swapchain, std::numeric_limits<uint64_t>::max(), waitSemaphore, nullptr);
+        if (acquired.result == vk::Result::eErrorOutOfDateKHR)
         {
-            auto [result, imageIndex] = device.acquireNextImageKHR(
-                swapchain,
-                std::numeric_limits<uint64_t>::max(),
-                waitSemaphore,
-                nullptr);
-
-            if (result == vk::Result::eSuccess)
-                return imageIndex;
-
-            // recreate and acquire again
-            if (result == vk::Result::eErrorOutOfDateKHR || result == vk::Result::eSuboptimalKHR)
-            {
-                LOG_TRACE("Swapchain is out of date or suboptimal, recreating swapchain...");
-                recreateSwapchain();
-            }
-            else
-            {
-                LOG_ERROR("failed to acquire swap chain image: {}", vk::to_string(result));
-                return -1;
-            }
+            recreateSwapchain();
         }
+        return acquired;
     }
 
-    void VulkanManager::presentImage(vk::PresentInfoKHR presentInfo)
+    void VulkanManager::presentImage(vk::PresentInfoKHR presentInfo, bool recreateAfterPresent)
     {
         auto res = presentQueue.presentKHR(presentInfo);
         switch (res)
         {
         case vk::Result::eSuccess:
+            if (recreateAfterPresent)
+            {
+                recreateSwapchain();
+            }
             break;
         case vk::Result::eErrorOutOfDateKHR:
         case vk::Result::eSuboptimalKHR:

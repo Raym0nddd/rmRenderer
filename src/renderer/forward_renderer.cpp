@@ -9,8 +9,7 @@
 #include "util/math_util.hpp"
 #include "vulkan_manager.hpp"
 
-#include <imgui.h>
-#include <backends/imgui_impl_vulkan.h>
+#include <stdexcept>
 
 #include <algorithm>
 #include <array>
@@ -60,19 +59,14 @@ namespace rmRenderer
     RdcDebugFrameSnapshot ForwardRenderer::getRdcDebugFrameSnapshot(
         uint64_t applicationFrameIndex) const
     {
-        const VulkanManager &vulkanManager = VulkanManager::getInstance();
-        const vk::Extent2D extent = vulkanManager.getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         const bool usesTemporalAntiAliasing =
             activeAntiAliasingSettings.mode == AntiAliasingMode::Taa;
 
         return {
             .applicationFrameIndex = applicationFrameIndex,
-            .frameInFlightIndex = getCurrentFrameInFlightIndex(),
-            .swapchainImageIndex = getCurrentSwapchainImageIndex(),
             .width = extent.width,
             .height = extent.height,
-            .swapchainFormat = vk::to_string(vulkanManager.getSwapchainImageFormat()),
-            .swapchainColorSpace = vk::to_string(vulkanManager.getSwapchainColorSpace()),
             .cameraMode = camera.getMode() == Camera::Mode::Free ? "Free" : "Orbit",
             .cameraPosition = camera.getPosition(),
             .cameraFront = camera.getFront(),
@@ -111,15 +105,11 @@ namespace rmRenderer
     }
 #endif
 
-    void ForwardRenderer::setDebugDrawData(ImDrawData *drawData)
+    void ForwardRenderer::setup(const RenderOutputInfo &output)
     {
-        debugDrawData = drawData;
-        debugDrawDataSwapchainGeneration = VulkanManager::getInstance().getSwapchainGeneration();
-    }
-
-    void ForwardRenderer::setup()
-    {
-        Renderer::setup();
+        device = VulkanManager::getInstance().getDevice();
+        allocator = VulkanManager::getInstance().getAllocator();
+        outputInfo = output;
 
         RM_ASSERT(
             renderSceneInput.vertexBuffer,
@@ -177,7 +167,7 @@ namespace rmRenderer
             "ForwardRenderer could not find a supported TAA reactive mask format.");
 
         const vk::Extent2D extent =
-            VulkanManager::getInstance().getSwapchainExtent();
+            outputInfo.extent;
         camera =
             Camera(
                 glm::radians(60.0f),
@@ -191,10 +181,19 @@ namespace rmRenderer
                 .setMode(Camera::Mode::Free);
         previousViewProjection = camera.getViewProjectionMatrix();
 
-        ibl.init("assets/studio_small_09_4k.exr");
-        RM_ASSERT(
-            ibl.getIBLResource(iblResource),
-            "Failed to get processed IBL resources.");
+        if (environmentSettings.iblPath)
+        {
+            ibl.init(*environmentSettings.iblPath);
+        }
+        else
+        {
+            ibl.initBlack();
+        }
+        if (!ibl.getIBLResource(iblResource))
+        {
+            ibl.cleanup();
+            throw std::runtime_error("Failed to get processed IBL resources.");
+        }
 
         ImageUtil::createImage(
             allocator,
@@ -215,22 +214,6 @@ namespace rmRenderer
             whiteAmbientOcclusion,
             "AO.WhiteFallback");
 
-        auto createSwapchainResources = [this]()
-        {
-            createSceneFrameTargets();
-            rebuildDependentPipelines();
-        };
-        auto destroySwapchainResources = [this]()
-        {
-            destroySceneFrameTargets();
-        };
-
-        createForwardResourceCallbackId =
-            VulkanManager::getInstance().registerCreateSwapchainCallback(
-                createSwapchainResources);
-        destroyForwardResourceCallbackId =
-            VulkanManager::getInstance().registerDestroySwapchainCallback(
-                destroySwapchainResources);
         createSceneFrameTargets();
 
         // The renderer owns the material binding shared by lighting, masked
@@ -297,14 +280,14 @@ namespace rmRenderer
             .renderingConfig = getToneMappingPipelineRenderingConfig(),
             .encodeOutputSrgbInShader =
                 !usesFxaa() &&
-                shouldEncodeFinalOutputSrgbInShader(),
+                outputInfo.encodeSrgbInShader,
         });
         fxaaPass.setup({
             .device = device,
             .frameCount = MaxFramesInFlight,
             .renderingConfig = getFxaaPipelineRenderingConfig(),
             .encodeOutputSrgbInShader =
-                shouldEncodeFinalOutputSrgbInShader(),
+                outputInfo.encodeSrgbInShader,
         });
         taaPass.setup({
             .device = device,
@@ -453,39 +436,22 @@ namespace rmRenderer
         materialDescriptorSetLayout = nullptr;
     }
 
-    void ForwardRenderer::recordCmd(
+    PassImageBinding ForwardRenderer::recordScene(
         vk::CommandBuffer commandBuffer,
-        uint32_t imageIndex)
+        uint32_t frameIndex,
+        const PassImageBinding &outputBefore)
     {
-        if (imageIndex >= swapchainImages.size() ||
-            imageIndex >= swapchainImageViews.size() ||
-            currentFrame >= sceneFrameTargets.size())
+        if (!outputBefore || outputBefore.extent != outputInfo.extent ||
+            outputBefore.format != outputInfo.colorFormat ||
+            outputBefore.samples != vk::SampleCountFlagBits::e1 ||
+            frameIndex >= sceneFrameTargets.size())
         {
-            LOG_ERROR(
-                "ForwardRenderer swapchain image index {} is out of range.",
-                imageIndex);
-            return;
+            throw std::invalid_argument("Invalid scene output or frame slot.");
         }
 
-        // The base renderer already waited this slot fence: consume its prior GPU snapshot first.
-        consumePpllStatistics(currentFrame);
-
-        auto result = commandBuffer.reset();
-        VK_CHECK(result);
-
-        vk::CommandBufferBeginInfo beginInfo{};
-        result = commandBuffer.begin(beginInfo);
-        VK_CHECK(result);
-
-        const DebugUtils &debugUtils =
-            VulkanManager::getInstance().getDebugUtils();
-        const std::string frameLabelName =
-            "Frame[" + std::to_string(currentFrame) +
-            "].SwapchainImage[" + std::to_string(imageIndex) + "]";
-        debugUtils.beginCommandLabel(
-            commandBuffer,
-            frameLabelName,
-            DebugLabelColor::Frame);
+        // The caller waited for this slot before recording.
+        consumePpllStatistics(frameIndex);
+        const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
 
         // Build current scene submission; only Sorted requires CPU depth ordering.
         buildSceneDrawLists(
@@ -503,7 +469,7 @@ namespace rmRenderer
             lightResources.getPointLights(),
             lightResources.getSpotLights(),
             camera,
-            currentFrame);
+            frameIndex);
 
         debugUtils.beginCommandLabel(
             commandBuffer,
@@ -522,7 +488,7 @@ namespace rmRenderer
         debugUtils.endCommandLabel(commandBuffer);
 
         const vk::Extent2D extent =
-            VulkanManager::getInstance().getSwapchainExtent();
+            outputInfo.extent;
         const glm::mat4 currentViewProjection =
             camera.getViewProjectionMatrix();
         const glm::mat4 jitteredProjection =
@@ -547,7 +513,7 @@ namespace rmRenderer
                 ? previousViewProjection
                 : currentViewProjection;
         lightingPass.updateFrameData(
-            currentFrame,
+            frameIndex,
             camera,
             jitteredProjection,
             currentViewProjection,
@@ -555,13 +521,13 @@ namespace rmRenderer
         if (usesPrepass())
         {
             depthNormalPrepass.updateFrameData(
-                currentFrame,
+                frameIndex,
                 camera.getViewMatrix(),
                 jitteredProjection);
         }
 
         SceneFrameTargets &frameTargets =
-            sceneFrameTargets[currentFrame];
+            sceneFrameTargets[frameIndex];
         GPUImage &nativeHdrTarget = frameTargets.nativeHdr;
         GPUImage &depthTarget = frameTargets.depth;
         GPUImage &motionTarget = frameTargets.motion;
@@ -589,7 +555,7 @@ namespace rmRenderer
         };
 
         const PassImageBinding ambientOcclusionBinding =
-            recordPrepassAndAmbientOcclusion(commandBuffer, currentFrame, jitteredProjection);
+            recordPrepassAndAmbientOcclusion(commandBuffer, frameIndex, jitteredProjection);
         const bool sharedPrepassDepth = usesPrepass() && !multisampleResolve;
 
         std::vector<vk::ImageMemoryBarrier2> preRenderBarriers;
@@ -661,9 +627,9 @@ namespace rmRenderer
             .clearValue =
                 vk::ClearValue().setColor(
                     std::array<float, 4>{
-                        0.7765f,
-                        0.9608f,
-                        0.9059f,
+                        backgroundLinear.r,
+                        backgroundLinear.g,
+                        backgroundLinear.b,
                         1.0f,
                     }),
         };
@@ -781,12 +747,12 @@ namespace rmRenderer
 
             lightingPass.recordOpaque({
                 .commandBuffer = commandBuffer,
-                .frameIndex = currentFrame,
+                .frameIndex = frameIndex,
                 .materialDescriptorSet = materialDescriptorSet,
                 .lightDescriptorSet =
                     lightResources.getDescriptorSet(),
                 .shadowDescriptorSet =
-                    shadowResources.getDescriptorSet(currentFrame),
+                    shadowResources.getDescriptorSet(frameIndex),
                 .ambientOcclusion = ambientOcclusionBinding,
                 .surface = usesPrepass() && !multisampleResolve
                     ? PassImageBinding{.image = frameTargets.normalRoughness.image,
@@ -798,21 +764,24 @@ namespace rmRenderer
                 .opaqueDraws = &sceneDrawLists.opaque,
                 .maskedDraws = &sceneDrawLists.masked,
             });
-            skyboxPass.record(
-                commandBuffer,
-                skyboxClipToWorldDirection,
-                skyboxCurrentToPreviousClip);
+            if (environmentSettings.showSkybox)
+            {
+                skyboxPass.record(
+                    commandBuffer,
+                    skyboxClipToWorldDirection,
+                    skyboxCurrentToPreviousClip);
+            }
 
             if (!usesTaa() && !usesReflections() && !usesOit() && activeTransparencySettings.enabled)
             {
                 lightingPass.recordTransparent({
                     .commandBuffer = commandBuffer,
-                    .frameIndex = currentFrame,
+                    .frameIndex = frameIndex,
                     .materialDescriptorSet = materialDescriptorSet,
                     .lightDescriptorSet =
                         lightResources.getDescriptorSet(),
                     .shadowDescriptorSet =
-                        shadowResources.getDescriptorSet(currentFrame),
+                        shadowResources.getDescriptorSet(frameIndex),
                     .ambientOcclusion = ambientOcclusionBinding,
                     .scene = &renderSceneInput,
                     .draws = sceneDrawLists.transparent,
@@ -827,16 +796,16 @@ namespace rmRenderer
         }
         if (usesReflections())
         {
-            recordReflections(commandBuffer, currentFrame, jitteredProjection);
+            recordReflections(commandBuffer, frameIndex, jitteredProjection);
         }
         // OIT retains opaque HDR/depth across scopes, then performs its own final scene resolve.
         if (usesWboit())
         {
-            recordWboit(commandBuffer, currentFrame, ambientOcclusionBinding);
+            recordWboit(commandBuffer, frameIndex, ambientOcclusionBinding);
         }
         else if (usesPpll())
         {
-            recordPpll(commandBuffer, currentFrame, ambientOcclusionBinding);
+            recordPpll(commandBuffer, frameIndex, ambientOcclusionBinding);
         }
 
         // Reflections composite opaque color before transparency; TAA also needs a separate reactive attachment.
@@ -998,12 +967,12 @@ namespace rmRenderer
                 {
                     lightingPass.recordTransparent({
                         .commandBuffer = commandBuffer,
-                        .frameIndex = currentFrame,
+                        .frameIndex = frameIndex,
                         .materialDescriptorSet = materialDescriptorSet,
                         .lightDescriptorSet =
                             lightResources.getDescriptorSet(),
                         .shadowDescriptorSet =
-                            shadowResources.getDescriptorSet(currentFrame),
+                            shadowResources.getDescriptorSet(frameIndex),
                         .ambientOcclusion = ambientOcclusionBinding,
                         .scene = &renderSceneInput,
                         .draws = sceneDrawLists.transparent,
@@ -1156,17 +1125,14 @@ namespace rmRenderer
         else
         {
             toneMappingOutputBarrier
-                .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
-                .setSrcAccessMask(vk::AccessFlagBits2::eNone)
-                .setDstStageMask(
-                    vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-                .setDstAccessMask(
-                    vk::AccessFlagBits2::eColorAttachmentWrite)
-                .setOldLayout(vk::ImageLayout::eUndefined)
-                .setNewLayout(
-                    vk::ImageLayout::eColorAttachmentOptimal)
-                .setImage(swapchainImages[imageIndex])
-                .setSubresourceRange(colorSubresource);
+                .setSrcStageMask(outputBefore.stages)
+                .setSrcAccessMask(outputBefore.access)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+                .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+                .setOldLayout(outputBefore.layout)
+                .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                .setImage(outputBefore.image)
+                .setSubresourceRange(outputBefore.subresource);
         }
         preToneMappingBarriers.push_back(
             toneMappingOutputBarrier);
@@ -1294,7 +1260,7 @@ namespace rmRenderer
 
             taaPass.record({
                 .commandBuffer = commandBuffer,
-                .frameIndex = currentFrame,
+                .frameIndex = frameIndex,
                 .currentColor = hdrInput,
                 .motion = motionInput,
                 .depth = depthInput,
@@ -1344,7 +1310,7 @@ namespace rmRenderer
             previousViewProjection = currentViewProjection;
             previousSkyboxViewProjection =
                 currentSkyboxViewProjection;
-            previousTemporalDepthFrameIndex = currentFrame;
+            previousTemporalDepthFrameIndex = frameIndex;
             temporalHistoryValid = true;
             ++temporalFrameIndex;
         }
@@ -1354,20 +1320,10 @@ namespace rmRenderer
             previousSkyboxViewProjection = currentSkyboxViewProjection;
         }
 
-        const PassImageBinding swapchainOutput{
-            .image = swapchainImages[imageIndex],
-            .imageView = swapchainImageViews[imageIndex],
-            .subresource = colorSubresource,
-            .format =
-                VulkanManager::getInstance().getSwapchainImageFormat(),
-            .extent = extent,
-            .samples = vk::SampleCountFlagBits::e1,
-            .layout = vk::ImageLayout::eColorAttachmentOptimal,
-            .stages =
-                vk::PipelineStageFlagBits2::eColorAttachmentOutput,
-            .access =
-                vk::AccessFlagBits2::eColorAttachmentWrite,
-        };
+        PassImageBinding finalColor = outputBefore;
+        finalColor.layout = vk::ImageLayout::eColorAttachmentOptimal;
+        finalColor.stages = vk::PipelineStageFlagBits2::eColorAttachmentOutput;
+        finalColor.access = vk::AccessFlagBits2::eColorAttachmentWrite;
 
         debugUtils.beginCommandLabel(
             commandBuffer,
@@ -1392,7 +1348,7 @@ namespace rmRenderer
             };
             toneMappingPass.record({
                 .commandBuffer = commandBuffer,
-                .frameIndex = currentFrame,
+                .frameIndex = frameIndex,
                 .input = toneMappingInput,
                 .output = {
                     .image = linearLdrOutput,
@@ -1420,17 +1376,14 @@ namespace rmRenderer
                 .setImage(linearLdrTarget.image)
                 .setSubresourceRange(colorSubresource);
             preFxaaBarriers[1]
-                .setSrcStageMask(vk::PipelineStageFlagBits2::eNone)
-                .setSrcAccessMask(vk::AccessFlagBits2::eNone)
-                .setDstStageMask(
-                    vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-                .setDstAccessMask(
-                    vk::AccessFlagBits2::eColorAttachmentWrite)
-                .setOldLayout(vk::ImageLayout::eUndefined)
-                .setNewLayout(
-                    vk::ImageLayout::eColorAttachmentOptimal)
-                .setImage(swapchainImages[imageIndex])
-                .setSubresourceRange(colorSubresource);
+                .setSrcStageMask(outputBefore.stages)
+                .setSrcAccessMask(outputBefore.access)
+                .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+                .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+                .setOldLayout(outputBefore.layout)
+                .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+                .setImage(outputBefore.image)
+                .setSubresourceRange(outputBefore.subresource);
 
             vk::DependencyInfo preFxaaDependency{};
             preFxaaDependency.setImageMemoryBarriers(
@@ -1455,10 +1408,10 @@ namespace rmRenderer
             };
             fxaaPass.record({
                 .commandBuffer = commandBuffer,
-                .frameIndex = currentFrame,
+                .frameIndex = frameIndex,
                 .input = linearLdrInput,
                 .output = {
-                    .image = swapchainOutput,
+                    .image = finalColor,
                     .loadOp = vk::AttachmentLoadOp::eDontCare,
                     .storeOp = vk::AttachmentStoreOp::eStore,
                 },
@@ -1469,10 +1422,10 @@ namespace rmRenderer
         {
             toneMappingPass.record({
                 .commandBuffer = commandBuffer,
-                .frameIndex = currentFrame,
+                .frameIndex = frameIndex,
                 .input = toneMappingInput,
                 .output = {
-                    .image = swapchainOutput,
+                    .image = finalColor,
                     .loadOp = vk::AttachmentLoadOp::eDontCare,
                     .storeOp = vk::AttachmentStoreOp::eStore,
                 },
@@ -1482,89 +1435,20 @@ namespace rmRenderer
 
         debugUtils.endCommandLabel(commandBuffer);
 
-        // UI consumes the final display color. It stays outside HDR, reflection sources and AA history.
-        ImDrawData *frameDebugDrawData = std::exchange(debugDrawData, nullptr);
-        if (frameDebugDrawData && debugDrawDataSwapchainGeneration ==
-                VulkanManager::getInstance().getSwapchainGeneration() && frameDebugDrawData->TotalVtxCount > 0)
-        {
-            const auto uiBarrier = vk::ImageMemoryBarrier2{}
-                .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-                .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
-                .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-                .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentRead |
-                    vk::AccessFlagBits2::eColorAttachmentWrite)
-                .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                .setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)
-                .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
-                .setImage(swapchainImages[imageIndex]).setSubresourceRange(colorSubresource);
-            commandBuffer.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(uiBarrier));
+        return finalColor;
+    }
 
-            // using new dynamic rendering scope for UI
-            ScopedDebugLabel uiLabel(debugUtils, commandBuffer, "UI.RenderDebug", DebugLabelColor::PostProcess);
-            PassImageBinding uiOutput = swapchainOutput;
-            uiOutput.access |= vk::AccessFlagBits2::eColorAttachmentRead;
-            const std::array uiAttachments = {
-                PassColorAttachmentBinding{
-                    .image = uiOutput,
-                    .loadOp = vk::AttachmentLoadOp::eLoad,
-                    .storeOp = vk::AttachmentStoreOp::eStore,
-                },
-            };
-            DynamicRenderingScope uiScope(commandBuffer,
-                {.renderArea = vk::Rect2D{{0, 0}, extent}, .colorAttachments = uiAttachments});
-            ImGui_ImplVulkan_RenderDrawData(frameDebugDrawData, static_cast<VkCommandBuffer>(commandBuffer));
-        }
-
-        // Transition the swapchain image to present layout
-        vk::ImageMemoryBarrier2 presentBarrier{};
-        presentBarrier
-            .setSrcStageMask(
-                vk::PipelineStageFlagBits2::eColorAttachmentOutput)
-            .setSrcAccessMask(
-                vk::AccessFlagBits2::eColorAttachmentWrite)
-            .setDstStageMask(vk::PipelineStageFlagBits2::eNone)
-            .setDstAccessMask(vk::AccessFlagBits2::eNone)
-            .setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)
-            .setNewLayout(vk::ImageLayout::ePresentSrcKHR)
-            .setImage(swapchainImages[imageIndex])
-            .setSubresourceRange(vk::ImageSubresourceRange{
-                vk::ImageAspectFlagBits::eColor,
-                0,
-                1,
-                0,
-                1,
-            });
-
-        vk::DependencyInfo presentDependency{};
-        presentDependency.setImageMemoryBarriers(presentBarrier);
-        commandBuffer.pipelineBarrier2(presentDependency);
-
-        debugUtils.endCommandLabel(commandBuffer);
-        result = commandBuffer.end();
-        VK_CHECK(result);
+    void ForwardRenderer::rebuildOutputTargets(const RenderOutputInfo &output)
+    {
+        // The swapchain owner has drained both queues before replacing views.
+        outputInfo = output;
+        createSceneFrameTargets();
+        rebuildDependentPipelines();
+        invalidateTemporalHistory();
     }
 
     void ForwardRenderer::cleanup()
     {
-        debugDrawData = nullptr;
-        VulkanManager::getInstance().waitIdle();
-
-        if (createForwardResourceCallbackId != IdAllocator::InvalidId)
-        {
-            VulkanManager::getInstance()
-                .unregisterCreateSwapchainCallback(
-                    createForwardResourceCallbackId);
-            createForwardResourceCallbackId = IdAllocator::InvalidId;
-        }
-        if (destroyForwardResourceCallbackId != IdAllocator::InvalidId)
-        {
-            VulkanManager::getInstance()
-                .unregisterDestroySwapchainCallback(
-                    destroyForwardResourceCallbackId);
-            destroyForwardResourceCallbackId = IdAllocator::InvalidId;
-        }
-
         passesInitialized = false;
         ambientOcclusionPass.cleanup();
         depthNormalPrepass.cleanup();
@@ -1587,8 +1471,6 @@ namespace rmRenderer
         whiteAmbientOcclusionLayout = vk::ImageLayout::eUndefined;
         ibl.cleanup();
         iblResource = {};
-
-        Renderer::cleanup();
     }
 
     void ForwardRenderer::updateCamera(
@@ -1598,13 +1480,19 @@ namespace rmRenderer
         camera.update(input, deltaTime);
     }
 
-    void ForwardRenderer::setCameraView(
-        const glm::vec3 &position,
-        const glm::vec3 &target,
-        float verticalFov)
+    void ForwardRenderer::setEnvironmentSettings(const EnvironmentSettings &settings)
     {
-        camera.fov = verticalFov;
-        camera.setPosition(position).setTarget(target);
+        environmentSettings = settings;
+        for (int i = 0; i < 3; ++i)
+        {
+            const float c = settings.backgroundSrgb[i];
+            backgroundLinear[i] = c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+        }
+    }
+
+    void ForwardRenderer::setCameraView(const CameraView &view)
+    {
+        camera.setView(view);
         previousViewProjection = camera.getViewProjectionMatrix();
         invalidateTemporalHistory();
     }
@@ -2165,8 +2053,7 @@ namespace rmRenderer
             .colorAttachmentFormats = {
                 usesFxaa()
                     ? LinearLdrFormat
-                    : VulkanManager::getInstance()
-                          .getSwapchainImageFormat(),
+                    : outputInfo.colorFormat,
             },
             .rasterizationSamples = vk::SampleCountFlagBits::e1,
         };
@@ -2177,7 +2064,7 @@ namespace rmRenderer
     {
         return {
             .colorAttachmentFormats = {
-                VulkanManager::getInstance().getSwapchainImageFormat(),
+                outputInfo.colorFormat,
             },
             .rasterizationSamples = vk::SampleCountFlagBits::e1,
         };
@@ -2190,23 +2077,6 @@ namespace rmRenderer
             .colorAttachmentFormats = {ForwardColorFormat},
             .rasterizationSamples = vk::SampleCountFlagBits::e1,
         };
-    }
-
-    bool ForwardRenderer::shouldEncodeFinalOutputSrgbInShader() const
-    {
-        VulkanManager &vulkanManager =
-            VulkanManager::getInstance();
-        const vk::ColorSpaceKHR colorSpace =
-            vulkanManager.getSwapchainColorSpace();
-        RM_ASSERT(
-            colorSpace == vk::ColorSpaceKHR::eSrgbNonlinear,
-            "Tone Mapping currently supports only an sRGB nonlinear "
-            "swapchain color space.");
-
-        const vk::Format format =
-            vulkanManager.getSwapchainImageFormat();
-        return format != vk::Format::eB8G8R8A8Srgb &&
-               format != vk::Format::eR8G8B8A8Srgb;
     }
 
     glm::mat4 ForwardRenderer::getJitteredProjection(
@@ -2267,24 +2137,8 @@ namespace rmRenderer
         // Resize also changes the requested average-depth-complexity budget.
         resolveRenderSettings();
 
-        VulkanManager &vulkanManager =
-            VulkanManager::getInstance();
-        const vk::Extent2D extent =
-            vulkanManager.getSwapchainExtent();
-        if (extent.width == 0 ||
-            extent.height == 0 ||
-            vulkanManager.getSwapchainImages().empty())
-        {
-            LOG_ERROR(
-                "Cannot create scene frame targets for an empty "
-                "swapchain.");
-            return;
-        }
-
-        // update camera aspect ratio here
-        camera.aspectRatio =
-            static_cast<float>(extent.width) /
-            static_cast<float>(extent.height);
+        const vk::Extent2D extent = outputInfo.extent;
+        camera.setAspectRatio(static_cast<float>(extent.width) / static_cast<float>(extent.height));
 
         const auto createTarget = [this, extent](
                                       GPUImage &target,
@@ -2643,10 +2497,10 @@ namespace rmRenderer
         toneMappingPass.rebuildPipeline(
             getToneMappingPipelineRenderingConfig(),
             !usesFxaa() &&
-                shouldEncodeFinalOutputSrgbInShader());
+                outputInfo.encodeSrgbInShader);
         fxaaPass.rebuildPipeline(
             getFxaaPipelineRenderingConfig(),
-            shouldEncodeFinalOutputSrgbInShader());
+            outputInfo.encodeSrgbInShader);
     }
 
     bool ForwardRenderer::usesMultisampleResolve() const
@@ -2671,11 +2525,5 @@ namespace rmRenderer
     {
         return activeAmbientOcclusionSettings.mode !=
                AmbientOcclusionMode::None;
-    }
-
-    vk::PipelineStageFlags
-    ForwardRenderer::getImageAvailableWaitStage() const
-    {
-        return vk::PipelineStageFlagBits::eColorAttachmentOutput;
     }
 } // namespace rmRenderer

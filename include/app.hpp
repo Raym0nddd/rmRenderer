@@ -10,18 +10,18 @@
 #include "render_scene.hpp"
 #include "light/lighting_resources.hpp"
 #include "light/shadow_resources.hpp"
-#include "renderer/reflections.hpp"
+#include "renderer/render_settings.hpp"
+#include "loader/gltf_loader.hpp"
 
 #include <memory>
-#if RMRENDERER_ENABLE_RDC_DEBUG
+#include <optional>
 #include <cstdint>
 #include <filesystem>
 #include <string>
-#endif
 
 namespace rmRenderer
 {
-    class ForwardRenderer;
+    class Renderer;
     class RenderDebugPanel;
 #if RMRENDERER_ENABLE_RDC_DEBUG
     class RdcDebugCaptureController;
@@ -30,10 +30,21 @@ namespace rmRenderer
     class App
     {
     public:
+        struct HeadlessOptions
+        {
+            uint32_t frameCount = 4;
+            double fixedTimestepSeconds = 1.0 / 60.0;
+            std::filesystem::path outputPath;
+            std::optional<std::filesystem::path> exportSettingsPath;
+        };
+
         struct AppInitInfo
         {
-            int width = 800;
-            int height = 600;
+            int width = 1920;
+            int height = 1080;
+            std::optional<std::filesystem::path> scenePath;
+            RenderSettings renderSettings;
+            std::optional<HeadlessOptions> headless;
             const char *title = "rmRenderer-Vulkan";
 #if RMRENDERER_ENABLE_RDC_DEBUG
             std::filesystem::path rdcDebugSessionDirectory;
@@ -46,7 +57,8 @@ namespace rmRenderer
         App();
         ~App();
 
-        void init(AppInitInfo initInfo);
+        static AppInitInfo parseCommandLine(int argc, char **argv);
+        void init(const AppInitInfo &initInfo);
         void run();
         bool cleanup();
 
@@ -54,9 +66,12 @@ namespace rmRenderer
         bool initLogger();
         bool initWindow(int width = 800, int height = 600, const char *title = "rmRenderer-Vulkan");
         bool initInput();
-        bool initVulkan();
+        void runHeadless();
         bool initLighting();
-        bool initRenderer();
+        bool setupGltfScene(const std::filesystem::path &path, float aspectRatio);
+        bool setupSceneLights(const std::vector<GltfLoader::PunctualLight> &lights);
+        static CameraView calculatePreviewCamera(const RenderSceneInput &scene, float aspectRatio);
+        void initRenderer(const AppInitInfo &info);
         void processInput(const InputState &inputState, float deltaTime);
         void cleanupInput();
 
@@ -107,15 +122,23 @@ namespace rmRenderer
         RenderScene renderScene;
         LightingResources lightResources;
         ShadowResources shadowResources;
-        glm::vec3 initialCameraPosition{0.0f, 5.0f, 18.0f};
-        glm::vec3 initialCameraTarget{0.0f, 4.0f, 0.0f};
-        float initialCameraVerticalFov = glm::radians(60.0f);
+        CameraView initialCamera;
+        EnvironmentSettings initialEnvironment{
+            .iblPath = std::filesystem::path("assets/studio_small_09_4k.exr"),
+            .showSkybox = true,
+        };
+        AntiAliasingSettings initialAntiAliasingSettings;
+        AmbientOcclusionSettings initialAmbientOcclusionSettings{
+            .mode = AmbientOcclusionMode::Gtao,
+            .gtao = {.radius = 0.1f},
+        };
         ReflectionSettings initialReflectionSettings{
             .maxDistance = 4.0f,
             .thickness = 0.015f,
             .normalBias = 0.0015f,
         };
-        std::unique_ptr<ForwardRenderer> renderer;
+        std::optional<HeadlessOptions> headless;
+        std::unique_ptr<Renderer> renderer;
         std::unique_ptr<RenderDebugPanel> renderDebugPanel;
 #if RMRENDERER_ENABLE_RDC_DEBUG
         std::unique_ptr<RdcDebugCaptureController> rdcDebugCaptureController;

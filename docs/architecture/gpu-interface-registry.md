@@ -47,6 +47,10 @@ SSAO、GTAO prepare/downsample/main 与 bilateral filter 共享 set 0 layout；�
 | 0 | 6 | raw AO filter input | combined image sampler，nearest clamp | compute | `ForwardRenderer` raw AO |
 | 0 | 7 | filtered AO output | storage image | compute | `ForwardRenderer` filtered AO |
 
+## 最终颜色目标
+
+`RenderOutputInfo` 指定尺寸、格式和 shader sRGB 编码开关。`recordScene()` 借用单采样 `PassImageBinding`，以 DONT_CARE/STORE 覆盖全图。离屏目标为 2D R8G8B8A8_SRGB，单 mip、单 layer，ColorAttachment | TransferSrc，无 sampler。硬件进行一次 sRGB 编码，末帧转 TransferSrcOptimal，按每行 width × 4 字节原序写入 PNG。
+
 ## Tone Mapping Pipeline Descriptor Set
 
 | Set | Binding | 语义 | Vulkan 类型 | Shader stage | C++ 提供者 |
@@ -186,7 +190,7 @@ Forward specialization id 7=REFLECTIONS_ENABLED、8=USE_SURFACE_CACHE，均只�
 
 ## Render Debug backend 接口
 
-`ForwardRenderer::setDebugDrawData(ImDrawData*)` 接收当帧非拥有指针，并记录 `VulkanManager::getSwapchainGeneration()`。ImGui 生成的 CPU draw lists 只在本帧使用，Renderer 不缓存到下一次 NewFrame。录制时 generation 不匹配则跳过 overlay。
+`RenderDebugPanel::endFrame()` 保存当帧 ImGui draw data 和 swapchain generation。`recordOverlay()` 消费同 generation 的数据。
 
 官方 Dear ImGui v1.92.7 GLFW/Vulkan backend 由 xmake `glfw=true / vulkan_no_proto=true` 构建，Vulkan function pointers 通过动态 loader 提供。ImGui pipeline/layout、字体/纹理 descriptors、vertex/index buffers 与专用 descriptor pool 独立于 Forward 的 sets 0～6；场景 CPU/GPU block、push constants、material table 不因面板新增字段。backend 内部 Shader 接口由同版本官方实现管理，不把它改写为项目自定义 scene layout。
 
@@ -212,3 +216,9 @@ Forward specialization id 7=REFLECTIONS_ENABLED、8=USE_SURFACE_CACHE，均只�
 5. `sizeof`、`alignof`、offset 和 std140/std430 array stride。
 6. 本登记表、相关 feature 文档和验证步骤。
 7. 使用全局 descriptor index 时同时检查 slot generation、in-flight 延迟回收、non-uniform indexing 和 update-after-bind 同步契约。
+
+## 外部场景和无环境光输入
+
+- glTF 点光源和聚光灯未指定范围时，现有 Light Buffer 的 range 写 0。Forward Shader 对非正范围仅使用距离平方反比衰减。正范围沿用原衰减曲线。
+- 无环境光时沿用原有绑定。三张黑色 Cubemap 使用 RGBA16F，线性采样、ClampToEdge、Max LOD 0。全部六个面从 Undefined 转入 TransferDstOptimal，Clear 写入后切换至 ShaderReadOnlyOptimal，供 fragment 和 compute 采样。预过滤 mip 数为 1，BRDF LUT 保持 RG16F。
+- 关闭天空盒时将 backgroundSrgb 解码至线性 HDR 清屏色，再走现有色调映射和输出编码。未改变 Push Constant 和 Descriptor Layout。

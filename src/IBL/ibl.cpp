@@ -154,23 +154,6 @@ namespace rmRenderer
             iblResource.prefilteredMap,
             "IBL.Prefiltered");
 
-        GPUImageDesc brdfLUTDesc{};
-        brdfLUTDesc.width = brdfLUTSize;
-        brdfLUTDesc.height = brdfLUTSize;
-        brdfLUTDesc.depth = 1;
-        brdfLUTDesc.mipLevels = 1;
-        brdfLUTDesc.arrayLayers = 1;
-        brdfLUTDesc.format = brdfLUTFormat;
-        brdfLUTDesc.imageType = vk::ImageType::e2D;
-        brdfLUTDesc.viewType = vk::ImageViewType::e2D;
-        brdfLUTDesc.usage = iblMapUsage;
-        brdfLUTDesc.flags = {};
-        ImageUtil::createImage(
-            allocator,
-            brdfLUTDesc,
-            iblResource.brdfLUT,
-            "IBL.BRDFLUT");
-
         vk::SamplerCreateInfo equirectSamplerInfo{};
         equirectSamplerInfo.setMagFilter(vk::Filter::eLinear)
             .setMinFilter(vk::Filter::eLinear)
@@ -185,6 +168,71 @@ namespace rmRenderer
             equirectangularSampler,
             "IBL.EquirectangularSampler");
 
+        return createSamplersAndBrdfLutTexture();
+    }
+
+    void IBL::initBlack()
+    {
+        device = VulkanManager::getInstance().getDevice();
+        allocator = VulkanManager::getInstance().getAllocator();
+        iblResource.prefilteredMapMipLevels = 1;
+
+        GPUImageDesc desc{};
+        desc.width = desc.height = desc.depth = desc.mipLevels = 1;
+        desc.arrayLayers = 6;
+        desc.format = hdrFormat;
+        desc.imageType = vk::ImageType::e2D;
+        desc.viewType = vk::ImageViewType::eCube;
+        desc.flags = vk::ImageCreateFlagBits::eCubeCompatible;
+        desc.usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eTransferDst;
+        ImageUtil::createImage(allocator, desc, iblResource.environmentCubemap, "IBL.BlackEnvironment");
+        ImageUtil::createImage(allocator, desc, iblResource.irradianceMap, "IBL.BlackIrradiance");
+        ImageUtil::createImage(allocator, desc, iblResource.prefilteredMap, "IBL.BlackPrefiltered");
+
+        // Initialize all six faces before the first lighting or reflection pass.
+        VulkanManager::getInstance().immediateSubmit(QueueType::Graphics, [&](vk::CommandBuffer cmd)
+        {
+            const vk::ImageSubresourceRange faces{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 6};
+            const vk::ClearColorValue black{std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f}};
+            for (auto *image : {&iblResource.environmentCubemap, &iblResource.irradianceMap, &iblResource.prefilteredMap})
+            {
+                ImageUtil::cmdTransitionImageLayout(cmd, *image,
+                    vk::ImageLayout::eUndefined, vk::ImageLayout::eTransferDstOptimal,
+                    vk::PipelineStageFlagBits2::eNone, vk::AccessFlagBits2::eNone,
+                    vk::PipelineStageFlagBits2::eClear, vk::AccessFlagBits2::eTransferWrite);
+                cmd.clearColorImage(image->image, vk::ImageLayout::eTransferDstOptimal, black, faces);
+                ImageUtil::cmdTransitionImageLayout(cmd, *image,
+                    vk::ImageLayout::eTransferDstOptimal, vk::ImageLayout::eShaderReadOnlyOptimal,
+                    vk::PipelineStageFlagBits2::eClear, vk::AccessFlagBits2::eTransferWrite,
+                    vk::PipelineStageFlagBits2::eFragmentShader | vk::PipelineStageFlagBits2::eComputeShader,
+                    vk::AccessFlagBits2::eShaderSampledRead);
+            }
+        });
+
+        // The BRDF response is also used for screen-space reflections without an environment.
+        isProcessed = createSamplersAndBrdfLutTexture() && createDescriptorSetLayout() &&
+            createDescriptorSet() && createPipelineLayout() && createPipelines() && createBRDFLUT();
+    }
+
+    bool IBL::createSamplersAndBrdfLutTexture()
+    {
+        GPUImageDesc brdfLUTDesc{};
+        brdfLUTDesc.width = brdfLUTSize;
+        brdfLUTDesc.height = brdfLUTSize;
+        brdfLUTDesc.depth = 1;
+        brdfLUTDesc.mipLevels = 1;
+        brdfLUTDesc.arrayLayers = 1;
+        brdfLUTDesc.format = brdfLUTFormat;
+        brdfLUTDesc.imageType = vk::ImageType::e2D;
+        brdfLUTDesc.viewType = vk::ImageViewType::e2D;
+        brdfLUTDesc.usage = vk::ImageUsageFlagBits::eSampled | vk::ImageUsageFlagBits::eStorage;
+        brdfLUTDesc.flags = {};
+        ImageUtil::createImage(
+            allocator,
+            brdfLUTDesc,
+            iblResource.brdfLUT,
+            "IBL.BRDFLUT");
+
         vk::SamplerCreateInfo cubeSamplerInfo{};
         cubeSamplerInfo.setMagFilter(vk::Filter::eLinear)
             .setMinFilter(vk::Filter::eLinear)
@@ -192,7 +240,7 @@ namespace rmRenderer
             .setAddressModeU(vk::SamplerAddressMode::eClampToEdge)
             .setAddressModeV(vk::SamplerAddressMode::eClampToEdge)
             .setAddressModeW(vk::SamplerAddressMode::eClampToEdge)
-            .setMaxLod(static_cast<float>(MipmapGenerator::calculateMipLevels(environmentCubemapSize)));
+            .setMaxLod(static_cast<float>(iblResource.environmentCubemap.desc.mipLevels - 1));
 
         auto [cubeSamplerRes, cubeSampler] = device.createSampler(cubeSamplerInfo);
         VK_CHECK(cubeSamplerRes);
@@ -249,6 +297,10 @@ namespace rmRenderer
 
         for (IBLMapType type : inputOutputMapTypes)
         {
+            if (!equirectangularGPUImage.image)
+            {
+                break;
+            }
             auto [res, layout] = device.createDescriptorSetLayout(layoutInfo);
             VK_CHECK(res);
             descriptorSetLayout[toIndex(type)] = layout;
@@ -277,7 +329,8 @@ namespace rmRenderer
         // 1. main descriptor pool and sets for environment cubemap, irradiance map and BRDF LUT
         // prefiltered map will use separate descriptor sets for each mip level, 
         // so we only allocate descriptor sets for the other 3 map types here
-        const uint32_t mainDescriptorSetCount = IBLMapTypeCount - 1;
+        const bool brdfOnly = !equirectangularGPUImage.image;
+        const uint32_t mainDescriptorSetCount = brdfOnly ? 1 : IBLMapTypeCount - 1;
         vk::DescriptorPoolSize poolSizes[] = {
             vk::DescriptorPoolSize{}
                 .setType(vk::DescriptorType::eCombinedImageSampler)
@@ -307,24 +360,26 @@ namespace rmRenderer
         vk::DescriptorSetAllocateInfo allocInfo{};
         allocInfo.setDescriptorPool(descriptorPool)
             .setDescriptorSetCount(mainDescriptorSetCount)
-            .setSetLayouts(mainSetLayouts);
+            .setPSetLayouts(brdfOnly ? &mainSetLayouts[2] : mainSetLayouts);
 
         auto [allocRes, sets] = device.allocateDescriptorSets(allocInfo);
         VK_CHECK(allocRes);
 
-        descriptorSet[toIndex(IBLMapType::EnvironmentCubemap)] = sets[0];
-        descriptorSet[toIndex(IBLMapType::IrradianceMap)] = sets[1];
-        descriptorSet[toIndex(IBLMapType::PrefilteredMap)] = nullptr;
-        descriptorSet[toIndex(IBLMapType::BRDFLUT)] = sets[2];
         const DebugUtils &debugUtils = VulkanManager::getInstance().getDebugUtils();
-        debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::EnvironmentCubemap)], "IBL.Environment.DescriptorSet");
-        debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::IrradianceMap)], "IBL.Irradiance.DescriptorSet");
+        if (!brdfOnly)
+        {
+            descriptorSet[toIndex(IBLMapType::EnvironmentCubemap)] = sets[0];
+            descriptorSet[toIndex(IBLMapType::IrradianceMap)] = sets[1];
+            debugUtils.setObjectName(sets[0], "IBL.Environment.DescriptorSet");
+            debugUtils.setObjectName(sets[1], "IBL.Irradiance.DescriptorSet");
+        }
+        descriptorSet[toIndex(IBLMapType::BRDFLUT)] = sets.back();
         debugUtils.setObjectName(descriptorSet[toIndex(IBLMapType::BRDFLUT)], "IBL.BRDFLUT.DescriptorSet");
 
         // 1.1 write IBL resource into descriptors
         for (uint32_t i = 0; i < IBLMapTypeCount; ++i)
         {
-            if (i == toIndex(IBLMapType::PrefilteredMap))
+            if (!descriptorSet[i])
                 continue;
 
             vk::DescriptorImageInfo sampledImageInfo{};
@@ -369,6 +424,11 @@ namespace rmRenderer
                     .setImageInfo(storageImageInfo);
                 device.updateDescriptorSets(descriptorWrites, {});
             }
+        }
+
+        if (brdfOnly)
+        {
+            return true;
         }
 
         // 2. prefiltered map descriptor sets for each mip level
@@ -479,6 +539,10 @@ namespace rmRenderer
 
         for (uint32_t i = 0; i < IBLMapTypeCount; ++i)
         {
+            if (!descriptorSetLayout[i])
+            {
+                continue;
+            }
             vk::PushConstantRange pushConstantRange{};
             pushConstantRange.setStageFlags(vk::ShaderStageFlagBits::eCompute)
                 .setOffset(0)
@@ -512,6 +576,10 @@ namespace rmRenderer
 
         for (uint32_t i = 0; i < IBLMapTypeCount; ++i)
         {
+            if (!descriptorSetLayout[i])
+            {
+                continue;
+            }
             vk::ShaderModule shaderModule = VulkanManager::getInstance().createShaderModule(shaderPaths[i]);
 
             vk::PipelineShaderStageCreateInfo shaderStage{};

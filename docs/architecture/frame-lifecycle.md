@@ -2,11 +2,19 @@
 
 本文描述当前 `Renderer` 与 `ForwardRenderer` 的单帧数据流和同步职责。
 
-应用初始化先由所选测试场景加载并上传 `RenderScene`，设置灯光与初始相机位置/目标，再创建 `ForwardRenderer`。`App::initRenderer()` 在 renderer setup 后调用 `setCameraView()` 应用场景视角；该接口同时同步 previous view-projection 并使 temporal history 失效。当前 `App::init()` 直接调用 `setupTestSceneChess()`；函数与其他测试场景位于 `app_test_scenes.cpp`，镜头/灯光仍由场景代码填写，通用 glTF camera/light 导入尚未接入。
+`App::parseCommandLine()` 在 Vulkan 初始化前读取可选的 `--settings`，检查尺寸和帧数冲突。默认场景是程序化 Reflections。指定 `--scene` 时，`setupGltfScene()` 上传活动 glTF 场景的模型、材质与灯光，优先使用第一个透视相机，否则按世界包围盒取景。灯光强度直接使用 glTF 原值。
 
-## CPU 主循环
+`App::initRenderer()` 按功能选择文件配置或场景默认值，在 setup 前设置环境、AA、AO 和反射。setup 后调用 `setCameraView()` 应用最终机位，更新 previous view-projection 并使 temporal history 失效。交互模式只在启动时应用文件设置。
 
-初始渲染设置继续在 `App::initRenderer()` 写死。运行时通过 [Render Debug](../features/render-debug-panel.md) 调整 AA、AO、Transparency、Reflections；原场景/反射 CLI 与渲染设置热键已移除。
+## 静默渲染
+
+在仓库根目录执行 `build\windows\x64\debug\rmRenderer.exe --headless --size 960x540 --frames 4 --output reflections.png`。默认尺寸为 1920×1080，默认 4 帧。输出路径必填。静默入口与交互模式共享场景和渲染设置，使用固定机位，跳过 GLFW、surface、swapchain、ImGui 和 RDC。
+
+`Renderer::setupOffscreen()` 创建单张颜色图和映射的回读 buffer。`drawOffscreenFrame()` 每次在 graphics queue 提交后等待本帧 fence，下一帧可丢弃旧颜色。两套 frame slot 继续轮转，反射历史按实际渲染帧推进。最后一帧在同一 command buffer 追加 image-to-buffer copy 和 host barrier，完成后 invalidate 并写 PNG。
+
+## 交互主循环
+
+静默模式可用 `--export-settings` 在末帧 PNG 保存后导出实际生效的 AA、AO 和反射模式。静态场景仅按帧数推进历史，保存的固定时间步长暂不驱动动画。交互模式通过 [Render Debug](../features/render-debug-panel.md) 调整参数。
 
 ```text
 App::run()
@@ -16,23 +24,20 @@ App::run()
         -> App GLFW callbacks
         -> InputSystem pending state
     -> InputSystem::publishFrame()
-    -> clear previous ForwardRenderer debug draw-data pointer
     -> RenderDebugPanel::beginFrame() / drawSettings()
         -> submit changed Renderer settings
     -> App::processInput()
         -> gate Camera input by ImGui capture
         -> optional C camera mode / F11 RDC request
     -> RenderDebugPanel::endFrame()
-    -> ForwardRenderer::setDebugDrawData(ImDrawData*)
     -> [RMRENDERER_ENABLE_RDC_DEBUG only]
         -> freeze camera/render settings metadata
         -> optional RdcDebugCaptureController::beginFrame()
     -> Renderer::drawFrame()
         -> skip minimized window
         -> wait current-frame fence
-        -> reset current-frame fence
         -> acquire swapchain image
-        -> ForwardRenderer::recordCmd()
+        -> ForwardRenderer::recordScene()
             -> build per-frame SceneDrawLists
             -> ShadowPass
             -> optional DepthNormalPrepass (AO or reflections)
@@ -45,12 +50,10 @@ App::run()
             -> optional TaaPass
             -> ToneMappingPass
             -> optional FXAAPass
-            -> UI.RenderDebug: single-sample swapchain LOAD/STORE
-            -> Present transition
-        -> graphics queue submit
+        -> RenderDebugPanel::recordOverlay() (LOAD/STORE)
+        -> Present transition
+        -> end commands, reset fence, submit and advance currentFrame modulo 2
         -> present queue present
-        -> advance currentFrame modulo 2
-    -> clear ForwardRenderer debug draw-data pointer
     -> [active RDC capture only]
         -> attach actual swapchain image index
         -> RdcDebugCaptureController::endFrame()
@@ -62,9 +65,9 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 
 ## Command buffer 录制顺序
 
-`ForwardRenderer::recordCmd` 当前按以下顺序录制到当前 frame 的 primary command buffer：
+`ForwardRenderer::recordScene` 当前按以下顺序录制到当前 frame 的 primary command buffer：
 
-1. 重置并开始 command buffer，开启 frame debug label。
+1. `Renderer` 重置并开始 command buffer，开启 frame debug label，再调用 `recordScene()`。
 2. 按 LOD 0/submesh 展平 `SceneDrawItem`：opaque/masked 按 one-sided/double-sided 分桶，Sorted transparent 按 view-space AABB 最远深度全局 back-to-front 排序；WBOIT/PPLL 跳过 depth key/排序，保留场景遍历顺序。面板的反转提交顺序选项对三种模式都在列表生成完成后生效，Sorted 的反转发生在排序之后。
 3. 根据 light 和 camera 更新当前 frame 的 `GPUShadowData`；`ShadowPass` 只绘制 opaque/masked caster，其中 MASK 采样 base-color Alpha 并执行 cutoff。
 4. `ForwardLightingPass` 写入当前 frame 的 camera/IBL UBO；TAA 模式使用 jittered projection 光栅化，并写入 current/previous unjittered VP 生成不含 jitter 的 motion。
@@ -79,13 +82,13 @@ RDC debug hook 只存在于 `RMRENDERER_ENABLE_RDC_DEBUG=1` 构建。capture 从
 13. Sorted + TAA 或 reflections 使用独立透明 scope，LOAD nativeHdr 和只读 depth；只有 TAA 挂载并 CLEAR reactive mask。WBOIT/PPLL 仍走各自 scope，在反射 composite 后执行。
 14. WBOIT 模式结束 opaque scope 后，读取 stored opaque depth，CLEAR accum=0/reveal=1，再 gather；两个 targets 转为 sampled read，composite LOAD scene HDR 并混合。MSAA 时所有 scene/gather attachments 为同一 2x/4x，composite 用 gl_SampleID 逐 sample 归一化/混合，并在此 scope 结束时 Average resolve 到 native HDR；TAA 时 composite 写 coverage reactive。然后将 HDR、motion、depth 与 reactive mask 转为 sampled layout，把按 temporal frame index 选出的 history-write 转为 color attachment；`TaaPass` 读取 current HDR、motion、current depth、previous history、上一有效 temporal frame slot 的 previous depth 和 reactive mask，写入另一张 history；reactive coverage 降低局部 history weight。
 15. TAA 输出从 color-write 转为 sampled-read，既作为 Tone Mapping input，也作为后续 temporal frame 的 previous history；首次/失效帧绑定 current HDR 作为安全的 history descriptor 并只输出 current color。
-16. None/MSAA/TAA：将 swapchain image 转到 color attachment，Tone Mapping 输出 swapchain。FXAA：Tone Mapping 先输出当前 frame 的 linear LDR，再由 `FXAAPass` 输出 swapchain。
+16. None/MSAA/TAA 由 Tone Mapping 写外部颜色目标。FXAA 先写逐帧 linear LDR，再由 FXAA 写外部目标。两条路径都返回 ColorAttachmentOptimal 和 color-write 状态。
 17. fullscreen pass 使用逐帧 `PassImageBinding`，由 `DynamicRenderingScope` 绑定实际 output view；sampled descriptor 按受 fence 保护的 `currentFrame` set 更新。
-18. 有同 swapchain generation 的当帧 ImGui draw data 时，在最终 Tone Mapping/FXAA 后执行 color-write -> color-read/write 同 layout barrier，LOAD 单采样 swapchain 并录制 `UI.RenderDebug`；随后转 `ePresentSrcKHR` 并结束 command buffer。旧 generation 的 draw data 跳过 overlay。
+18. 交互分支有同 swapchain generation 的当帧 ImGui draw data 时，在最终 Tone Mapping/FXAA 后执行 color-write -> color-read/write 同 layout barrier，LOAD 单采样 swapchain 并录制 `UI.RenderDebug`；随后转 `ePresentSrcKHR` 并结束 command buffer。旧 generation 的 draw data 跳过 overlay。
 
 ## PPLL frame 分支（代码接入，运行验收 Pending）
 
-`recordCmd` 进入时消费当前 slot 上次完成的 PPLL statistics；base drawFrame 已等待该 slot fence。只有 Sorted 生成深度排序键；WBOIT/PPLL 保持 scene order，P 随后反转。
+`recordScene` 进入时消费当前 slot 上次完成的 PPLL statistics；调用方已保证该 slot 可复用。只有 Sorted 生成深度排序键；WBOIT/PPLL 保持 scene order，P 随后反转。
 
 PPLL 在 opaque+skybox scope 后调用 `recordPpll`：transfer clear head/status/counters → depth read-only + storage GENERAL → depth-only Gather → storage barriers → fullscreen Resolve。MSAA 使用 post-depth mask，共享单采样节点池；Resolve 逐 gl_SampleID 排序并固定功能 Blend，scope 结束才 resolve native HDR。None/FXAA/TAA 为单采样；TAA reactive 在 Resolve clear/write 后转 sampled input。
 
@@ -99,9 +102,9 @@ Reflection reprojection 从 actual raster inverse projection/previous raster VP 
 
 ## UI 生命周期与 resize
 
-`App` 在 Renderer/输入初始化后创建 `RenderDebugPanel`，拥有 ImGui context、官方 backends 和专用 descriptor pool；cleanup 在 Renderer/device/window 之前。面板独立注册 swapchain callbacks，仅依赖 VulkanManager 当前资源，不依赖 Renderer callback 执行顺序。仅 swapchain format/image count 改变重建 Vulkan backend，extent-only resize 复用 backend。acquire/recreate 若发生在 UI 数据生成之后，`setDebugDrawData()` 记录的 generation 与录制时不匹配，跳过一次旧 overlay，下一 CPU frame 再生成。
+`App` 在 Renderer/输入初始化后创建 `RenderDebugPanel`，拥有 ImGui context、官方 backends 和专用 descriptor pool；cleanup 在 Renderer/device/window 之前。面板独立注册 swapchain callbacks，仅依赖 VulkanManager 当前资源，不依赖 Renderer callback 执行顺序。仅 swapchain format/image count 改变重建 Vulkan backend，extent-only resize 复用 backend。acquire/recreate 若发生在 UI 数据生成之后，`RenderDebugPanel::endFrame()` 记录的 generation 与录制时不匹配，跳过一次旧 overlay，下一 CPU frame 再生成。
 
-`ImDrawData*` 是当帧非拥有数据：NewFrame 前清旧指针，`endFrame()` 后传入，record 时消费，drawFrame 返回后再次清空。不能因为 minimized/acquire 早退而跨帧保留。官方 GLFW backend chain App callbacks，InputSystem 继续收原始状态；WantCapture 只作用于 App 的 Camera 意图映射。
+`RenderDebugPanel` 在 beginFrame 清空旧指针，endFrame 保存本帧 draw data，recordOverlay 消费。官方 GLFW backend chain App callbacks，InputSystem 继续收原始状态。
 
 ## 帧同步对象
 

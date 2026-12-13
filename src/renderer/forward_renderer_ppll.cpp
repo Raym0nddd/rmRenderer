@@ -51,7 +51,7 @@ namespace rmRenderer
 
     uint32_t ForwardRenderer::calculatePpllNodeCapacity() const
     {
-        const vk::Extent2D extent = VulkanManager::getInstance().getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         const PpllSettings &settings = activeTransparencySettings.ppll;
         const uint64_t pixels = uint64_t(extent.width) * extent.height;
         const uint64_t requested = pixels * settings.averageNodesPerPixel;
@@ -104,7 +104,7 @@ namespace rmRenderer
         {
             return false;
         }
-        const vk::Extent2D extent = VulkanManager::getInstance().getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         // Head and error flags are always single-sample integer storage, even for MSAA Gather.
         const GPUImageDesc desc{
             .width = extent.width,
@@ -273,7 +273,7 @@ namespace rmRenderer
         const PassImageBinding &ambientOcclusion)
     {
         SceneFrameTargets &targets = sceneFrameTargets[frameIndex];
-        const vk::Extent2D extent = VulkanManager::getInstance().getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         const vk::ImageSubresourceRange colorRange(vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1);
         const vk::ImageSubresourceRange depthRange(vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1);
         const auto fragment = vk::PipelineStageFlagBits2::eFragmentShader;

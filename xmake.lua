@@ -24,6 +24,7 @@ add_requires("tinyexr")
 -- model loader
 add_requires("tinyobjloader")
 add_requires("tinygltf")
+add_requires("nlohmann_json")
 
 -- local third party
 -- includes("thirdparty")
@@ -52,6 +53,7 @@ target("rmRenderer")
         "imguizmo", 
         "tinyobjloader", 
         "tinygltf",
+        "nlohmann_json",
         "spdlog",
         "stb",
         "tinyexr"

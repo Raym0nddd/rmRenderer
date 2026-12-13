@@ -803,8 +803,8 @@ namespace rmRenderer
         }
 
         // PhysCamera001 and its target are inside the ground-floor courtyard.
-        initialCameraPosition = glm::vec3(-8.80743f, 1.59221947f, -0.85825783f);
-        initialCameraTarget = glm::vec3(-3.00422025f, 2.762083f, 0.237373278f);
+        initialCamera.eye = glm::vec3(-8.80743f, 1.59221947f, -0.85825783f);
+        initialCamera.target = glm::vec3(-3.00422025f, 2.762083f, 0.237373278f);
 
         // The loader does not import KHR_lights_punctual; supply scene lighting here.
         lightResources.clearAllLights();
@@ -1254,15 +1254,11 @@ namespace rmRenderer
         lightResources.rebuildGPUData();
         lightResources.uploadGPUData();
 
-        initialCameraPosition = glm::vec3(0.0f, 4.8f, cameraZ);
-        initialCameraTarget = glm::vec3(0.0f, 0.8f, 0.0f);
-        initialCameraVerticalFov = glm::radians(55.0f);
+        initialCamera.eye = glm::vec3(0.0f, 4.8f, cameraZ);
+        initialCamera.target = glm::vec3(0.0f, 0.8f, 0.0f);
+        initialCamera.verticalFov = glm::radians(55.0f);
         initialReflectionSettings = {
             .mode = ReflectionMode::StochasticSsr,
-            .maxDistance = 24.0f,
-            .thickness = 0.04f,
-            .normalBias = 0.003f,
-            .maxSteps = 256,
         };
         LOG_INFO("Reflection test scene: left helmet receiver r=0.08; right bays r=0.04/0.08/0.16/0.32/0.60.");
         return true;
@@ -1286,9 +1282,9 @@ namespace rmRenderer
         }
 
         // AMD SSSR v1.3 uses this default WASD view from SSSRSample.json, not the glTF camera.
-        initialCameraPosition = glm::vec3(1.0f, 0.23f, 0.23f);
-        initialCameraTarget = glm::vec3(0.0f);
-        initialCameraVerticalFov = glm::radians(45.0f);
+        initialCamera.eye = glm::vec3(1.0f, 0.23f, 0.23f);
+        initialCamera.target = glm::vec3(0.0f);
+        initialCamera.verticalFov = glm::radians(45.0f);
 
         // The generic loader imports meshes/materials. Mirror this showcase's three KHR_lights_punctual lights here.
         const glm::quat orientationCorrection(0.707106769f, -0.707106769f, 0.0f, 0.0f);

@@ -6,22 +6,23 @@
 
 | 资源 | 所有者 | 创建 | 主要使用者 | 销毁/重建 |
 |---|---|---|---|---|
-| instance/device/queues/VMA | `VulkanManager` | `init()`，选中 physical device 时保存 graphics/present/transfer 队列族 | 全部 GPU 模块。逻辑设备、swapchain、command pool 和 ImGui 后端使用保存的队列族索引 | `VulkanManager::cleanup()` 清除索引，swapchain 重建复用索引 |
+| instance/device/queues/VMA | `VulkanManager` | `init()` 或 `initHeadless()`，仅交互模式选择 present 队列族 | 全部 GPU 模块。逻辑设备、swapchain、command pool 和 ImGui 后端使用保存的队列族索引 | `VulkanManager::cleanup()` 清除索引，swapchain 重建复用索引 |
 | swapchain images | swapchain/Vulkan 实现，句柄由 `VulkanManager` 保存 | create/recreate swapchain | Renderer | swapchain cleanup |
-| swapchain image views | `VulkanManager` | create swapchain | Forward/基础 Renderer | swapchain cleanup |
-| graphics command buffers | `Renderer` | `Renderer::setup()` | 当前 Renderer | `Renderer::cleanup()` |
-| acquire semaphore/frame fence | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
+| swapchain image views | `VulkanManager` | create swapchain | Renderer 借给 ForwardRenderer | swapchain cleanup |
+| graphics command buffers 和 fence | `Renderer::FrameSlot` | `createFrameResources()` | 两种渲染路径 | `Renderer::cleanup()` |
+| 离屏颜色图、映射的 readback buffer | `Renderer::OffscreenResources` | `setupOffscreen()` | 最终全屏 pass、copy、PNG 编码 | 等待 GPU 完成，在 VMA 销毁前释放 |
+| acquire semaphore | `Renderer` | `Renderer::setup()` | frame loop | `Renderer::cleanup()` |
 | render-finished semaphore | `Renderer` | swapchain create callback | submit/present | swapchain destroy callback |
-| Render Debug context / GLFW backend / Vulkan backend / descriptor pool | `App::renderDebugPanel` | Renderer 与 Input 初始化后 `RenderDebugPanel::setup()` | UI 控件、字体/纹理、backend 动态 vertex/index buffers；Forward 只借用本帧 draw data | Panel cleanup 注销独立 callbacks 并 waitIdle，shutdown Vulkan backend/释放 pool，恢复 GLFW callbacks，最后释放 context；先于 Renderer/device/window |
-| ImGui draw-data pointer + swapchain generation | `ForwardRenderer` 非拥有记录 | `setDebugDrawData()` 在 UI endFrame 后写入 | `UI.RenderDebug` 只在 generation 匹配时消费 | NewFrame 前、录制消费后和 drawFrame 返回后清空；不跨 CPU frame 保留；format/image-count 变化由 Panel 独立重建 backend |
-| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | reflections：prepare source 与最终 composite 顺序写入，中间 Trace 读取；关闭 reflections：Forward/Skybox 写入；MSAA：resolve 写入；TAA 或 Tone Mapping 采样 | swapchain destroy callback 销毁；descriptor set 在下次录制前更新为新 view |
-| linear LDR `GPUImage` | `ForwardRenderer`，仅 FXAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Tone Mapping 写入；FXAA 采样 | swapchain destroy callback 或 mode 切换时销毁；layout 按 frame slot 跟踪 |
+| Render Debug context / GLFW backend / Vulkan backend / descriptor pool | `App::renderDebugPanel` | Renderer 与 Input 初始化后 `RenderDebugPanel::setup()` | UI 控件、字体/纹理、backend 动态 vertex/index buffers | Panel cleanup 注销独立 callbacks 并 waitIdle，shutdown Vulkan backend/释放 pool，恢复 GLFW callbacks，最后释放 context；先于 Renderer/device/window |
+| ImGui draw-data pointer + swapchain generation | `RenderDebugPanel` 非拥有记录 | `endFrame()` | `recordOverlay()` 只消费匹配 generation 的数据 | 消费或下一次 beginFrame 时清空 |
+| native HDR `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一份 | setup 或 swapchain create callback | reflections：prepare source 与最终 composite 顺序写入，中间 Trace 读取；关闭 reflections：Forward/Skybox 写入；MSAA：resolve 写入；TAA 或 Tone Mapping 采样 | 输出重建或 cleanup 时销毁；descriptor set 在下次录制前更新为新 view |
+| linear LDR `GPUImage` | `ForwardRenderer`，仅 FXAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Tone Mapping 写入；FXAA 采样 | 输出重建、cleanup 或 mode 切换时销毁；layout 按 frame slot 跟踪 |
 | WBOIT accum/reveal `GPUImage` | `ForwardRenderer`，每个 in-flight frame 一对 | setup、resize、AA/透明算法切换 | Forward weighted gather 写，OitCompositePass fragment 读；1/2/4 samples | waitIdle 后失效 input cache，再销毁 view/allocation；cleanup pass 先于 images |
 | WBOIT composite pipeline/layout/sampler/descriptors | `OitCompositePass` | setup 分配逐帧 sets；active WBOIT 才创建 pipeline | composite 读取两个 sampled inputs；输出到 Renderer HDR/reactive | AA/MRT 改变重建 pipeline；frame fence 后写本 slot；cleanup 销毁 |
 | PPLL head/status/node pool/counters/readback | `ForwardRenderer::SceneFrameTargets` 的 `ppll*` 平铺字段，每个 frame slot 一份 | active PPLL setup/resize/AA/mode/capacity rebuild | Gather 写；Resolve 读与诊断；copy/host readback | waitIdle 后 destroy view/image/allocation 与 buffers；初始 setup 或 idle 重建后由 Renderer 完整重写所有 slots 的 consumer descriptors，record 只绑定 |
 | PPLL Gather descriptors/pipeline | `ForwardLightingPass` | setup 创建 layout，逐帧 sets 从 Forward 现有 pool 分配；active PPLL 创建 depth-only pipeline | set 6，fragment storage image/SSBO | 同 Renderer 重建 pipeline；pass cleanup 先于数据资源 |
 | PPLL Resolve descriptors/pipeline | `PpllResolvePass` | setup 分配 layout/pool/逐帧 sets；active PPLL 创建 fullscreen 1x/Nx pipeline | set 0；TAA reactive 或 per-sample HDR Blend | sort specialization/AA 改变重建；pass cleanup 先于数据资源 |
-| MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | Sorted scope 最终 DONT_CARE；WBOIT/PPLL opaque scope STORE，composite LOAD 并 resolve 后 DONT_CARE；swapchain destroy callback 或 mode 切换时销毁 |
+| MSAA HDR `GPUImage` | `ForwardRenderer`，仅 MSAA 模式每个 in-flight frame 一份 | setup、swapchain create callback 或 AA mode 切换 | Forward/Skybox 写入，dynamic rendering resolve 读取 | Sorted scope 最终 DONT_CARE；WBOIT/PPLL opaque scope STORE，composite LOAD 并 resolve 后 DONT_CARE；输出重建、cleanup 或 mode 切换时销毁 |
 | scene depth `GPUImage` | `ForwardRenderer` per-frame | setup、resize、AA/AO/reflections mode 切换 | single-sample Prepass 写，Forward EQUAL/只读；无 Prepass/MSAA 时 Forward LESS/write；AO、SSR、TAA sampled read；透明只读 test | sample count 跟随 AA；单采样 Prepass/TAA 时 SAMPLED；上一有效 depth slot 由 temporal systems 分别记录；slot reuse 包含跨提交读依赖 |
 | Prepass normalRoughness / optional aoDepth | `ForwardRenderer` per-frame | AO 或 reflections 开启、resize、模式切换 | Prepass 写 cache；AO/Forward/SSR 读；单采样共享 scene depth | RGBA16F=oct world shading normal RG / roughness B / valid A；仅 MSAA + AO 创建额外 D32 single-sample depth；mip views 先于 image 销毁 |
 | AO linear depth/raw/filtered AO | `ForwardRenderer`，SSAO/GTAO 时每个 frame slot 一份 | setup、resize、AA/AO mode 切换 | `AmbientOcclusionPass` 写；Forward 读取 filtered AO | `R16_SFLOAT`；SSAO linear depth 仅 1 mip，GTAO 最多 5 mip并使用远深度锚定权重下采样；独立 mip view 先销毁；filtered AO 在 compute general 与 fragment shader-read 间转换 |
@@ -70,6 +71,8 @@ PPLL readback 为 VMA host-visible persistent mapping；GPU 先建立 fragment c
 | shadow image/sampler/views | `ShadowResources` | slot allocation/rebuild | shadow depth pass + forward sampling | slot release 或 shadow cleanup |
 
 ## IBL 与 Mipmap 资源
+
+没有 IBL 时，`IBL::initBlack()` 独立创建三张 1×1、6 层、单 mip 的黑色 Cubemap。初始化在 graphics queue 清零并转为采样布局，跳过全景图上传和环境卷积，仅执行 BRDF LUT 计算。三张图和 LUT 始终由 `IBL::cleanup()` 销毁，窗口 resize 不重建环境。
 
 | 资源 | 所有者 | 创建/写入 | 运行时读取 | 销毁 |
 |---|---|---|---|---|

@@ -28,6 +28,7 @@ namespace rmRenderer
     {
     public:
         void init(GLFWwindow *window);
+        void initHeadless();
         void cleanup();
         void waitIdle();
         GLFWwindow *getWindow() const { return window; }
@@ -64,8 +65,8 @@ namespace rmRenderer
         void unregisterDestroyDeviceCallback(IdAllocator::Id id);
 
         // rendering loop
-        uint32_t swapImage(vk::Semaphore waitSemaphore);
-        void presentImage(vk::PresentInfoKHR presentInfo);
+        vk::ResultValue<uint32_t> acquireSwapchainImage(vk::Semaphore waitSemaphore);
+        void presentImage(vk::PresentInfoKHR presentInfo, bool recreateAfterPresent);
         vk::Result submitCmd(vk::SubmitInfo submitInfo, vk::Fence fence);
 
         // single time operations
@@ -114,6 +115,7 @@ namespace rmRenderer
         });
 
         // initialize
+        void initializeDeviceResources();
         void initDispatchLoader();
         void createInstance();
         void createSurface();
@@ -182,9 +184,10 @@ namespace rmRenderer
             std::optional<uint32_t> presentFamily;
             std::optional<uint32_t> transferFamily;
 
-            bool isComplete() const
+            bool isComplete(bool requirePresent) const
             {
-                return graphicsFamily.has_value() && presentFamily.has_value() && transferFamily.has_value();
+                return graphicsFamily.has_value() && transferFamily.has_value() &&
+                       (!requirePresent || presentFamily.has_value());
             }
         };
         QueueFamilyIndices selectedQueueFamilies;

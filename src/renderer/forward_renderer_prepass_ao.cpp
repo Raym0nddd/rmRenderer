@@ -10,7 +10,7 @@ namespace rmRenderer
         vk::CommandBuffer commandBuffer, uint32_t frameIndex, const glm::mat4 &jitteredProjection)
     {
         SceneFrameTargets &frameTargets = sceneFrameTargets[frameIndex];
-        const vk::Extent2D extent = VulkanManager::getInstance().getSwapchainExtent();
+        const vk::Extent2D extent = outputInfo.extent;
         const vk::ImageSubresourceRange colorSubresource{vk::ImageAspectFlagBits::eColor, 0, 1, 0, 1};
         const vk::ImageSubresourceRange depthSubresource{vk::ImageAspectFlagBits::eDepth, 0, 1, 0, 1};
         const auto colorBinding = [&](GPUImage &image, vk::ImageLayout layout)

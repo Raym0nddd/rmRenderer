@@ -1,4 +1,37 @@
-# 第三方参考渲染器
+# Verify 渲染器
+
+## 本地 rmRenderer
+
+使用现有 Debug 构建 `build/windows/x64/debug/rmRenderer.exe`。从项目根目录运行，默认交互预览，加 `--mode headless` 输出 PNG。
+
+```powershell
+python .\verify\verify.py open --renderer rmrenderer --scene .\verify\cases\camera-and-light\scene.glb
+python .\verify\verify.py open --renderer rmrenderer --case .\verify\cases\reflections-static\case.json --mode headless
+```
+
+`--scene` 优先使用活动场景的首个透视相机，否则按包围盒取景，使用默认 Studio IBL 和场景灯。`--case` 由适配器生成 `render_settings.json`，指定相机、环境、分辨率、捕获参数，关闭屏幕空间 AO，使用 Profile 解析的 AA 和反射模式。未指定 IBL 时仅保留直接光和材质自发光。灯光强度原样导入，亮度可能与其他后端有明显差异。暂不支持非零环境旋转。
+
+仅 Case Headless 导出 `effective-settings.json`，按实际 AA 和反射模式核对 `render-settings.json`，通过尺寸和设置检查后发布 PNG。交互模式允许修改机位与参数，报告的 effective 保持 null。
+
+### 独立使用渲染设置
+
+可直接运行 `build/windows/x64/debug/rmRenderer.exe --scene model.glb --settings render_settings.json --headless --output color.png`。去掉 `--scene model.glb` 则使用内置 Reflections。交互模式省略 `--headless --output color.png`。
+
+```json
+{
+    "dimensions": {"width": 960, "height": 540},
+    "camera": {"eye": [0, 0, 4], "target": [0, 0, 0], "up": [0, 1, 0], "verticalFovDegrees": 38, "near": 0.1, "far": 20},
+    "environment": {"backgroundSrgb": [0, 0, 0], "showSkybox": false},
+    "antiAliasing": {"mode": "taa", "taa": {"historyWeight": 0.9, "reactiveStrength": 1.0}},
+    "ambientOcclusion": {"mode": "none"},
+    "reflections": {"mode": "off"},
+    "capture": {"frames": 4, "fixedTimestepSeconds": 0.016666666666666666}
+}
+```
+
+顶层字段可省略，缺省时沿用场景配置。显式提供的功能使用其原生默认参数补齐。`environment: {}` 表示无 IBL，`environment.ibl` 相对于设置文件解析。AA 模式支持 none、msaa、fxaa、taa，AO 支持 none、ssao、gtao，反射支持 off、linear-ssr、hierarchical-ssr、sssr。尺寸与帧数可分别通过 `--size`、`--frames` 指定，禁止与文件重复。静态场景按帧数渲染，时间步长暂不驱动动画。
+
+## 第三方参考渲染器
 
 本目录为 Verify 准备 Windows x64 下的 Blender EEVEE、Falcor 和 Filament。版本由 [renderers.lock.json](renderers.lock.json) 固定。Blender 和 Filament 使用官方发布包，Falcor 使用 NVIDIA 上游源码。
 
@@ -67,22 +100,22 @@ python .\verify\verify.py open --renderer filament --case .\verify\cases\camera-
 Case 参考 Khronos 的 scenario 配置，将模型、机位、环境和出图尺寸作为共享输入。rmRenderer 的 case v1 直接记录笛卡尔坐标机位和投影参数。[Khronos glTF Render Fidelity Generator 配置](https://github.com/KhronosGroup/glTF-Render-Fidelity-Generator/blob/main/test/config.json)
 
 - `scene` 是相对 `case.json` 的场景路径。模型、材质和标准灯光随 glTF 场景走。
-- `camera` 必填，使用 glTF 世界坐标描述 `eye`、`target`、`up`，以及透视投影的垂直 FOV（度）、`near`、`far`（米）。两个 renderer 都优先使用 case 相机，画幅比例由 `dimensions` 决定。
+- `camera` 必填，使用 glTF 世界坐标描述 `eye`、`target`、`up`，以及透视投影的垂直 FOV（度）、`near`、`far`（米）。三个渲染器都优先使用 case 相机，画幅比例由 `dimensions` 决定。
 - `environment.backgroundSrgb` 是归一化 sRGB 背景色，默认黑色。Case 模式使用场景灯，关闭预览补光和阴影。
 - `environment.ibl` 可选，填写相对 `case.json` 的 2:1 等距柱状 HDR 图像路径，支持 `.exr` 和 `.hdr`。它用于环境照明和材质反射。省略时使用场景中的直接光。
 - `environment.iblRotationDegrees` 默认为 `0`，使用 rmRenderer 的全景图采样朝向。该值绕 glTF 世界 `+Y` 按右手定则旋转环境图，同时影响照明、反射和可见天空盒。
 - `environment.showSkybox` 设为 `true` 时将 `ibl` 图像显示为天空盒。默认使用 `backgroundSrgb`。
-- `capture` 默认 4 帧、固定步长 1/60 秒，用于 Filament 截图，EEVEE 使用单次静帧渲染。v1 的确定性 case 使用单场景静态 glTF。
+- `capture` 默认 4 帧、固定步长 1/60 秒，Filament 按固定步长截图，rmRenderer 按帧数推进静态场景历史，EEVEE 使用单次静帧渲染。v1 的确定性 case 使用单场景静态 glTF。
 
-阶段 1 输出最终颜色，可用于检查取景和场景内容。参考图审批、像素误差阈值和 rmRenderer 读写 glTF 的接入在后续阶段。
+最终颜色用于检查取景和场景内容。参考图审批与像素误差阈值留待后续阶段。
 
 ### 渲染设置
 
 `renderSettings` 可省略。case 的显式值优先，其次是所选预设的后端默认值，最后是共享默认值。case v1 默认使用 [`verify-v1`](render-profiles/verify-v1.json)，也可用 `renderSettings.profile` 选择已提交的预设。若以后改变录档默认值，新增版本供 case 显式选择。
 
-- `reflections` 支持 `off`（默认）和 `screen-space`。`screen-space` 在 EEVEE 使用 Screen Trace，在 Filament 使用 SSR。预设也记录了阶段 3 的 rmRenderer SSSR 映射。`off` 关闭屏幕空间反射，材质仍可使用 `environment.ibl`。
-- `antiAliasing: "none"` 显式关闭 AA。EEVEE 使用单样本并关闭视口重投影。Filament 关闭 FXAA、MSAA 和 TAA。省略此字段时，EEVEE 使用 64 个出图样本、16 个视口样本并启用视口重投影，Filament 默认关闭 AA。
-- `--case` 会写入 `verify/runs/<run>/render-settings.json`，记录渲染器版本、请求值、解析值和确认值。EEVEE 在启动时读回设置，Filament 无窗口出图时读取 viewer 随截图导出的设置。Filament 交互 viewer 没有这份导出，运行记录中的 `effective` 为 `null`。
+- `reflections` 支持 `off`（默认）和 `screen-space`。`screen-space` 在 EEVEE 使用 Screen Trace，在 Filament 使用 SSR。rmRenderer 使用 SSSR。`off` 关闭屏幕空间反射，材质仍可使用 `environment.ibl`。
+- `antiAliasing: "none"` 显式关闭 AA。EEVEE 使用单样本并关闭视口重投影。Filament 关闭 FXAA、MSAA 和 TAA。省略此字段时，EEVEE 使用 64 个出图样本、16 个视口样本并启用视口重投影，Filament 和 rmRenderer 默认关闭 AA。
+- `--case` 会写入 `verify/runs/<run>/render-settings.json`，记录渲染器版本、请求值、解析值和确认值。EEVEE 在启动时读回设置，Filament 无窗口出图时读取 viewer 随截图导出的设置。rmRenderer 在无窗口渲染末帧后导出设置。Filament 和 rmRenderer 在交互模式下没有这份导出，运行记录中的 `effective` 为 `null`。
 
 [`reflections-static`](cases/reflections-static/case.json) 显式开启屏幕空间反射并关闭 AA，引用 rmRenderer 默认的 `assets/studio_small_09_4k.exr`。EEVEE 把原图加载为 World 环境，Filament 通过 `--ibl` 读取同一份 HDR 文件并在运行时处理环境贴图。[EEVEE World](https://docs.blender.org/manual/en/4.5/render/eevee/world_settings.html) · [Filament 原生 IBL 加载](https://github.com/google/filament/blob/v1.81.1/libs/filamentapp/src/FilamentApp2.cpp#L743-L762)
 

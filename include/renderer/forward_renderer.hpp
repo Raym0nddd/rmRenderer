@@ -9,7 +9,7 @@
 #include "renderer/reflections.hpp"
 #include "renderer/passes/sssr_pass.hpp"
 #include "renderer/passes/reflection_composite_pass.hpp"
-#include "renderer/base_renderer.hpp"
+#include "renderer/frame_config.hpp"
 #include "renderer/passes/fxaa_pass.hpp"
 #include "renderer/passes/oit_composite_pass.hpp"
 #include "renderer/passes/ppll_resolve_pass.hpp"
@@ -33,14 +33,19 @@
 #include <string>
 #include <utility>
 
-struct ImDrawData;
-
 namespace rmRenderer
 {
     class LightingResources;
     class ShadowResources;
 
-    class ForwardRenderer : public Renderer
+    struct RenderOutputInfo
+    {
+        vk::Extent2D extent;
+        vk::Format colorFormat;
+        bool encodeSrgbInShader = false;
+    };
+
+    class ForwardRenderer
     {
     public:
         ForwardRenderer(
@@ -52,20 +57,19 @@ namespace rmRenderer
               shadowResources(shadowResources)
         {
         }
-        ~ForwardRenderer() override = default;
-
-        void setup() override;
-        void recordCmd(vk::CommandBuffer commandBuffer, uint32_t imageIndex) override;
-        void cleanup() override;
-        void setDebugDrawData(ImDrawData *drawData);
+        void setup(const RenderOutputInfo &output);
+        void rebuildOutputTargets(const RenderOutputInfo &output);
+        PassImageBinding recordScene(
+            vk::CommandBuffer commandBuffer,
+            uint32_t frameIndex,
+            const PassImageBinding &outputBefore);
+        void cleanup();
 
         void updateCamera(
             const CameraControlInput &input,
             float deltaTime);
-        void setCameraView(
-            const glm::vec3 &position,
-            const glm::vec3 &target,
-            float verticalFov = glm::radians(60.0f));
+        void setCameraView(const CameraView &view);
+        void setEnvironmentSettings(const EnvironmentSettings &settings);
         void setCameraMode(Camera::Mode mode);
         Camera::Mode getCameraMode() const { return camera.getMode(); }
 
@@ -241,7 +245,6 @@ namespace rmRenderer
         PipelineRenderingConfig getToneMappingPipelineRenderingConfig() const;
         PipelineRenderingConfig getFxaaPipelineRenderingConfig() const;
         PipelineRenderingConfig getTaaPipelineRenderingConfig() const;
-        bool shouldEncodeFinalOutputSrgbInShader() const;
         glm::mat4 getJitteredProjection(vk::Extent2D extent) const;
         vk::Format selectReactiveMaskFormat() const;
 
@@ -265,7 +268,9 @@ namespace rmRenderer
         void destroyReflectionTargets();
         void recordReflections(vk::CommandBuffer commandBuffer, uint32_t frameIndex,
             const glm::mat4 &projection);
-        vk::PipelineStageFlags getImageAvailableWaitStage() const override;
+        vk::Device device;
+        VmaAllocator allocator = nullptr;
+        RenderOutputInfo outputInfo{};
 
         Camera camera;
         RenderSceneInput renderSceneInput;
@@ -292,6 +297,8 @@ namespace rmRenderer
         vk::Format reactiveMaskFormat = vk::Format::eUndefined;
 
         IBL ibl;
+        EnvironmentSettings environmentSettings;
+        glm::vec3 backgroundLinear{0.0f};
         IBLResource iblResource{};
         std::array<SceneFrameTargets, MaxFramesInFlight> sceneFrameTargets{};
         std::array<TemporalHistoryTarget, 2> temporalHistoryTargets{};
@@ -329,12 +336,5 @@ namespace rmRenderer
         GPUImage whiteAmbientOcclusion;
         vk::ImageLayout whiteAmbientOcclusionLayout = vk::ImageLayout::eUndefined;
         bool passesInitialized = false;
-        ImDrawData *debugDrawData = nullptr;
-        uint64_t debugDrawDataSwapchainGeneration = 0;
-
-        IdAllocator::Id createForwardResourceCallbackId =
-            IdAllocator::InvalidId;
-        IdAllocator::Id destroyForwardResourceCallbackId =
-            IdAllocator::InvalidId;
     };
 } // namespace rmRenderer

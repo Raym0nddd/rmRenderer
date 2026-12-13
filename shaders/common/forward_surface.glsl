@@ -198,7 +198,8 @@ float CalculateSpotShadow(SpotLight light, vec3 N, vec3 L)
 float RangeAttenuation(float distance, float range)
 {
     float safeDistance = max(distance, 0.001);
-    float rangeFactor = clamp(1.0 - safeDistance / max(range, 0.001), 0.0, 1.0);
+    // glTF lights without a range have no finite cutoff.
+    float rangeFactor = range <= 0.0 ? 1.0 : clamp(1.0 - safeDistance / max(range, 0.001), 0.0, 1.0);
     return rangeFactor * rangeFactor / (safeDistance * safeDistance);
 }
 

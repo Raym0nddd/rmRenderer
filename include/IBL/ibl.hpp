@@ -1,10 +1,18 @@
 #pragma once
 #include <filesystem>
+#include <optional>
 #include <vector>
 #include "render_resource.hpp"
 
 namespace rmRenderer
 {
+    struct EnvironmentSettings
+    {
+        std::optional<std::filesystem::path> iblPath;
+        glm::vec3 backgroundSrgb{0.0f};
+        bool showSkybox = false;
+    };
+
     struct IBLResource
     {
         GPUImage environmentCubemap{}; // cubemap, HDR, sampled
@@ -25,6 +33,7 @@ namespace rmRenderer
         ~IBL() = default;
 
         void init(std::filesystem::path equirectangularImagePath);
+        void initBlack();
         bool getIBLResource(IBLResource &resource) const;
         void cleanup();
 
@@ -87,6 +96,7 @@ namespace rmRenderer
 
         bool initIBLResources();
         bool createIBLTexture();
+        bool createSamplersAndBrdfLutTexture();
         bool createDescriptorSetLayout();
         bool createDescriptorSet();
         bool createPipelineLayout();

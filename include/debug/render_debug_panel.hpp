@@ -1,6 +1,6 @@
 #pragma once
 
-#include "my_vulkan.hpp"
+#include "renderer/passes/pass_resource_binding.hpp"
 #include "util/id_allocator.hpp"
 #include "renderer/anti_aliasing.hpp"
 
@@ -24,7 +24,8 @@ namespace rmRenderer
         void setup();
         void beginFrame();
         void drawSettings(ForwardRenderer &renderer);
-        ImDrawData *endFrame();
+        void endFrame();
+        PassImageBinding recordOverlay(vk::CommandBuffer commandBuffer, const PassImageBinding &color);
         bool wantsMouse() const;
         bool wantsKeyboard() const;
         void cleanup();
@@ -33,6 +34,8 @@ namespace rmRenderer
         void initializeVulkanBackend();
         void refreshSwapchainBackend();
 
+        ImDrawData *drawData = nullptr;
+        uint64_t drawDataGeneration = 0;
         ImGuiContext *context = nullptr;
         vk::Device device = nullptr;
         vk::DescriptorPool descriptorPool = nullptr;

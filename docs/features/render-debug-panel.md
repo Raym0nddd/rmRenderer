@@ -15,7 +15,7 @@ GLFW poll -> InputSystem 发布原始 InputState
  -> 通过既有 Renderer setters 提交变化的设置
  -> App 按 wantsMouse/wantsKeyboard 过滤 Camera 输入
  -> RenderDebugPanel::endFrame -> ImDrawData*
- -> ForwardRenderer::setDebugDrawData -> drawFrame
+ -> Renderer::drawFrame -> RenderDebugPanel::recordOverlay
  -> scene / SSR / transparency / TAA / Tone Mapping / optional FXAA
  -> UI.RenderDebug: swapchain LOAD -> ImGui draw -> STORE
  -> Present；清除当帧非拥有 draw-data 指针
@@ -23,7 +23,7 @@ GLFW poll -> InputSystem 发布原始 InputState
 
 `App` 独占 `RenderDebugPanel`；该类拥有 ImGui context、官方 GLFW/Vulkan backend、专用 descriptor pool 和 swapchain callbacks。`setup()` 在 Renderer 与输入初始化后执行；`cleanup()` 在 Renderer/device/window 销毁前执行，并先停止 GPU 使用 UI 资源。
 
-`ForwardRenderer` 只接收本帧非拥有的 `ImDrawData*`，同时记录 `VulkanManager::getSwapchainGeneration()`；不创建或销毁 ImGui context/backend。`recordCmd()` 在最终显示输出完成后录制 UI scope，使用单采样 swapchain format、无 depth、`LOAD/STORE`，`ColorAttachmentWrite -> ColorAttachmentRead|Write` 同 layout barrier，再沿原路径转 Present。UI 不进入 HDR radiance source、SSSR 降噪、TAA history、MSAA scene target 或 FXAA。
+`RenderDebugPanel::endFrame()` 记录本帧非拥有的 `ImDrawData*` 和 swapchain generation。场景输出后由 `recordOverlay()` 检查 generation，使用单采样 swapchain、无 depth、LOAD/STORE 和 ColorAttachmentWrite → ColorAttachmentRead|Write 同 layout barrier。随后由 Renderer 转 Present。
 
 ## 输入与 settings
 
@@ -50,6 +50,6 @@ AO、WBOIT 和 Reflections 数值变化即时通过对应 setter 提交；每组
 
 待验证：backend 依赖配置与 C++ 编译/链接；四组设置及 fallback 显示；UI hover/输入与 Free/Orbit Camera 互斥；快速 resize/minimize/restore、format/image-count 变化和退出清理；MSAA scene 下 UI 仍为单采样；UI 不残留于反射 source、TAA history 或 FXAA 输入；Validation Layer 无新增错误。
 
-glTF camera/light 导入和 SSSR 在特定视角下反射减弱的修正属于独立待确认工作，本面板接入不代表这些问题已修复。
+glTF 透视相机与灯光在应用加载场景时导入。面板修改运行时设置，启动配置不会每帧覆盖 UI。SSSR 在特定视角下反射减弱的问题仍需独立验证。
 
 完整 Editor 的目标见 [editor.md](editor.md)，输入采集契约见 [input-system.md](input-system.md)。官方 backend 参考：[Dear ImGui v1.92.7](https://github.com/ocornut/imgui/tree/v1.92.7/backends)。

@@ -8,6 +8,8 @@
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_vulkan.h>
 
+#include "renderer/passes/dynamic_rendering_scope.hpp"
+#include <utility>
 #include <algorithm>
 
 namespace rmRenderer
@@ -98,7 +100,7 @@ namespace rmRenderer
         backendColorFormat = manager.getSwapchainImageFormat();
         backendVkColorFormat = static_cast<VkFormat>(backendColorFormat);
         backendImageCount = static_cast<uint32_t>(manager.getSwapchainImages().size());
-        RM_ASSERT(backendImageCount >= Renderer::getMaxFramesInFlight(),
+        RM_ASSERT(backendImageCount >= MaxFramesInFlight,
             "ImGui requires at least two image buffers for the renderer's in-flight frames.");
             
         ImGui_ImplVulkan_InitInfo info{};
@@ -109,7 +111,7 @@ namespace rmRenderer
         info.QueueFamily = manager.getGraphicsQueueFamilyIndex();
         info.Queue = static_cast<VkQueue>(manager.getGraphicsQueue());
         info.DescriptorPool = static_cast<VkDescriptorPool>(descriptorPool);
-        info.MinImageCount = Renderer::getMaxFramesInFlight();
+        info.MinImageCount = MaxFramesInFlight;
         info.ImageCount = backendImageCount;
         info.UseDynamicRendering = true;
         info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -149,6 +151,7 @@ namespace rmRenderer
 
     void RenderDebugPanel::beginFrame()
     {
+        drawData = nullptr;
         RM_ASSERT(context && !frameStarted, "Invalid ImGui frame lifecycle.");
         if (!swapchainAvailable || !vulkanBackendInitialized)
         {
@@ -161,16 +164,59 @@ namespace rmRenderer
         frameStarted = true;
     }
 
-    ImDrawData *RenderDebugPanel::endFrame()
+    void RenderDebugPanel::endFrame()
     {
         if (!frameStarted)
         {
-            return nullptr;
+            return;
         }
         ImGui::SetCurrentContext(context);
         ImGui::Render();
         frameStarted = false;
-        return ImGui::GetDrawData();
+        drawData = ImGui::GetDrawData();
+        drawDataGeneration = VulkanManager::getInstance().getSwapchainGeneration();
+    }
+
+    PassImageBinding RenderDebugPanel::recordOverlay(
+        vk::CommandBuffer commandBuffer, const PassImageBinding &color)
+    {
+        auto &manager = VulkanManager::getInstance();
+        ImDrawData *frameDebugDrawData = std::exchange(drawData, nullptr);
+        if (!frameDebugDrawData || drawDataGeneration != manager.getSwapchainGeneration() ||
+            frameDebugDrawData->TotalVtxCount == 0)
+        {
+            return color;
+        }
+
+        const auto &debugUtils = manager.getDebugUtils();
+        const auto uiBarrier = vk::ImageMemoryBarrier2{}
+            .setSrcStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setSrcAccessMask(vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setDstStageMask(vk::PipelineStageFlagBits2::eColorAttachmentOutput)
+            .setDstAccessMask(vk::AccessFlagBits2::eColorAttachmentRead |
+                vk::AccessFlagBits2::eColorAttachmentWrite)
+            .setSrcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+            .setDstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+            .setOldLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setNewLayout(vk::ImageLayout::eColorAttachmentOptimal)
+            .setImage(color.image).setSubresourceRange(color.subresource);
+        commandBuffer.pipelineBarrier2(vk::DependencyInfo{}.setImageMemoryBarriers(uiBarrier));
+
+        // using new dynamic rendering scope for UI
+        ScopedDebugLabel uiLabel(debugUtils, commandBuffer, "UI.RenderDebug", DebugLabelColor::PostProcess);
+        PassImageBinding uiOutput = color;
+        uiOutput.access |= vk::AccessFlagBits2::eColorAttachmentRead;
+        const std::array uiAttachments = {
+            PassColorAttachmentBinding{
+                .image = uiOutput,
+                .loadOp = vk::AttachmentLoadOp::eLoad,
+                .storeOp = vk::AttachmentStoreOp::eStore,
+            },
+        };
+        DynamicRenderingScope uiScope(commandBuffer,
+            {.renderArea = vk::Rect2D{{0, 0}, color.extent}, .colorAttachments = uiAttachments});
+        ImGui_ImplVulkan_RenderDrawData(frameDebugDrawData, static_cast<VkCommandBuffer>(commandBuffer));
+        return uiOutput;
     }
 
     bool RenderDebugPanel::wantsMouse() const
